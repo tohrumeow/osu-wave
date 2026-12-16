@@ -1,4 +1,4 @@
-name: Check Windows build v1.03
+name: Check osu!wave Windows build v1.03-r2
 on:
   push:
     branches: [codex/security-v103]
@@ -19,8 +19,8 @@ jobs:
         run: |
           mkdir -p review
           git archive HEAD | tar -xf - -C review
-          gh api "repos/$GITHUB_REPOSITORY/releases/assets/889758340" -H "Accept: application/octet-stream" > review/public.exe
-          echo "538107535b9afc71508f0239bd1fc50e3ba18e233dcae1042bee402913c83006  review/public.exe" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/889894376" -H "Accept: application/octet-stream" > review/public.exe
+          echo "02af66448c6bb6207044a9877f3268f55c6b6bf2e7c027ff0b0196c311b430fc  review/public.exe" | sha256sum -c -
           python3 - <<'PY'
           import zipfile,io,pathlib
           data = pathlib.Path('review/public.exe').read_bytes()
