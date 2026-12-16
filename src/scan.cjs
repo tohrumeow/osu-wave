@@ -87,6 +87,48 @@ function lazer(root,add,warnings){
   }
 }
 
+// The same song can be downloaded as several beatmap sets (for example with
+// different BPM values), each holding its own copy of the audio file, so
+// deduplicating by path still lists the track once per copy. Collapse copies
+// only when artist and title match and the audio bytes are identical, so
+// distinct versions (TV size, remixes, re-encodes) stay in the library.
+// Hashing is limited to those metadata collisions with equal file sizes.
+function dedupe(tracks,collections){
+  const groups=new Map()
+  for(const track of tracks){
+    const artist=track.artist?.trim().toLowerCase().replace(/\s+/g,' ')
+    const title=track.title?.trim().toLowerCase().replace(/\s+/g,' ')
+    if(!artist||!title)continue
+    const key=artist+'\0'+title
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(track)
+  }
+  const alias=new Map()
+  for(const group of groups.values()){
+    if(group.length<2)continue
+    const seen=new Map()
+    for(const track of group){
+      let size
+      try{size=fs.statSync(track.audio).size}catch{continue}
+      const sized=seen.get(size)??[]
+      let hash
+      const kept=sized.find(other=>{
+        try{
+          hash??=createHash('sha256').update(fs.readFileSync(track.audio)).digest('hex')
+          other.hash??=createHash('sha256').update(fs.readFileSync(other.track.audio)).digest('hex')
+        }catch{return false}
+        return other.hash===hash
+      })
+      if(kept)alias.set(track.audio,kept.track.audio)
+      else sized.push({track,hash}),seen.set(size,sized)
+    }
+  }
+  if(!alias.size)return tracks
+  for(const collection of collections)
+    collection.songs=[...new Set(collection.songs.map(audio=>alias.get(audio)??audio))]
+  return tracks.filter(track=>!alias.has(track.audio))
+}
+
 function scan(roots){
   const tracks=new Map(),errors=[],collections=new Map(),warnings=[]
   for(const root of roots){
@@ -97,7 +139,8 @@ function scan(roots){
       for(const row of rows)collections.set(row.id,row)
     }catch(e){errors.push(root+' — '+e.message)}
   }
-  return {tracks:[...tracks.values()],errors,collections:[...collections.values()],warnings}
+  const rows=[...collections.values()]
+  return {tracks:dedupe([...tracks.values()],rows),errors,collections:rows,warnings}
 }
 module.exports=scan
 if(require.main===module) process.once('message',roots=>{

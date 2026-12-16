@@ -80,6 +80,23 @@ test('stable: group difficulties, skip missing files and paths outside the map',
   assert.ok(['0.osu','1.osu'].includes(path.basename(tracks[0].map)))
   assert.deepEqual(tracks.map(({added,map,...track})=>track),[{audio:path.join(folder,'audio file.mp3'),cover:path.join(folder,'фон.jpg'),title:'Звук',artist:'Artist',mapper:'me',source:'stable'}])
 })
+test('stable: collapse duplicate tracks whose audio copies are identical',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'beatloop-test-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  // Same song in three sets: two byte-identical copies (e.g. different BPM
+  // difficulties) and one different recording that must stay listed.
+  const sets=[['1','same-bytes'],['2','same-bytes'],['3','other-bytes!']]
+  for(const [folder,audio] of sets){
+    const dir=path.join(root,'Songs',folder)
+    fs.mkdirSync(dir,{recursive:true})
+    fs.writeFileSync(path.join(dir,'audio.mp3'),audio)
+    fs.writeFileSync(path.join(dir,'map.osu'),
+      '[General]\nAudioFilename: audio.mp3\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:me')
+  }
+  const {tracks,errors}=scan([root])
+  assert.deepEqual(errors,[])
+  assert.deepEqual(tracks.map(track=>path.basename(path.dirname(track.audio))),['1','3'])
+})
 test('unavailable folders return warnings',()=>assert.equal(scan(['missing-example-folder']).errors.length,1))
 
 function writeCollections(root,rows){
