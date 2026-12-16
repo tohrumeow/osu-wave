@@ -1,0 +1,36 @@
+name: Check published Windows build
+on:
+  push:
+    branches: [codex/security-v102]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch and verify portable EXE without executing it
+        run: |
+          mkdir -p review
+          git archive HEAD | tar -xf - -C review
+          curl --retry 3 -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.02/osu-wave.exe" -o review/public.exe
+          echo "23f32c74b0bfad3f5c2b0b227522c6a3c7e1cd7ec660ee89608b35316a792292  review/public.exe" | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,io,pathlib
+          data = pathlib.Path('review/public.exe').read_bytes()
+          with zipfile.ZipFile(io.BytesIO(data[data.index(b'PK\x03\x04'):data.rindex(b'PK\x05\x06')+22])) as z:
+              assert sum(f.file_size for f in z.infolist()) < 2**31
+              print(len(z.infolist()), 'entries')
+              z.extractall('review/unpacked')
+          PY
+      - name: Scan source, launcher and extracted files with ClamAV
+        run: |
+          docker pull clamav/clamav:stable
+          image=$(docker image inspect -f '{{.Id}}' clamav/clamav:stable)
+          docker run --rm --network none --entrypoint clamscan "$image" --version
+          docker run --rm --network none --entrypoint clamscan -v "$PWD/review:/scan:ro" "$image" --recursive --infected --max-filesize=500M --max-scansize=1G --max-files=100000 /scan | tee result.txt
+          cat result.txt >> "$GITHUB_STEP_SUMMARY"
