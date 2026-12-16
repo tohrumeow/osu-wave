@@ -477,6 +477,7 @@ player.listen((id,value)=>{
     $('taskbar').checked=value
     $('taskbar').oninput()
   }
+  else if(id==='barPosition')surface.setBarPosition(value)
   else if(id==='volume')changeVolume(value)
   else if(Object.hasOwn(speeds,id))setSpeed(id)
   else $(id).click()

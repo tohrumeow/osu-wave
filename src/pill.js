@@ -20,11 +20,50 @@ level.oninput=()=>{
   drawVolume()
   capsule.action('volume',Number(level.value))
 }
-$('pill').onwheel=e=>{
+const pill=$('pill')
+pill.onwheel=e=>{
   e.preventDefault()
   level.value=Number(level.value)-Math.sign(e.deltaY)*5
   level.oninput()
 }
+let drag=null,suppressClick=false
+function finishDrag(){
+  if(!drag)return
+  const active=drag.active,id=drag.id
+  drag=null
+  if(active){
+    suppressClick=true
+    setTimeout(()=>{suppressClick=false},0)
+    pill.classList.remove('dragging')
+    try{if(pill.hasPointerCapture(id))pill.releasePointerCapture(id)}catch{}
+    capsule.action('drag','end')
+  }
+}
+pill.addEventListener('pointerdown',e=>{
+  if(e.button!==0 || e.target===level)return
+  drag={id:e.pointerId,x:e.screenX,active:false}
+})
+window.addEventListener('pointermove',e=>{
+  if(!drag || e.pointerId!==drag.id)return
+  if(!(e.buttons&1)){finishDrag();return}
+  if(!drag.active){
+    if(Math.abs(e.screenX-drag.x)<6)return
+    drag.active=true
+    pill.classList.add('dragging')
+    try{pill.setPointerCapture(e.pointerId)}catch{}
+    capsule.action('drag','start')
+  }
+  capsule.action('drag','move')
+})
+window.addEventListener('pointerup',e=>{if(drag && e.pointerId===drag.id)finishDrag()})
+window.addEventListener('pointercancel',e=>{if(drag && e.pointerId===drag.id)finishDrag()})
+window.addEventListener('blur',finishDrag)
+pill.addEventListener('click',e=>{
+  if(!suppressClick)return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  suppressClick=false
+},true)
 document.oncontextmenu=e=>{e.preventDefault();capsule.action('menu')}
 document.onauxclick=e=>{if(e.button===1)capsule.action('hide')}
 for(const id of ['Prev','Play','Next'])$('bar'+id).onclick=()=>capsule.action(id.toLowerCase())

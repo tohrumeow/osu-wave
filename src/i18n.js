@@ -296,7 +296,11 @@ PNG, JPG или WebP до 8 МБ|PNG, JPG or WebP up to 8 MB|8 MB 以下の PNG�
 превью|preview|試聴
 Открыть страницу карты для скачивания|Download from the osu! page|osu! のページからダウンロード
 Ошибка чтения библиотеки|Could not read library|ライブラリを読み込めません
-Недоступная папка|Folder unavailable|フォルダーを開けません`.split('\n').map(line=>{
+Недоступная папка|Folder unavailable|フォルダーを開けません
+Положение на панели задач|Taskbar position|タスクバーの位置
+По центру|Center|中央
+Свободно|Custom (drag)|自由配置
+Смещение|Horizontal offset|横の位置`.split('\n').map(line=>{
   const [ru,en,ja]=line.split('|')
   return [ru,{ru,en,ja}]
 }))

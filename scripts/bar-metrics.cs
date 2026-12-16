@@ -1,6 +1,7 @@
 // Read-only geometry probe for the primary Windows taskbar.
 // Emits physical pixels. No resizing or reparenting of Explorer windows.
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Threading;
@@ -52,33 +53,58 @@ class BarMetrics {
         }
         return true;
     }
+    static int ProbeSpot(Rect r, string gapsField) {
+        int px = probeX;
+        if(px >= r.Left && px < r.Right) return px;
+        if(gapsField != "-"){
+            string[] parts = gapsField.Split(',');
+            string[] lastGap = parts[parts.Length - 1].Split(':');
+            int gr;
+            if(lastGap.Length == 2 && int.TryParse(lastGap[1], out gr))
+                return Math.Max(r.Left + 8, Math.Min(r.Right - 8, gr - 50));
+        }
+        return Math.Max(r.Left + 8, r.Right - 50);
+    }
     static string Read(bool debug) {
         IntPtr bar=FindWindow("Shell_TrayWnd",null);
         Rect r,tray;
-        if(!GetWindowRect(bar,out r))return "missing";
-        int left=r.Left;
-        int right=GetWindowRect(FindWindowEx(bar,IntPtr.Zero,"TrayNotifyWnd",null),out tray)
+        if(!GetWindowRect(bar,out r) || r.Right<=r.Left || r.Bottom<=r.Top)return "missing";
+        int trayEdge=GetWindowRect(FindWindowEx(bar,IntPtr.Zero,"TrayNotifyWnd",null),out tray)
             ? tray.Left : r.Right;
-        if(debug)Console.Error.WriteLine("Taskbar {0},{1},{2},{3} Tray {4}",r.Left,r.Top,r.Right,r.Bottom,right);
+        if(trayEdge<r.Left || trayEdge>r.Right)trayEdge=r.Right;
+        if(debug)Console.Error.WriteLine("Taskbar {0},{1},{2},{3} Tray {4}",r.Left,r.Top,r.Right,r.Bottom,trayEdge);
         var root=AutomationElement.FromHandle(bar);
         var condition=new OrCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem),
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox),
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.MenuItem));
+        var occupied=new List<int[]>();
         foreach(AutomationElement e in root.FindAll(TreeScope.Descendants,condition)){
             var b=e.Current.BoundingRectangle;
             if(b.IsEmpty || b.Width<2 || b.Height<2 || b.Bottom<=r.Top || b.Top>=r.Bottom)continue;
             string cls=e.Current.ClassName;
             if(debug)Console.Error.WriteLine("{0} {1}",cls,b);
-            if(cls.StartsWith("SystemTray.") || b.Left>=right)right=Math.Min(right,(int)b.Left);
-            else left=Math.Max(left,(int)Math.Ceiling(b.Right));
+            if(cls.StartsWith("SystemTray.") || b.Left>=trayEdge)trayEdge=Math.Min(trayEdge,(int)b.Left);
+            else occupied.Add(new int[]{(int)Math.Floor(b.Left),(int)Math.Ceiling(b.Right)});
         }
-        if(right==r.Right||left==r.Left)return "missing";
-        var spot=new Point { X=right-50, Y=(r.Top+r.Bottom)/2 };
+        if(trayEdge==r.Right || occupied.Count==0)return "missing";
+        occupied.Sort((a,b)=>a[0]!=b[0]?a[0].CompareTo(b[0]):a[1].CompareTo(b[1]));
+        var gaps=new List<string>();
+        int cursor=r.Left;
+        foreach(var item in occupied){
+            int s=Math.Max(r.Left,item[0]);
+            int e=Math.Min(trayEdge,item[1]);
+            if(e<=s)continue;
+            if(s-cursor>=40)gaps.Add(cursor+":"+s);
+            if(e>cursor)cursor=e;
+        }
+        if(trayEdge-cursor>=40)gaps.Add(cursor+":"+trayEdge);
+        string gapsField=gaps.Count>0?string.Join(",",gaps.ToArray()):"-";
+        var spot=new Point { X=ProbeSpot(r,gapsField), Y=(r.Top+r.Bottom)/2 };
         // Explorer can jump ahead of topmost windows after a click in the tray.
         bool covered=GetAncestor(WindowFromPoint(spot),2)==bar;
-        return string.Join(" ",left,r.Top,right,r.Bottom,covered?1:0);
+        return string.Join(" ",r.Left,r.Top,r.Right,r.Bottom,covered?1:0,gapsField);
     }
     static void Main(string[] args){
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch(EntryPointNotFoundException){}
@@ -97,7 +123,14 @@ class BarMetrics {
             }
             Console.WriteLine(Read(true));return;
         }
-        ThreadPool.QueueUserWorkItem(delegate { Console.ReadLine(); Environment.Exit(0); });
+        ThreadPool.QueueUserWorkItem(delegate {
+            string line;
+            while((line=Console.ReadLine())!=null){
+                int x;
+                if(int.TryParse(line.Trim(),out x))probeX=x;
+            }
+            Environment.Exit(0);
+        });
         // UI Automation can block on Explorer. Measure the gap separately so the
         // visibility check keeps running when the foreground window changes.
         ThreadPool.QueueUserWorkItem(delegate {
@@ -113,8 +146,8 @@ class BarMetrics {
             string next="missing";
             if(GetWindowRect(bar,out r) && Visible(bar,r)){
                 string[] fields=geometry.Split(' ');
-                if(fields.Length==5 && int.Parse(fields[1])==r.Top && int.Parse(fields[3])==r.Bottom){
-                    var spot=new Point {X=int.Parse(fields[2])-50,Y=(r.Top+r.Bottom)/2};
+                if(fields.Length==6 && int.Parse(fields[1])==r.Top && int.Parse(fields[3])==r.Bottom){
+                    var spot=new Point {X=ProbeSpot(r,fields[5]),Y=(r.Top+r.Bottom)/2};
                     fields[4]=GetAncestor(WindowFromPoint(spot),2)==bar?"1":"0";
                     next=string.Join(" ",fields);
                 }
@@ -124,4 +157,5 @@ class BarMetrics {
         }
     }
     static volatile string geometry="missing";
+    static volatile int probeX=-1;
 }

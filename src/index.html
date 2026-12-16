@@ -227,6 +227,11 @@
     <input id="discord" type="checkbox" aria-label="Показывать трек в Discord" aria-describedby="discordStatus">
   </label>
   <label>Плеер на панели задач<input id="taskbar" type="checkbox" checked></label>
+  <label id="barPositionRow">Положение на панели задач<select id="barPosition">
+    <option value="left">Слева</option><option value="center">По центру</option>
+    <option value="right">Справа</option><option value="custom">Свободно</option>
+  </select></label>
+  <label id="barOffsetRow" hidden>Смещение<input type="range" min="0" max="100" id="barOffset" value="50"></label>
   <label>Курсор osu!wave<input id="customCursor" type="checkbox" checked></label>
   <label>Вращение пластинки<input id="spin" type="checkbox" checked></label>
   <label>Ударные в Nightcore<input id="drums" type="checkbox" checked></label>

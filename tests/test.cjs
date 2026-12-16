@@ -574,6 +574,41 @@ test('capsule hides immediately on missing bounds and reappears without stealing
   assert.equal(showing,true)
   assert.equal(shows,2)
 })
+test('taskbar placement supports left, center, right and custom positions across multi-gap layouts',()=>{
+  const {parseLine,normalizeLayout}=require('../src/taskbar.cjs')
+  const display={bounds:{x:0,y:0,width:1920,height:1080},workArea:{x:0,y:0,width:1920,height:1032}}
+  const screen={getPrimaryDisplay:()=>display,screenToDipRect:(_,rect)=>rect}
+
+  // Windows 11 centered taskbar with Widgets on the left (0..150), icons (680..1181), tray (1694..1920).
+  const win11=parseLine(screen,'0 1032 1920 1080 0 150:680,1181:1694').metrics
+  assert.deepEqual(placement(display,win11,{mode:'left'}),{x:158,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,win11,{mode:'right'}),{x:1524,y:1040,width:162,height:32})
+  // Center picks the gap closest to taskbar center (960) without overlapping centered icons.
+  assert.deepEqual(placement(display,win11,{mode:'center'}),{x:1189,y:1040,width:162,height:32})
+
+  // Left-aligned taskbar (icons 0..620, open space 620..1694): center places dead center.
+  const leftAligned=parseLine(screen,'0 1032 1920 1080 0 620:1694').metrics
+  assert.deepEqual(placement(display,leftAligned,{mode:'left'}),{x:628,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,leftAligned,{mode:'center'}),{x:879,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,leftAligned,{mode:'right'}),{x:1524,y:1040,width:162,height:32})
+
+  // Custom mode spans full taskbar width [8 .. 1920-8-162=1750] and clamps out-of-range offsets.
+  assert.deepEqual(placement(display,win11,{mode:'custom',offset:0}),{x:8,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,win11,{mode:'custom',offset:0.5}),{x:879,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,win11,{mode:'custom',offset:1}),{x:1750,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,win11,{mode:'custom',offset:-5}),{x:8,y:1040,width:162,height:32})
+  assert.deepEqual(placement(display,win11,{mode:'custom',offset:5}),{x:1750,y:1040,width:162,height:32})
+
+  // Full taskbar with no free gaps: presets hide, custom still displays, missing still hides.
+  const full=parseLine(screen,'0 1032 1920 1080 0 -').metrics
+  assert.equal(placement(display,full,{mode:'left'}),null)
+  assert.equal(placement(display,full,{mode:'center'}),null)
+  assert.equal(placement(display,full,{mode:'right'}),null)
+  assert.deepEqual(placement(display,full,{mode:'custom',offset:0.25}),{x:444,y:1040,width:162,height:32})
+  assert.equal(placement(display,null,{mode:'custom',offset:0.5}),null)
+
+  assert.deepEqual(normalizeLayout({mode:'bogus',offset:NaN}),{mode:'right',offset:0.5})
+})
 test('direct sign-in needs an authenticated official session and extracts only the current ID and name',async()=>{
   const {official,verifiedUser,currentProfile}=require('../src/site-login.cjs')
   assert.ok(official('https://osu.ppy.sh/'))

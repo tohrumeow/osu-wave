@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('player',{
   wallpaper:()=>ipc.invoke('wallpaper'),
   status:state=>ipc.send('status',state),
   presence:track=>ipc.send('discord',track),
-  appearance:(enabled,cursor)=>ipc.send('appearance',enabled,cursor),
+  appearance:(enabled,cursor,barPosition)=>ipc.send('appearance',enabled,cursor,barPosition),
   miniDelay:ms=>ipc.send('mini-delay',ms),
   window:cmd=>ipc.send('window',cmd),
   listen:fn=>ipc.on('action',(_,id,value)=>fn(id,value))

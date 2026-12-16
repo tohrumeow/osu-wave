@@ -4,7 +4,7 @@ const surface=(()=>{
   const audio=document.querySelector('audio')
   const wave=el('wave')
   const style=root.style
-  const defaults={taskbar:true,customCursor:true,spin:!matchMedia('(prefers-reduced-motion: reduce)').matches,grain:38,dots:55}
+  const defaults={taskbar:true,barPosition:'right',barOffset:50,customCursor:true,spin:!matchMedia('(prefers-reduced-motion: reduce)').matches,grain:38,dots:55}
   const prefs={...defaults,...JSON.parse(localStorage.appearance||'{}')}
 
   // A single, tiled noise layer keeps the grain still and cheap during playback.
@@ -20,6 +20,10 @@ const surface=(()=>{
   brush.putImageData(noise,0,0)
   style.setProperty('--paper','url('+tile.toDataURL()+')')
 
+  function syncBarControls(){
+    el('barPositionRow').hidden=!prefs.taskbar
+    el('barOffsetRow').hidden=!prefs.taskbar||prefs.barPosition!=='custom'
+  }
   function appearance(){
     root.classList.toggle('custom',prefs.customCursor)
     root.classList.toggle('spin',prefs.spin)
@@ -30,15 +34,27 @@ const surface=(()=>{
       if(control.type==='range'){
         control.value=prefs[key]
         control.style.setProperty('--progress',control.value+'%')
-      }else control.checked=prefs[key]
+      }else if(control.tagName==='SELECT')control.value=prefs[key]
+      else control.checked=prefs[key]
     }
+    syncBarControls()
     localStorage.appearance=JSON.stringify(prefs)
-    player.appearance(prefs.taskbar,prefs.customCursor)
+    player.appearance(prefs.taskbar,prefs.customCursor,{mode:prefs.barPosition,offset:prefs.barOffset/100})
+  }
+  function setBarPosition(next){
+    if(!next)return
+    if(['left','center','right','custom'].includes(next.mode))prefs.barPosition=next.mode
+    if(Number.isFinite(next.offset))prefs.barOffset=Math.round(Math.max(0,Math.min(1,next.offset))*100)
+    el('barPosition').value=prefs.barPosition
+    el('barOffset').value=prefs.barOffset
+    el('barOffset').style.setProperty('--progress',prefs.barOffset+'%')
+    syncBarControls()
+    localStorage.appearance=JSON.stringify(prefs)
   }
   for(const key of Object.keys(defaults)){
     const input=el(key)
     input.oninput=()=>{
-      prefs[key]=input.type==='range'?Number(input.value):input.checked
+      prefs[key]=input.type==='range'?Number(input.value):input.tagName==='SELECT'?input.value:input.checked
       appearance()
     }
   }
@@ -168,5 +184,5 @@ const surface=(()=>{
       if(!signal.aborted)console.warn('Waveform unavailable',error.name)
     }
   })
-  return {draw}
+  return {draw,setBarPosition}
 })()

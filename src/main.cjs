@@ -4,8 +4,8 @@ const createLibrary=require('./library.cjs')
 const {pathToFileURL}=require('node:url')
 const join=path.join
 let win,tray,view='full',fullBounds,roots
-let pill,pillReady=false,detachBar,customCursor=true
-let barMode='auto'
+let pill,pillReady=false,barControl,customCursor=true
+let barMode='auto',barLayout={mode:'right',offset:0.5}
 let media={label:'osu!wave',playing:false,speed:'nm',volume:40}
 let menuKey
 const library=createLibrary(()=>send('sync'))
@@ -198,8 +198,14 @@ function showBar(){
   updateTray()
 }
 function stopProbe(){
-  detachBar?.()
-  detachBar=null
+  barControl?.stop()
+  barControl=null
+}
+function applyBarLayout(next,notify=false){
+  barLayout=require('./taskbar.cjs').normalizeLayout(next)
+  barControl?.setPosition(barLayout)
+  updateTray()
+  if(notify)send('barPosition',barLayout)
 }
 
 // Keep playback and library in the original window. Start the lightweight
@@ -226,7 +232,7 @@ function syncBar(){
   }
   if(pillReady){
     pill.webContents.send('media',{...media,customCursor,language:language()})
-    detachBar??=require('./taskbar.cjs').attach(pill,screen)
+    barControl??=require('./taskbar.cjs').attach(pill,screen,barLayout,next=>applyBarLayout(next,true))
   }
 }
 ipcMain.on('pill',(event,id,value)=>{
@@ -236,12 +242,15 @@ ipcMain.on('pill',(event,id,value)=>{
   if(id==='full'||id==='mini')mode(id)
   if(id==='hide')send('taskbar',false)
   if(id==='menu')tray.popUpContextMenu()
+  if(id==='drag' && ['start','move','end'].includes(value))barControl?.drag(value)
 })
-ipcMain.on('appearance',(_,enabled,cursor)=>{
+ipcMain.on('appearance',(_,enabled,cursor,position)=>{
   customCursor=cursor
+  if(position)barLayout=require('./taskbar.cjs').normalizeLayout(position)
   if(!enabled)barMode='off'
   else if(barMode==='off')barMode='visible'
   syncBar()
+  barControl?.setPosition(barLayout)
   updateTray()
 })
 function status(_,state){
@@ -254,7 +263,7 @@ function status(_,state){
 }
 function updateTray(){
   const {label,playing,speed}=media
-  const key=JSON.stringify([label,playing,speed,barMode])
+  const key=JSON.stringify([label,playing,speed,barMode,barLayout.mode])
   if(key===menuKey)return
   menuKey=key
   win.webContents.send('action','barState',barMode==='visible')
@@ -271,6 +280,12 @@ function updateTray(){
     barMode==='visible'
       ? {label:tr('Скрыть с панели задач'),click:()=>send('taskbar',false)}
       : {label:tr('Показать на панели задач'),click:showBar},
+    {label:tr('Положение на панели задач'),submenu:[
+      ...[['Слева','left'],['По центру','center'],['Справа','right'],['Свободно','custom']].map(([name,pos])=>({
+        label:tr(name),type:'radio',checked:barLayout.mode===pos,
+        click:()=>applyBarLayout({...barLayout,mode:pos},true)
+      }))
+    ]},
     {label:tr('Оставить только капсулу'),click:()=>mode('bar')},
     {type:'separator'},{label:tr('Выход'),click:()=>app.quit()}
   ]))
