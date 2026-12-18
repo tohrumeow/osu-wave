@@ -286,6 +286,25 @@ npm run portable
 
 The portable binary is written to `dist/portable/osu!wave V2.0.exe`. Use `npm run pack` for the unpacked app.
 
+## Nix
+
+The flake builds the player for x86_64 Linux with the system Electron and installs the Realm N-API addon that reads osu!lazer libraries. No Node.js or npm is needed on the host.
+
+```sh
+nix run github:zumuvik/osu-wave
+nix profile install github:zumuvik/osu-wave
+```
+
+As a flake input:
+
+```nix
+inputs.osu-wave.url = "github:zumuvik/osu-wave";
+# then
+environment.systemPackages = [ inputs.osu-wave.packages.${pkgs.system}.default ];
+```
+
+The package is also exported as the overlay `osu-wave`. `nix build .#default` builds it from a local checkout.
+
 ## Website
 
 GitHub Pages publishes `docs/` from `main`. After changing the app version or the translations in `scripts/site.cjs`, run `node scripts/site.cjs` and commit the regenerated pages and sitemap. The Windows download button always points to the latest release.
