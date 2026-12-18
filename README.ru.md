@@ -387,23 +387,23 @@ npm start
 npm run portable
 ```
 
-Переносимая сборка будет в `dist/portable/osu!wave V2.0.exe`. Команда `npm run pack` отдельно собирает папку `dist/osu-wave` для разработки.
+Переносимая сборка будет в `dist/portable/osu!wave V2.0.exe`. Команда `npm run pack` отдельно собирает папку `dist/osu-wave` для разработки. Неофициальный проект, не связан с командой osu!. MIT распространяется на код osu!wave. Права на музыку, изображения и зависимости принадлежат их владельцам.
 
 ## Nix
 
 Флейк собирает плеер для x86_64 Linux с системным Electron и ставит нативный модуль Realm, который читает библиотеку osu!lazer. Node.js и npm в системе не нужны.
 
 ```sh
-nix run github:zumuvik/osu-wave
-nix profile install github:zumuvik/osu-wave
+nix run github:tohrumeow/osu-wave
+nix profile install github:tohrumeow/osu-wave
 ```
 
 Как вход флейка:
 
 ```nix
-inputs.osu-wave.url = "github:zumuvik/osu-wave";
+inputs.osu-wave.url = "github:tohrumeow/osu-wave";
 # затем
 environment.systemPackages = [ inputs.osu-wave.packages.${pkgs.system}.default ];
 ```
 
-Пакет также экспортируется оверлеем `osu-wave`. `nix build .#default` собирает его из локального клона. Неофициальный проект, не связан с командой osu!. MIT распространяется на код osu!wave. Права на музыку, изображения и зависимости принадлежат их владельцам.
+Пакет также экспортируется оверлеем `osu-wave`. `nix build .#default` собирает его из локального клона. Лаунчер отцепляет плеер в отдельную сессию, поэтому Ctrl+C и закрытие терминала не останавливают воспроизведение; `OSU_WAVE_FOREGROUND=1` оставляет его привязанным к терминалу с выводом лога.

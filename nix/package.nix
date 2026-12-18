@@ -6,7 +6,8 @@
   nodejs,
   npmHooks,
   electron,
-  makeWrapper,
+  util-linux,
+  runtimeShell,
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -48,7 +49,6 @@ stdenv.mkDerivation (finalAttrs: {
   nativeBuildInputs = [
     nodejs
     npmHooks.npmConfigHook
-    makeWrapper
   ];
 
   realmPrebuild = fetchurl {
@@ -97,15 +97,27 @@ stdenv.mkDerivation (finalAttrs: {
     StartupWMClass=osu-wave
     EOF
 
-    makeWrapper ${electron}/bin/electron "$out/bin/osu-wave" \
-      --add-flags "$appdir"
+    # Electron treats SIGINT/SIGHUP as "quit". A GUI player started from
+    # nix run must survive Ctrl+C and closing the terminal, so detach it
+    # into its own session. OSU_WAVE_FOREGROUND=1 keeps it attached for
+    # debugging.
+    mkdir -p "$out/bin"
+    cat > "$out/bin/osu-wave" <<'EOF'
+    #!${runtimeShell}
+    if [ "''${OSU_WAVE_FOREGROUND:-}" = 1 ]; then
+      exec ${electron}/bin/electron ${placeholder "out"}/share/osu-wave "$@"
+    fi
+    ${lib.getExe' util-linux "setsid"} ${electron}/bin/electron ${placeholder "out"}/share/osu-wave "$@" \
+      </dev/null >/dev/null 2>&1 &
+    EOF
+    chmod +x "$out/bin/osu-wave"
 
     runHook postInstall
   '';
 
   meta = {
     description = "Local music player for osu!stable and osu!lazer";
-    homepage = "https://github.com/zumuvik/osu-wave";
+    homepage = "https://github.com/tohrumeow/osu-wave";
     license = lib.licenses.mit;
     platforms = [ "x86_64-linux" ];
     mainProgram = "osu-wave";

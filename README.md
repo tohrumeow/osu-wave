@@ -291,19 +291,19 @@ The portable binary is written to `dist/portable/osu!wave V2.0.exe`. Use `npm ru
 The flake builds the player for x86_64 Linux with the system Electron and installs the Realm N-API addon that reads osu!lazer libraries. No Node.js or npm is needed on the host.
 
 ```sh
-nix run github:zumuvik/osu-wave
-nix profile install github:zumuvik/osu-wave
+nix run github:tohrumeow/osu-wave
+nix profile install github:tohrumeow/osu-wave
 ```
 
 As a flake input:
 
 ```nix
-inputs.osu-wave.url = "github:zumuvik/osu-wave";
+inputs.osu-wave.url = "github:tohrumeow/osu-wave";
 # then
 environment.systemPackages = [ inputs.osu-wave.packages.${pkgs.system}.default ];
 ```
 
-The package is also exported as the overlay `osu-wave`. `nix build .#default` builds it from a local checkout.
+The package is also exported as the overlay `osu-wave`. `nix build .#default` builds it from a local checkout. The launcher detaches the player into its own session, so Ctrl+C or closing the terminal does not stop playback; set `OSU_WAVE_FOREGROUND=1` to keep it attached and see its log.
 
 ## Website
 
