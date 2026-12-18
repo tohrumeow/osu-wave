@@ -1,0 +1,67 @@
+name: Verify the v2.0 AppImage catalog screenshot
+on:
+  push:
+    branches: [codex/appimage-absolute]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install Linux metadata and package verification tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends appstream squashfs-tools xmlstarlet desktop-file-utils
+      - name: Verify the release payload and load the original sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v2.0^{}')" = d67c2b70d1de157614a0db81bf67462e83f3fadd
+          git restore --source=v2.0 -- src package.json
+          mkdir -p dist
+          curl --retry 3 -fsSL https://github.com/tohrumeow/osu-wave/releases/download/v2.0/osu-wave-linux-x64.AppImage -o dist/old.AppImage
+          echo '132e587e18f4cbeae4bdb206f6ba6ef59a1c42104724fca13a6cda0c4613a27b  dist/old.AppImage' | sha256sum -c -
+          unsquashfs -no-progress -offset 944632 -d dist/old dist/old.AppImage
+          cp -a dist/old dist/osu-wave
+          cp dist/old/osu-wave.png dist/wave.png
+      - name: Repackage with the SHA-256 pinned tools
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o dist/appimagetool
+          curl --retry 3 -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o dist/runtime-x86_64
+          sha256sum dist/appimagetool dist/runtime-x86_64
+          node scripts/candidate.cjs
+      - name: Check every payload file and the exact AppImageHub screenshot selection
+        run: |
+          set -euo pipefail
+          (cd dist/candidate && sha256sum -c *.sha256)
+          unsquashfs -no-progress -offset 944632 -d dist/checked dist/candidate/osu-wave-linux-x64.AppImage
+          meta=usr/share/metainfo/io.github.tohrumeow.osuwave.metainfo.xml
+          install -Dm644 packaging/linux/io.github.tohrumeow.osuwave.metainfo.xml "dist/old/$meta"
+          diff -qr --no-dereference dist/old dist/checked
+          for d in old checked; do (cd "dist/$d" && find . -printf '%P %m %y %l\n' | sort) > "dist/$d.list"; done
+          diff -u dist/old.list dist/checked.list
+          echo 'All original files, permissions and symlinks are unchanged.'
+          desktop-file-validate dist/checked/osu-wave.desktop
+          appstreamcli validate --no-net "dist/checked/$meta"
+          image=$(xmlstarlet sel -t -v "/component/screenshots/screenshot[@type='default'][1]/image[1]" "dist/checked/$meta")
+          echo "Catalog screenshot: $image"
+          test "$image" = 'https://raw.githubusercontent.com/tohrumeow/osu-wave/v2.0/docs/release-v2.0-en.png'
+          curl --retry 3 -fsSL "$image" -o dist/absolute.png
+          echo '8f592a93c00d6ffccd4d5205e5f5b360c8a677e697d761fa166a906f4b4a6865  dist/absolute.png' | sha256sum -c -
+          cmp docs/release-v2.0-en.png dist/absolute.png
+          file dist/absolute.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: osu-wave-v2-linux-appstream
+          path: dist/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
