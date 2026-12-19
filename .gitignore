@@ -25,3 +25,4 @@ gateway/.vercel/
 !/docs/*.png
 !/docs/v2/screens/*.png
 !/preview/v2/screens/*.png
+/result
