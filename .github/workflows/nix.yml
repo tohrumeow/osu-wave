@@ -55,6 +55,7 @@ jobs:
           test -f "$app/share/applications/osu-wave.desktop"
           test -f "$app/share/metainfo/io.github.tohrumeow.osuwave.metainfo.xml"
           test -d "$app/share/osu-wave/node_modules/peerjs"
+          grep -q '"desktopName": "osu-wave.desktop"' "$app/share/osu-wave/package.json"
 
           # The Realm addon is the only prebuilt binary the app loads at runtime.
           electron=$(grep -o '/nix/store/[^ ]*-electron-[^/]*/bin/electron' "$app/bin/osu-wave" | head -1)

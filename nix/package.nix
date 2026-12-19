@@ -69,6 +69,12 @@ stdenv.mkDerivation (finalAttrs: {
     # N-API addon used to read osu!lazer's client.realm
     tar -xzf "$realmPrebuild" -C "$appdir/node_modules/realm"
 
+    # Electron takes the Wayland app_id and the X11 WM_CLASS from package.json's
+    # desktopName (CHROME_DESKTOP); otherwise they fall back to "name" and no
+    # longer match osu-wave.desktop and StartupWMClass. Keep "name" as is so
+    # the profile stays in ~/.config/beatloop.
+    node -e "const fs=require('fs'),p=process.argv[1],d=JSON.parse(fs.readFileSync(p,'utf8'));d.desktopName='osu-wave.desktop';fs.writeFileSync(p,JSON.stringify(d,null,2))" "$appdir/package.json"
+
     # Only needed to build release bundles, never at runtime
     rm -rf "$appdir/node_modules/electron"
     find "$appdir/node_modules" -xtype l -delete
