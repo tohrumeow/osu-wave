@@ -1,0 +1,61 @@
+name: Nix build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - package.json
+      - package-lock.json
+      - src/**
+      - scripts/**
+      - .github/workflows/nix.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - package.json
+      - package-lock.json
+      - src/**
+      - scripts/**
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the flake
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Build osu-wave
+        run: nix build .#default --print-out-paths
+
+      - name: Check the packaged app
+        run: |
+          set -euo pipefail
+          app=$(nix build .#default --no-link --print-out-paths)
+          test -x "$app/bin/osu-wave"
+          test -f "$app/share/osu-wave/dist/stretch.mjs"
+          test -f "$app/share/osu-wave/dist/wave.png"
+          test -f "$app/share/osu-wave/node_modules/realm/prebuilds/node/realm.node"
+          test -f "$app/share/applications/osu-wave.desktop"
+          test -f "$app/share/metainfo/io.github.tohrumeow.osuwave.metainfo.xml"
+          test -d "$app/share/osu-wave/node_modules/peerjs"
+
+          # The Realm addon is the only prebuilt binary the app loads at runtime.
+          electron=$(grep -o '/nix/store/[^ ]*-electron-[^/]*/bin/electron' "$app/bin/osu-wave" | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$electron" -e "require('$app/share/osu-wave/node_modules/realm'); console.log('realm ok'); process.exit(0)"
