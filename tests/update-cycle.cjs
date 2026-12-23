@@ -7,6 +7,7 @@ const crypto=require('node:crypto')
 const assert=require('node:assert/strict')
 const {setTimeout:wait}=require('node:timers/promises')
 const {digest}=require('../src/updates.cjs')
+const lazer=process.env.CYCLE_LIBRARY==='lazer'
 const win=process.platform==='win32'
 const name=win?'osu-wave.exe':'osu-wave-linux-x64.AppImage'
 const asset=i=>path.resolve('dist/candidate-'+i,name)
@@ -31,6 +32,7 @@ function library(root){
       'BeatmapID:'+(8100+i),'BeatmapSetID:'+(7100+i),'[TimingPoints]','0,500,4,2,0,100,1,0',''].join('\n'))
     files.push(audio,map)
   }
+  if(lazer)return require('./update-lazer.cjs')(root,files)
   const config=path.join(root,'folders.json')
   fs.writeFileSync(config,JSON.stringify([path.join(root,'Songs')]))
   return [...files,config]
@@ -73,7 +75,10 @@ async function profile(seed){
   await shelf.navigate('fav')
   const hearts=ids(shelf.tracks()).sort()
   const settings=[Number($('volume').value),speed,order,$('lang').value,$('autoUpdates').checked]
-  return {tracks,lists,opened,hearts,settings,favorites:JSON.parse(localStorage.favorites||'[]').sort()}
+  const sources=rows.map(t=>t.source)
+  const collections=(lastResult.collections||[]).map(c=>[c.source,c.name,c.missing,c.songs])
+  const legacy=localStorage.getItem('waveMusicVolume')
+  return {tracks,lists,opened,hearts,settings,sources,collections,legacy,favorites:JSON.parse(localStorage.favorites||'[]').sort()}
 }
 
 // Inject a transport fixture into test packages only. Drive the real renderer IPC.
@@ -88,6 +93,11 @@ function probe(profile){
   const release=JSON.parse(fs.readFileSync(path.join(root,'release.json')))
   app.setPath('userData',root)
   mark('start '+version)
+  require('electron').ipcMain.on('cycle-storage',(event,state)=>{
+    mark('storage '+JSON.stringify(state))
+    event.returnValue=true
+  })
+  app.once('quit',()=>mark('closed '+version))
   const fetchOriginal=globalThis.fetch
   globalThis.fetch=async(url,opts)=>{
     const address=String(url)
@@ -110,7 +120,12 @@ function probe(profile){
           return
         }
         mark('profile '+JSON.stringify(data))
-        if(!old&&process.env.CYCLE_FAIL==='1')process.exit(42)
+        if(!old&&process.env.CYCLE_FAIL==='1'){
+          // Crash after the migrated preferences have reached Chromium storage.
+          window.webContents.session.flushStorageData()
+          setTimeout(()=>process.exit(42),1200)
+          return
+        }
         mark('ui '+version)
         if(!first){
           setTimeout(()=>app.quit(),15000)
@@ -122,6 +137,18 @@ function probe(profile){
         if(await invoke(install)!=='failed')throw Error('bad signature accepted')
         mark('rejected')
         fs.writeFileSync(path.join(root,'valid'),'ok')
+        if(process.env.CYCLE_LIBRARY==='lazer'){
+          // Last save by the old build: path hearts, two volume controls and no v2 backup.
+          await invoke(`(()=>{
+            const tracks=[...all].sort((a,b)=>a.setId-b.setId)
+            localStorage.favorites=JSON.stringify([tracks[1].audio,tracks[4].audio])
+            localStorage.volume='54'
+            localStorage.waveMusicVolume='50'
+            localStorage.removeItem('waveBackupV2')
+            window.dispatchEvent(new Event('wave-playlists-saved'))
+          })()`)
+          window.webContents.session.flushStorageData()
+        }
         const result=await invoke(install)
         if(result!=='restart')throw Error('install '+result)
       }catch(e){mark('error '+e);app.exit(1)}
@@ -135,6 +162,11 @@ async function run(){
   fs.writeFileSync('src/update-key.pem',pair.publicKey.export({format:'pem',type:'spki'}))
   const main='src/main.cjs'
   fs.writeFileSync(main,'('+probe.toString()+')('+profile.toString()+');\n'+fs.readFileSync(main,'utf8'))
+  // Observe storage after the normal preload, before the renderer runs its migrations.
+  fs.appendFileSync('src/preload.cjs',`
+if(process.isMainFrame&&location.protocol==='file:'&&location.pathname.endsWith('/index.html'))
+  ipc.sendSync('cycle-storage',[localStorage.volume,localStorage.getItem('waveMusicVolume'),JSON.parse(localStorage.favorites||'[]')])
+`)
   const meta=require('../package.json')
   delete meta.preview
   for(const i of [1,2]){
@@ -160,7 +192,8 @@ async function run(){
     fs.copyFileSync(asset(1),file)
     for(const suffix of ['','.sig'])fs.copyFileSync(asset(2)+suffix,path.join(root,name+suffix))
     fs.writeFileSync(path.join(root,'release.json'),JSON.stringify(release))
-    const child=spawn(file,[],{env:{...process.env,CYCLE_DIR:root,CYCLE_FAIL:fail?'1':'0',APPIMAGE_EXTRACT_AND_RUN:'1'},windowsHide:true,stdio:'inherit'})
+    const launch=()=>spawn(file,[],{env:{...process.env,CYCLE_DIR:root,CYCLE_FAIL:fail?'1':'0',APPIMAGE_EXTRACT_AND_RUN:'1'},windowsHide:true,stdio:'inherit'})
+    const child=launch()
     child.on('exit',code=>console.log('First launcher exited',code))
     let events='',swapped=false
     const end=Date.now()+240000
@@ -183,17 +216,48 @@ async function run(){
     if(fail)assert.equal(events.split('ui 3.0.0').length,3)
     else assert(events.includes('ui 3.1.0'))
     assert.equal(await digest(file),fail?previous:next)
+    if(lazer){
+      const read=()=>fs.readFileSync(path.join(root,'events'),'utf8')
+      const deadline=Date.now()+60000
+      while(!read().trim().endsWith('closed '+(fail?'3.0.0':'3.1.0'))){
+        if(Date.now()>deadline)throw Error('Missing clean shutdown')
+        await wait(250)
+      }
+      const backup=path.join(root,'before-v2.json')
+      const backupDigest=await digest(backup)
+      const saved=JSON.parse(fs.readFileSync(backup,'utf8'))
+      assert.equal(saved.format,1)
+      assert.equal(saved.settings.volume,'54')
+      assert.deepEqual(JSON.parse(saved.settings.favorites),[files[2],files[8]].map(f=>pathToFileURL(f).href))
+      await wait(1000)
+      launch()
+      while(read().split('\nprofile ').length<(fail?5:4)){
+        if(Date.now()>deadline)throw Error('Missing profile on second launch: '+read().slice(-300))
+        await wait(250)
+      }
+      events=read()
+      assert.equal(await digest(backup),backupDigest)
+      const states=events.split('\n').filter(line=>line.startsWith('storage ')).map(line=>JSON.parse(line.slice(8)))
+      console.log('Storage at startup',states)
+      assert.equal(states.length,fail?5:4)
+      assert.deepEqual(states[2],['54','50',JSON.parse(saved.settings.favorites)])
+      for(const state of states.slice(3))assert.deepEqual(state,['27',null,['map:7102:8102','map:7105:8105']])
+      console.log('PASS migration, backup and repeat launch',fail?'rollback':'install')
+    }
     const snapshots=events.split('\n').filter(line=>line.startsWith('profile ')).map(line=>JSON.parse(line.slice(8)))
-    assert.equal(snapshots.length,fail?3:2)
+    assert.equal(snapshots.length,(fail?3:2)+Number(lazer))
     const [before,...after]=snapshots
     assert.deepEqual(before.tracks,Array.from({length:6},(_,i)=>[7101+i,8101+i,'Track '+(i+1),'Artist '+(i+1),pathToFileURL(files[2*i]).href]))
     assert.deepEqual(before.opened,[['Вечер ✦',[7106,7101,7104]],['Daily',[7104,7102,7105,7101]]])
     assert.deepEqual(before.hearts,[7102,7105])
     assert.deepEqual(before.favorites,['map:7102:8102','map:7105:8105'])
     assert.deepEqual(before.settings,[27,'dt','title','ru',false])
+    assert.deepEqual(before.sources,Array(6).fill(lazer?'lazer':'stable'))
+    assert.equal(before.legacy,null)
+    if(lazer)assert.deepEqual(before.collections,[['lazer','lazer ✦',0,[8,0,4].map(i=>pathToFileURL(files[i]).href)]])
     for(const snapshot of after)assert.deepEqual(snapshot,before)
     assert.deepEqual(await Promise.all(files.map(digest)),hashes)
-    console.log('PASS profile',fail?'rollback':'install','6 tracks, 2 playlists, 2 favorites, 5 settings, 13 file digests')
+    console.log('PASS profile',fail?'rollback':'install',process.env.CYCLE_LIBRARY,'6 tracks, 2 playlists, 2 favorites, 5 settings, file digests:',files.length)
     console.log(fail?'PASS rollback and original UI':'PASS install and startup receipt',await digest(file))
   }
 }
