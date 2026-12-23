@@ -92,8 +92,9 @@ function probe(profile){
   const fs=require('node:fs'),path=require('node:path')
   const root=process.env.CYCLE_DIR
   const mark=x=>fs.appendFileSync(path.join(root,'events'),x+'\n')
-  const version=require('../package.json').version
-  const old=version==='3.0.0'
+  if(require('../package.json').version!=='2.22.0')throw Error('wrong version')
+  const old=!fs.existsSync(path.join(__dirname,'local-api.cjs'))
+  const version=old?'original':'local-api'
   const first=old&&!fs.existsSync(path.join(root,'events'))
   const release=JSON.parse(fs.readFileSync(path.join(root,'release.json')))
   app.setPath('userData',root)
@@ -133,11 +134,17 @@ function probe(profile){
         }
         mark('ui '+version)
         if(!first){
+          if(!old){
+            const status=await invoke("player.updates('check')")
+            if(status.status!=='current')throw Error('offered again')
+            if(!await invoke("!!document.getElementById('localApi')"))throw Error('missing API')
+            mark('current after same version install')
+          }
           setTimeout(()=>app.quit(),15000)
           return
         }
         const offer=await invoke("player.updates('check')")
-        if(!offer.installable)throw Error(JSON.stringify(offer))
+        if(!offer.sameVersion||!offer.installable||offer.tag!=='v2.22')throw Error(JSON.stringify(offer))
         const install="player.updates('install',"+JSON.stringify(offer.revision)+")"
         if(await invoke(install)!=='failed')throw Error('bad signature accepted')
         mark('rejected')
@@ -166,16 +173,22 @@ async function run(){
   const pair=crypto.generateKeyPairSync('ed25519')
   fs.writeFileSync('src/update-key.pem',pair.publicKey.export({format:'pem',type:'spki'}))
   const main='src/main.cjs'
+  const files=["src/i18n.js","src/index.html","src/main.cjs","src/playback.js","src/preload.cjs","src/room-view.js","src/settings.js","src/style.css","src/theater.js","src/ui.js","scripts/pack.cjs"]
+  const candidate=new Map(files.map(f=>[f,fs.readFileSync(f)]))
+  const meta=require('../package.json')
+  delete meta.preview
+  for(const i of [1,2]){
+    for(const f of files){
+      const data=i===1?execFileSync('git',['show','9872d5fb5027ed4a4e7f96745cc7eb891ff99c3c:'+f],{maxBuffer:8000000}):candidate.get(f)
+      fs.writeFileSync(f,data)
+    }
   fs.writeFileSync(main,'('+probe.toString()+')('+profile.toString()+');\n'+fs.readFileSync(main,'utf8'))
   // Observe storage after the normal preload, before the renderer runs its migrations.
   fs.appendFileSync('src/preload.cjs',`
 if(process.isMainFrame&&location.protocol==='file:'&&location.pathname.endsWith('/index.html'))
   ipc.sendSync('cycle-storage',[localStorage.volume,localStorage.getItem('waveMusicVolume'),JSON.parse(localStorage.favorites||'[]')])
 `)
-  const meta=require('../package.json')
-  delete meta.preview
-  for(const i of [1,2]){
-    meta.version=i===1?'3.0.0':'3.1.0'
+
     fs.writeFileSync('package.json',JSON.stringify(meta))
     for(const script of ['pack','candidate'])
       execFileSync(process.execPath,['scripts/'+script+'.cjs','--build-'+i],{stdio:'inherit',windowsHide:true})
@@ -183,11 +196,11 @@ if(process.isMainFrame&&location.protocol==='file:'&&location.pathname.endsWith(
   await require('../scripts/update-signing.cjs').signFile(asset(2),meta,pair.privateKey)
   const previous=await digest(asset(1)),next=await digest(asset(2))
   assert.notEqual(previous,next)
-  const release={tag_name:'v3.1',assets:[]}
+  const release={tag_name:'v2.22',assets:[]}
   for(const suffix of ['','.sig']){
     const file=asset(2)+suffix
-    release.assets.push({name:name+suffix,state:'uploaded',size:fs.statSync(file).size,digest:await digest(file),
-      browser_download_url:'https://github.com/tohrumeow/osu-wave/releases/download/v3.1/'+name+suffix})
+    release.assets.push({name:name+suffix,state:'uploaded',created_at:new Date().toISOString(),size:fs.statSync(file).size,digest:await digest(file),
+      browser_download_url:'https://github.com/tohrumeow/osu-wave/releases/download/v2.22/'+name+suffix})
   }
   for(const fail of [false,true]){
     const root=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'cycle-'))
@@ -208,23 +221,23 @@ if(process.isMainFrame&&location.protocol==='file:'&&location.pathname.endsWith(
       const log=fs.readFileSync(path.join(root,'events'),'utf8')
       if(log!==events){console.log(log.slice(events.length));events=log}
       assert(!log.includes('error '),log)
-      if(!log.includes('start 3.1.0'))continue
+      if(!log.includes('start local-api'))continue
       if(!swapped){assert.equal(await digest(file),next);swapped=true}
       if(fs.readdirSync(root).some(n=>n.startsWith('.osuwave-update-')))continue
-      if(fail&&log.split('ui 3.0.0').length!==3)continue
+      if(fail&&log.split('ui original').length!==3)continue
       break
     }
-    assert(swapped&&events.includes('rejected')&&events.includes('ui 3.0.0'))
+    assert(swapped&&events.includes('rejected')&&events.includes('ui original'))
     assert.equal(events.split('request '+name+'\n').length,2)
     assert.equal(events.split('request '+name+'.sig\n').length,3)
     assert.equal(fs.readdirSync(root).some(n=>n.startsWith('.osuwave-update-')),false)
-    if(fail)assert.equal(events.split('ui 3.0.0').length,3)
-    else assert(events.includes('ui 3.1.0'))
+    if(fail)assert.equal(events.split('ui original').length,3)
+    else assert(events.includes('ui local-api')&&events.includes('current after same version install'))
     assert.equal(await digest(file),fail?previous:next)
     if(lazer){
       const read=()=>fs.readFileSync(path.join(root,'events'),'utf8')
       const deadline=Date.now()+60000
-      while(!read().trim().endsWith('closed '+(fail?'3.0.0':'3.1.0'))){
+      while(!read().trim().endsWith('closed '+(fail?'original':'local-api'))){
         if(Date.now()>deadline)throw Error('Missing clean shutdown')
         await wait(250)
       }
