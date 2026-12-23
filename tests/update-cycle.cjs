@@ -10,8 +10,73 @@ const win=process.platform==='win32'
 const name=win?'osu-wave.exe':'osu-wave-linux-x64.AppImage'
 const asset=i=>path.resolve('dist/candidate-'+i,name)
 
+// Keep the song files separate from the executable. The only copy of the expected profile lives
+// in the supervising test process, never in the updater or its backup folder.
+function library(root){
+  const files=[]
+  for(let i=1;i<=6;i++){
+    const folder=path.join(root,'Songs','Карта '+i)
+    fs.mkdirSync(folder,{recursive:true})
+    const wave=Buffer.alloc(16044)
+    wave.write('RIFF');wave.writeUInt32LE(wave.length-8,4);wave.write('WAVEfmt ',8)
+    wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22)
+    wave.writeUInt32LE(8000,24);wave.writeUInt32LE(16000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34)
+    wave.write('data',36);wave.writeUInt32LE(16000,40)
+    for(let n=0;n<8000;n++)wave.writeInt16LE(Math.round(600*Math.sin(n*i*.11)),44+2*n)
+    const audio=path.join(folder,'audio.wav'),map=path.join(folder,'map.osu')
+    fs.writeFileSync(audio,wave)
+    fs.writeFileSync(map,['osu file format v14','[General]','AudioFilename: audio.wav','Mode: 0',
+      '[Metadata]','Title:Track '+i,'Artist:Artist '+i,'Creator:Cycle','Version:Test',
+      'BeatmapID:'+(8100+i),'BeatmapSetID:'+(7100+i),'[TimingPoints]','0,500,4,2,0,100,1,0',''].join('\n'))
+    files.push(audio,map)
+  }
+  const config=path.join(root,'folders.json')
+  fs.writeFileSync(config,JSON.stringify([path.join(root,'Songs')]))
+  return [...files,config]
+}
+
+// Runs in the actual player renderer. Seed only on the first old-version launch.
+async function profile(seed){
+  const until=Date.now()+15000
+  while(busy||all.length!==6){
+    if(Date.now()>until)throw Error('Library count '+all.length+' busy '+busy)
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  const rows=[...all].sort((a,b)=>a.setId-b.setId)
+  const ids=list=>list.map(t=>t.setId)
+  if(seed){
+    favorite(rows[1]);favorite(rows[4])
+    $('volume').value=27
+    $('volume').oninput()
+    setSpeed('dt')
+    localStorage.order='title'
+    localStorage.lang='ru'
+    localStorage.autoUpdates='false'
+    localStorage.playlists=JSON.stringify([
+      {name:'Вечер ✦',songs:[5,0,3].map(i=>music.ref(rows[i]))},
+      {name:'Daily',songs:[3,1,4,0].map(i=>music.ref(rows[i]))}
+    ])
+    window.dispatchEvent(new Event('wave-playlists-saved'))
+    return
+  }
+  const tracks=rows.map(t=>[t.setId,t.mapId,t.title,t.artist,t.audio])
+  const lists=JSON.parse(localStorage.playlists||'[]')
+  const opened=[]
+  for(const p of lists){
+    await shelf.navigate('playlists')
+    const tile=[...document.querySelectorAll('.playlistTile')].find(el=>el.querySelector('.meta div')?.textContent===p.name)
+    if(!tile)throw Error('Missing playlist '+p.name)
+    tile.click()
+    opened.push([p.name,ids(shelf.tracks())])
+  }
+  await shelf.navigate('fav')
+  const hearts=ids(shelf.tracks()).sort()
+  const settings=[Number($('volume').value),speed,order,$('lang').value,$('autoUpdates').checked]
+  return {tracks,lists,opened,hearts,settings,favorites:JSON.parse(localStorage.favorites||'[]').sort()}
+}
+
 // Inject a transport fixture into test packages only. Drive the real renderer IPC.
-function probe(){
+function probe(profile){
   const {app}=require('electron')
   const fs=require('node:fs'),path=require('node:path')
   const root=process.env.CYCLE_DIR
@@ -22,7 +87,6 @@ function probe(){
   const release=JSON.parse(fs.readFileSync(path.join(root,'release.json')))
   app.setPath('userData',root)
   mark('start '+version)
-  if(!old&&process.env.CYCLE_FAIL==='1')process.exit(42)
   const fetchOriginal=globalThis.fetch
   globalThis.fetch=async(url,opts)=>{
     const address=String(url)
@@ -34,14 +98,23 @@ function probe(){
     return new Response(require('node:stream').Readable.toWeb(fs.createReadStream(path.join(root,file.name))))
   }
   app.once('browser-window-created',(_,window)=>{
-    window.webContents.once('did-finish-load',async()=>{
+    const invoke=js=>window.webContents.executeJavaScript(js)
+    let seed=first
+    window.webContents.on('did-finish-load',async()=>{
       try{
+        const data=await invoke('('+profile.toString()+')('+seed+')')
+        if(seed){
+          seed=false
+          window.webContents.reload()
+          return
+        }
+        mark('profile '+JSON.stringify(data))
+        if(!old&&process.env.CYCLE_FAIL==='1')process.exit(42)
         mark('ui '+version)
         if(!first){
           setTimeout(()=>app.quit(),15000)
           return
         }
-        const invoke=js=>window.webContents.executeJavaScript(js)
         const offer=await invoke("player.updates('check')")
         if(!offer.installable)throw Error(JSON.stringify(offer))
         const install="player.updates('install',"+JSON.stringify(offer.revision)+")"
@@ -60,7 +133,7 @@ async function run(){
   const pair=crypto.generateKeyPairSync('ed25519')
   fs.writeFileSync('src/update-key.pem',pair.publicKey.export({format:'pem',type:'spki'}))
   const main='src/main.cjs'
-  fs.writeFileSync(main,'('+probe.toString()+')();\n'+fs.readFileSync(main,'utf8'))
+  fs.writeFileSync(main,'('+probe.toString()+')('+profile.toString()+');\n'+fs.readFileSync(main,'utf8'))
   const meta=require('../package.json')
   delete meta.preview
   for(const i of [1,2]){
@@ -80,6 +153,8 @@ async function run(){
   }
   for(const fail of [false,true]){
     const root=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'cycle-'))
+    const files=library(root)
+    const hashes=await Promise.all(files.map(digest))
     const file=path.join(root,win?'player.exe':'player.AppImage')
     fs.copyFileSync(asset(1),file)
     for(const suffix of ['','.sig'])fs.copyFileSync(asset(2)+suffix,path.join(root,name+suffix))
@@ -107,6 +182,17 @@ async function run(){
     if(fail)assert.equal(events.split('ui 3.0.0').length,3)
     else assert(events.includes('ui 3.1.0'))
     assert.equal(await digest(file),fail?previous:next)
+    const snapshots=events.split('\n').filter(line=>line.startsWith('profile ')).map(line=>JSON.parse(line.slice(8)))
+    assert.equal(snapshots.length,fail?3:2)
+    const [before,...after]=snapshots
+    assert.deepEqual(before.tracks,Array.from({length:6},(_,i)=>[7101+i,8101+i,'Track '+(i+1),'Artist '+(i+1),files[2*i]]))
+    assert.deepEqual(before.opened,[['Вечер ✦',[7106,7101,7104]],['Daily',[7104,7102,7105,7101]]])
+    assert.deepEqual(before.hearts,[7102,7105])
+    assert.equal(before.favorites.length,2)
+    assert.deepEqual(before.settings,[27,'dt','title','ru',false])
+    for(const snapshot of after)assert.deepEqual(snapshot,before)
+    assert.deepEqual(await Promise.all(files.map(digest)),hashes)
+    console.log('PASS profile',fail?'rollback':'install','6 tracks, 2 playlists, 2 favorites, 5 settings, 13 file digests')
     console.log(fail?'PASS rollback and original UI':'PASS install and startup receipt',await digest(file))
   }
 }
