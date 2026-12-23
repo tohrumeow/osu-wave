@@ -42,7 +42,7 @@ async function build(){
     // normalize spaces and punctuation, so preserve the display name in a ZIP.
     fs.copyFileSync(portable,target)
     const zip=join(output,'osu-wave-windows-x64.zip')
-    run('tar.exe',['-a','-cf',zip,'--options','zip:compression=store','-C',dirname(portable),basename(portable)])
+    run(join(process.env.SystemRoot,'System32','tar.exe'),['-a','-cf',zip,'--options','zip:compression=store','-C',dirname(portable),basename(portable)])
     fs.writeFileSync(zip+'.sha256',await digest(zip)+'  '+basename(zip)+'\n')
     console.log('GitHub asset with label:',filename+'#'+basename(portable))
   }else if(mac){

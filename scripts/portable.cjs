@@ -11,7 +11,7 @@ const source='dist/osu-wave'+suffix
 if(require('../src/updates.cjs').buildLabel(JSON.parse(fs.readFileSync(join(source,'resources/app/package.json'),'utf8')))!==tag)throw Error('Packed version mismatch')
 const portable=join('dist','portable'+suffix,'osu!wave '+tag.replace(/^v/,'V')+'.exe')
 fs.mkdirSync('dist/portable'+suffix,{recursive:true})
-run('tar.exe',['-a','-cf',zip,'-C',source,'.'])
+run(join(process.env.SystemRoot,'System32','tar.exe'),['-a','-cf',zip,'-C',source,'.'])
 const hash=createHash('sha256')
 const buffer=Buffer.alloc(1024*1024),fd=fs.openSync(zip,'r')
 try{
