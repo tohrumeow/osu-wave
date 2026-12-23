@@ -1,4 +1,4 @@
-// Wrap the already tested native build. No upload, update, signing or publishing.
+// Wrap the already tested native build. No upload or publishing.
 const fs=require('node:fs')
 const {join,resolve,dirname,basename}=require('node:path')
 const {createHash}=require('node:crypto')
@@ -32,6 +32,8 @@ async function build(){
     assert.equal(await digest(file),await digest(src),src)
     count++
   }
+  for(const name of ['update-signature.cjs','update-key.pem'])
+    assert.equal(await digest(join(dir,name)),await digest(join('src',name)),name)
   console.log('Verified',count,'source files')
   fs.mkdirSync(output,{recursive:true})
   if(win){
@@ -72,6 +74,8 @@ async function build(){
   }
   const sha=await digest(target)
   fs.writeFileSync(target+'.sha256',sha+'  '+filename+'\n')
+  if(win&&!meta.preview&&!process.env.CI&&require('./update-signing.cjs').configured)
+    await require('./update-signing.cjs').signFile(target,meta)
   console.log(require('../src/updates.cjs').buildLabel(meta),filename,sha)
 }
 build().catch(err=>{console.error(err);process.exitCode=1})

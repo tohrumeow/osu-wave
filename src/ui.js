@@ -1190,3 +1190,5 @@ account.init()
 setSpeed(speed)
 // Show the last local snapshot first, then reconcile in the background.
 load('cache').then(()=>load()).then(()=>guide.auto())
+
+setTimeout(()=>player.updates('ready').catch(()=>{}),8000)
