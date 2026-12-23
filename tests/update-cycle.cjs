@@ -1,6 +1,7 @@
 // Run only in a disposable Actions checkout. Builds use a disposable publisher.
 const fs=require('node:fs')
 const path=require('node:path')
+const {pathToFileURL}=require('node:url')
 const {spawn,execFileSync}=require('node:child_process')
 const crypto=require('node:crypto')
 const assert=require('node:assert/strict')
@@ -185,10 +186,10 @@ async function run(){
     const snapshots=events.split('\n').filter(line=>line.startsWith('profile ')).map(line=>JSON.parse(line.slice(8)))
     assert.equal(snapshots.length,fail?3:2)
     const [before,...after]=snapshots
-    assert.deepEqual(before.tracks,Array.from({length:6},(_,i)=>[7101+i,8101+i,'Track '+(i+1),'Artist '+(i+1),files[2*i]]))
+    assert.deepEqual(before.tracks,Array.from({length:6},(_,i)=>[7101+i,8101+i,'Track '+(i+1),'Artist '+(i+1),pathToFileURL(files[2*i]).href]))
     assert.deepEqual(before.opened,[['Вечер ✦',[7106,7101,7104]],['Daily',[7104,7102,7105,7101]]])
     assert.deepEqual(before.hearts,[7102,7105])
-    assert.equal(before.favorites.length,2)
+    assert.deepEqual(before.favorites,['map:7102:8102','map:7105:8105'])
     assert.deepEqual(before.settings,[27,'dt','title','ru',false])
     for(const snapshot of after)assert.deepEqual(snapshot,before)
     assert.deepEqual(await Promise.all(files.map(digest)),hashes)
