@@ -37,7 +37,7 @@ async function run(win){
   for(const name of ['mini','wave','vinyl']){
     const dir=path.join(root,name),zip=path.resolve('docs/site/widgets/osuwave-'+name+'.zip')
     fs.mkdirSync(dir)
-    if(process.platform==='win32')execFileSync('tar.exe',['-xf',zip,'-C',dir],{windowsHide:true})
+    if(process.platform==='win32')execFileSync(path.join(process.env.SystemRoot,'System32','tar.exe'),['-xf',zip,'-C',dir],{windowsHide:true})
     else execFileSync('unzip',['-q',zip,'-d',dir])
     key=null
     await main('$("apiName").value="'+name+'";$("apiControl").checked=true;$("apiIssue").click()')
@@ -79,6 +79,13 @@ async function run(win){
     await check('!document.body.classList.contains("playing")&&!el("seek").disabled')
     console.log('PASS controls',i)
   }
+  await main("setSpeed('nc')")
+  await until(async()=>{const state=await widgets[0].client.state();return state.speed==='nc'&&state.rate===1.5},'nightcore')
+  await main("setSpeed('nm')")
+  await widgets[1].evalUI('el("connect").click()')
+  await wait(400)
+  await widgets[1].check('!el("controls").disabled&&!!el("cover").style.backgroundImage')
+  console.log('PASS mods and reconnect')
   for(const w of widgets){
     await main('$("apiGrants").querySelector("button").click()')
     await w.check('el("controls").disabled')
@@ -87,7 +94,7 @@ async function run(win){
   console.log('PASS revoke all')
 }
 app.once('browser-window-created',(_,win)=>{
-  win.webContents.on('console-message',(_,d)=>{if(d.level==='error')console.error(d.message.slice(0,200))})
+  win.webContents.on('console-message',event=>{if(event.level==='error')console.error(event.message.slice(0,200))})
   win.webContents.once('did-finish-load',()=>run(win).then(()=>app.exit(0),async e=>{
     console.error(e)
     for(const w of widgets)console.error(await w.evalUI('[el("title").textContent,el("notice").textContent,el("time").textContent,!!el("cover").style.backgroundImage,el("volume").value]'))

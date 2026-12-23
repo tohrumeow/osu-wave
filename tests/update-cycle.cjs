@@ -161,8 +161,14 @@ function probe(profile){
           })()`)
           window.webContents.session.flushStorageData()
         }
-        const result=await invoke(install)
-        if(result!=='restart')throw Error('install '+result)
+        const label=await invoke(`(async()=>{
+          await $('checkUpdate').onclick()
+          if($('releaseDetails').hidden||$('openRelease').disabled||$('newVersion').textContent!=='v2.22')
+            throw Error('missing update')
+          return [$('updateLabel').textContent,$('openRelease').textContent].join(' / ')
+        })()`)
+        mark('update UI '+label)
+        await invoke("$('openRelease').click()")
       }catch(e){mark('error '+e);app.exit(1)}
     })
   })
