@@ -28,8 +28,33 @@ jobs:
       - name: Fetch AppImage tools (checked by candidate.cjs)
         if: runner.os == 'Linux'
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends appstream
+          appstreamcli --version
           curl --retry 3 -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o dist/appimagetool
           curl --retry 3 -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o dist/runtime-x86_64
+      - name: Validate release AppImage and seal for local signing
+        if: runner.os == 'Linux' && matrix.library == 'stable' && github.repository == 'tohrumeow/osu-wave'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/pack.cjs --fresh --build-222
+          node scripts/candidate.cjs --build-222 2>&1 | tee "$RUNNER_TEMP/package.log"
+          grep -q 'AppStream upstream metadata found' "$RUNNER_TEMP/package.log"
+          appstreamcli validate-tree --no-net dist/osu-wave-222
+          file=dist/candidate-222/osu-wave-linux-x64.AppImage
+          sha256sum "$file"
+          echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVQVENDQXFXZ0F3SUJBZ0lVWXZ4dlErNFpjVWdzaUlVVnhWU2dLV2M4dy9Jd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0xqRXNNQ29HQTFVRUF3d2pWR1Z0Y0c5eVlYSjVJRkpESURJeU1pQmhjblJwWm1GamRDQjBjbUZ1YzNCdgpjblF3SGhjTk1qWXhNakl6TWpBeE5UUXpXaGNOTWpZeE1qTXdNakF4TlRReldqQXVNU3d3S2dZRFZRUUREQ05VClpXMXdiM0poY25rZ1VrTWdNakl5SUdGeWRHbG1ZV04wSUhSeVlXNXpjRzl5ZERDQ0FhSXdEUVlKS29aSWh2Y04KQVFFQkJRQURnZ0dQQURDQ0FZb0NnZ0dCQU4zVVZzc1dmNGxiWVFiSUZETlJ0SFhWUDh1VUs5ZGRQRVBuNlVmegpxYjg3N0FsLzd5V0NvemN4aVJDS0h4OGdYZjlxUHlkdDB3ZXdlTjVyWC9GRHNvY3RDMFZIZjlIMUhDaEF2dEowCnUwY0F3d1J2UFRwMEdBSGlFaG1vN2RzaGViZk55L3VnZTUwNiszZ3lROHNNblNXNVQzUkcvN2xTS2RmSnhVSEwKMHhDVnc5ekljV1QrMFFwWDFxL3l6QkI1VFBKZzl3VzlJc1ljYVZOZUlqY2JTTUNCVWFBdzAvWHFuenJMOWZydwpZYkF5NzFNb2tJM1RxYmVMcXA3WUk5S3dFQVg5OGhYb3lEWnp0S2p5TGtPZmZTRHYxT2JXNjBZalUyZTIwcy9jCjJRTml0aVpEeThTS3JSUGFkZVltL0lpTEZqQVZGekRhOVN3QWlobVJrVC9qZmZlSU5BMThkVEZBYy8zQ2lsVFIKVkJqZHAxNnZXbk5kMWNMd0dGZmVBeUJDUVdWeHJoNGZEVmxaM2RBbDN4cmRENVBCOENJbEFJT1hVN2ppQ0l1OQozNmpjcUhVei9BNGJ3YjFmeVpWSWUrRVNKSy9mc00xeGZma3ZxT05PRExIZ3VBd2tFcnY0V0xVZ2wyV0JMYlI2Cnk3VHFOQ0FGb2Y4eCtnNzZqZlVNODJwTFRRSURBUUFCbzFNd1VUQWRCZ05WSFE0RUZnUVVBNVdVbm1lQVM5LysKVkF3RkhWUUc1Si9FNnJBd0h3WURWUjBqQkJnd0ZvQVVBNVdVbm1lQVM5LytWQXdGSFZRRzVKL0U2ckF3RHdZRApWUjBUQVFIL0JBVXdBd0VCL3pBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVlFQVJhU0NYNmZUTzRFZzhBOWlKY0pFCnpJVFBsbFJJRzZOdkx5bU9LaHJZYXBRRXBQZXgwZ0M5U3owU1lqcktaaWVJMjNPTFZ0NlJ2M3o2Z09sMGtVQm4KdFMwNmN3RXdMQlRUajhGaXlBTE9VeVVRQzdJeXhUZXJoOVJlOUo2MDFrcktVaVIxNDJ3SVVRb2hBSk5IYVlSTgo4M3c3clY2VUVka0lLSDl2ZGVlL1l5OWJxQmdyVzlFVThQeERZa3A4UDZMeXFITFpvMjNuQjh3Z1MwRjV4OVZmCjU3eWVCTHN0V1VtdyswU2dZNWRmT1BuTWpFUER0c1BlelJVOG9CQjdFbmJmbW5XM3BQaXlIM2RJbXgrWnZ2VGsKaU9rU3EzVmNOTFFDVWRhLzRpVi8yb0ZlbituZU1uYmVXYW80OWg5OEU3MlNQcmRBK3I3anMwWjBDR1ZCYlN1MQo5SStqZnZacitsdFlCeUZ4dVNBeWQzNXVEL1NzVFdMR3lSRVl0NlJnV0N5YVBGVWgzTE9jMS9MQWtLRHVVeFBaClAwV0xwaDFqc2VnMHRZUXJSY3JQYUFuemRCeWpZR1dkckg2NnV0RDFoNzhITjJ4N2xuKzBla3pHSVdDNUtqajAKUUhLdFdHUHh3Y1VmOWptSFZ0bzAvUnhUTWtEQU1UMldkcmU5SWFsblhZRGMKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -d > "$RUNNER_TEMP/recipient.pem"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$file" -outform DER -out dist/linux-222.cms "$RUNNER_TEMP/recipient.pem"
+      - name: Retain encrypted package for local verification only
+        if: runner.os == 'Linux' && matrix.library == 'stable' && github.repository == 'tohrumeow/osu-wave'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sealed-linux-222
+          path: dist/linux-222.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Package two versions, verify signature rejection, install and rollback
         shell: bash
         run: |

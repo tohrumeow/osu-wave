@@ -1057,7 +1057,7 @@ else app.whenReady().then(()=>{
   win.webContents.on('did-start-loading',()=>discord.stop())
   win.on('closed',()=>{stopProbe();library.close();app.quit()})
   tray=new Tray(icon)
-  updateAlerts=createUpdateAlerts({platform:process.platform,tray,Notification:require('electron').Notification,icon,tr,open:openRelease})
+  updateAlerts=createUpdateAlerts({platform:process.platform,tray,Notification:require('electron').Notification,icon,tr,open:()=>{mode('full');send('reviewUpdate')}})
   tray.on('click',()=>mode(win.isVisible() && view==='full'?'mini':'full'))
   updateTray()
   app.on('second-instance',(_,args)=>{if(!args.includes('--wave-login'))mode('full')})
