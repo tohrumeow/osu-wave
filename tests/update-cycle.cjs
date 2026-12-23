@@ -32,7 +32,12 @@ function library(root){
       'BeatmapID:'+(8100+i),'BeatmapSetID:'+(7100+i),'[TimingPoints]','0,500,4,2,0,100,1,0',''].join('\n'))
     files.push(audio,map)
   }
-  if(lazer)return require('./update-lazer.cjs')(root,files)
+  if(lazer){
+    // Realm's native event loop outlives db.close(). Isolate it from the test runner.
+    execFileSync(process.execPath,[require.resolve('./update-lazer.cjs'),root],
+      {input:JSON.stringify(files),stdio:['pipe','inherit','inherit'],timeout:30000,windowsHide:true})
+    return JSON.parse(fs.readFileSync(path.join(root,'fixture-files.json'),'utf8'))
+  }
   const config=path.join(root,'folders.json')
   fs.writeFileSync(config,JSON.stringify([path.join(root,'Songs')]))
   return [...files,config]

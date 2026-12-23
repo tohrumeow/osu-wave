@@ -12,7 +12,7 @@ const schema=[
   {name:'BeatmapSet',properties:{ID:'string',OnlineID:'int',DateAdded:'date',Beatmaps:'Map[]',Files:'NamedFile[]'}}
 ]
 
-module.exports=function lazer(root,sources){
+function lazer(root,sources){
   const dir=path.join(root,'osu!lazer')
   fs.mkdirSync(dir)
   const dbPath=path.join(dir,'client.realm'),files=[],checksums=[]
@@ -41,4 +41,11 @@ module.exports=function lazer(root,sources){
   }finally{db.close()}
   fs.writeFileSync(path.join(root,'folders.json'),JSON.stringify([dir]))
   return [...files,dbPath,path.join(root,'folders.json')]
+}
+
+if(require.main===module){
+  const root=process.argv[2]
+  const files=lazer(root,JSON.parse(fs.readFileSync(0,'utf8')))
+  fs.writeFileSync(path.join(root,'fixture-files.json'),JSON.stringify(files))
+  process.exit(0)
 }
