@@ -153,3 +153,23 @@ test('phone export preserves playlist order, deduplicates files and refuses fore
   assert.equal(ack.sent,true)
   assert.equal(fs.existsSync(staged),false)
 })
+
+test('Desktop Connect returns the initial QR, refreshes the invitation and stops',async t=>{
+  const host='192.168.10.24'
+  t.mock.method(require('node:os'),'networkInterfaces',()=>({test:[{family:'IPv4',address:host,internal:false}]}))
+  const proto=require('node:https').Server.prototype
+  const listen=proto.listen
+  t.mock.method(proto,'listen',function(port,address,...args){
+    assert.equal(address,host)
+    return listen.call(this,0,'127.0.0.1',...args)
+  })
+  const pc=require('../src/connect.cjs').desktop(()=>({tracks:[],collections:[]}),()=>{})
+  t.after(()=>pc.stop())
+  const first=await pc.handle('start',{host,rate:96})
+  assert.ok(first.link&&first.qr?.length>20&&first.qr.every(row=>row.length===first.qr.length))
+  assert.ok((await pc.handle('state')).link===first.link)
+  const next=await pc.handle('new')
+  assert.ok(next.link&&next.link!==first.link&&next.qr?.length>20)
+  await pc.handle('stop')
+  assert.ok(!(await pc.handle('state')).link)
+})

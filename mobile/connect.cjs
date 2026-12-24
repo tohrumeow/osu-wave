@@ -64,7 +64,114 @@ function matrix(link){
 function accountTag(pin,id){
   return require('node:crypto').createHash('sha256').update(pin+'.'+id).digest('hex')
 }
+// Phone files stay on the phone. Only the authenticated session can answer a
+// single outstanding play request; the desktop never supplies a filesystem path.
+function phoneLibrary(){
+  let wake,art
+  function endArt(result=[]){
+    if(!art)return
+    clearTimeout(art.timer)
+    art.resolve(result)
+    art=null
+  }
+  function covers(key,ids){
+    if(!status()||key!==version||art||!Array.isArray(ids)||!ids.length||ids.length>6||
+       !ids.every(i=>Number.isInteger(i)&&songs[i]))return []
+    return new Promise(resolve=>{
+      art={ids,resolve,request:secret(),timer:setTimeout(endArt,8000)}
+      wake?.()
+    })
+  }
+  function progress(){
+    return pending?{id:pending.id,loaded:pending.loaded||0,total:pending.total||0}:null
+  }
+  let songs=[],version='',pending,touched=0,receiving=false
+  function cancel(){
+    if(!pending)return
+    clearTimeout(pending.timer)
+    pending.resolve(null)
+    pending=null
+  }
+  function clear(){cancel();endArt();wake?.();songs=[];version='';touched=0}
+  function status(){
+    if(!receiving&&Date.now()-touched>18000)clear()
+    return version
+  }
+  function tracks(key){return status()&&version===key?songs:[]}
+  function audio(key,id){
+    if(!status()||key!==version||!Number.isInteger(id)||!songs[id])return null
+    cancel()
+    return new Promise(resolve=>{
+      pending={id,resolve,request:secret(),timer:setTimeout(cancel,60000)}
+      wake?.()
+    })
+  }
+  async function receive(req,valid){
+    const kind=req.url.slice('/device/'.length)
+    const list=kind==='catalog',request=pending
+    if(kind==='stop'){clear();return 'ok'}
+    if(kind==='wait'){
+      if(!status())return 'refresh'
+      touched=Date.now()
+      if(!pending&&!art&&!wake)await new Promise(resolve=>{
+        const timer=setTimeout(()=>wake?.(),2500)
+        wake=()=>{clearTimeout(timer);wake=null;resolve()}
+      })
+      if(!valid()||!version)return 'refresh'
+      if(!pending&&art)return 'art/'+art.request+'/'+art.ids.join(',')
+      return pending?pending.request+'/'+pending.id:'idle'
+    }
+    const artwork=art&&kind==='art/'+art.request?art:null
+    if(kind==='poll'){
+      if(!status())return 'refresh'
+      touched=Date.now()
+      return request?request.request+'/'+request.id:'idle'
+    }
+    if(!list&&!artwork&&(!request||kind!=='audio/'+request.request))throw Error()
+    const size=Number(req.headers['content-length'])
+    if(receiving||!Number.isSafeInteger(size)||size<1||size>(artwork?2:list?12:128)*MB)throw Error()
+    receiving=true
+    if(!list&&!artwork)request.total=size
+    try{
+      const data=Buffer.alloc(size)
+      let n=0
+      for await(const part of req){
+        if(!valid()||n+part.length>size)throw Error()
+        if(!list&&!artwork&&request!==pending)throw Error()
+        part.copy(data,n);n+=part.length
+        if(!list&&!artwork)request.loaded=n
+      }
+      if(!valid()||n!==size)throw Error()
+      if(artwork){
+        if(artwork!==art)throw Error()
+        const images=JSON.parse(data.toString('utf8'))
+        if(!Array.isArray(images)||images.length!==art.ids.length)throw Error()
+        endArt(images.map(v=>typeof v==='string'&&v.length<280000&&v.startsWith('/9j/')&&/^[a-zA-Z0-9+/=]+$/.test(v)?v:''))
+      }else if(list){
+        const rows=JSON.parse(data.toString('utf8'))
+        if(!Array.isArray(rows)||rows.length>50000)throw Error()
+        const normalized=rows.map(row=>{
+          const name=v=>typeof v==='string'?v.slice(0,256):''
+          const id=v=>Number.isSafeInteger(v)&&v>0&&v<=2147483647?v:0
+          return {title:name(row.title),artist:name(row.artist),mapId:id(row.mapId),setId:id(row.setId),modes:id(row.modes)&15}
+        })
+        clear()
+        songs=normalized
+        version=randomBytes(12).toString('hex')
+      }else{
+        if(request!==pending)throw Error()
+        clearTimeout(request.timer)
+        request.resolve(data)
+        pending=null
+      }
+      touched=Date.now()
+      return 'ok'
+    }finally{receiving=false}
+  }
+  return {clear,status,tracks,audio,receive,covers,progress}
+}
 function create(root,host,approve,cert=identity(host),trust={}){
+  const device=phoneLibrary()
   const db=typeof root==='string'?library(root):root
   let confirm,peer='',cached,confirmUntil=0
   const link=()=>'osuwave://connect/'+host+'/'+server.address().port+'/'+cert.pin+'/'+ticket
@@ -90,7 +197,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
   }
   const allow=approve||((ip,code)=>new Promise(resolve=>{
     peer=ip
-    console.log('Phone '+ip+' · enter the code shown on your phone to allow or no to deny.')
+    if(require.main===module)console.log('Phone '+ip+' · enter the code shown on your phone to allow or no to deny.')
     confirmUntil=Math.min(expires,Date.now()+60000)
     const timeout=setTimeout(()=>confirm?.('no'),Math.max(0,confirmUntil-Date.now()))
     confirm=line=>{clearTimeout(timeout);confirm=null;peer='';resolve(line===code&&Date.now()<confirmUntil)}
@@ -133,9 +240,19 @@ function create(root,host,approve,cert=identity(host),trust={}){
     const auth=req.headers.authorization, url=req.url
     res.setHeader('Cache-Control','no-store')
     try {
+      if(req.method==='POST'&&url.startsWith('/device/')){
+        const valid=()=>!!token&&auth==='Bearer '+token
+        if(!valid())return reply(res,403)
+        const result=await device.receive(req,valid)
+        if(!valid())return reply(res,403)
+        lastRequest=Date.now()
+        return reply(res,200,result)
+      }
       if(req.method!=='GET')return reply(res,405)
       // A saved credential can only request a fresh session. It cannot fetch media.
       if(url==='/resume'&&binding&&auth==='Bearer '+binding.key){
+        device.clear()
+        trust.authenticated?.(req.socket.remoteAddress)
         cancelParcel()
         token=secret()
         lastRequest=Date.now()
@@ -156,6 +273,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
           const saved={key:secret(),remote:trust.remote||'',owner:matched?trust.owner:0}
           trust.save(saved,server.address().port)
           binding=saved
+          trust.authenticated?.(req.socket.remoteAddress)
         }
         token=secret()
         lastRequest=Date.now()
@@ -163,6 +281,17 @@ function create(root,host,approve,cert=identity(host),trust={}){
       }
       if(!token || auth!=='Bearer '+token) return reply(res,403)
       lastRequest=Date.now()
+      const bg=/^\/background\/(\d{1,10})\/(\d{1,6})$/.exec(url)
+      if(bg&&db.background){
+        const image=await db.background(+bg[1],+bg[2]).catch(()=>null)
+        if(!image)return reply(res,404)
+        const {stream,size,type}=image
+        if(res.destroyed||auth!=='Bearer '+token){stream.destroy();return reply(res,403)}
+        res.writeHead(200,{'Cache-Control':'no-store','Content-Length':size,'Content-Type':type})
+        res.once('close',()=>stream.destroy())
+        stream.once('error',()=>res.destroy()).pipe(res)
+        return
+      }
       if(url==='/inbox'){
         lastInbox=Date.now()
         return reply(res,200,parcel?.info||'{}')
@@ -200,6 +329,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
         return reply(res,mobileActive?200:409,'OK')
       }
       if(url==='/forget'){
+        device.clear()
         cancelParcel()
         clearActivity()
         trust.clear?.()
@@ -209,6 +339,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
         return reply(res,200,'OK')
       }
       if(url==='/disconnect'){
+        device.clear()
         cancelParcel()
         clearActivity()
         token=''
@@ -314,6 +445,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
     command={id,ms,play,volume,rev:command.rev+1}
   }
   function revoke(){
+    device.clear()
     cancelParcel()
     clearActivity()
     advertised?.()
@@ -326,7 +458,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
     server.closeAllConnections()
   }
   function renew(){trust.clear?.();revoke();ticket=secret();expires=Date.now()+120000;discover()}
-  return {server,panel,revoke,renew,state,control,receiver,answer:line=>confirm?.(line),link,
+  return {device,server,panel,revoke,renew,state,control,receiver,answer:line=>confirm?.(line),link,
     controller:()=>'http://127.0.0.1:'+panel.address().port+'/#'+local}
 }
 if(require.main===module){

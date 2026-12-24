@@ -374,6 +374,7 @@ const shelf=(()=>{
     $('albumEdition').hidden=true
     $('profileMenu').classList.toggle('active',page==='profile')
     for(const b of document.querySelectorAll('#sources [data-filter]'))b.classList.toggle('active',b.dataset.filter===filter)
+    $('count').hidden=page==='owc'&&landing
     $('landing').hidden=!landing
     $('list').hidden=landing
     // Alternate animations on navigation only. Filtering, scrolling and
@@ -455,7 +456,7 @@ const shelf=(()=>{
   }
   function queueOrigin(track){
     if(filter==='artist')return {kind:'artist',name:selected.listName}
-    if(track?.pool)return {kind:'owc',year:track.pool.year}
+    if(track?.pool)return {kind:'owc',year:track.pool.year,mode:track.pool.mode}
     if(filter==='collections'&&selected)return {kind:'collection',id:selected.id,name:selected.name}
     if(filter==='playlists'&&selected){
       if(selected.mix)return {kind:'mix',id:selected.mix}
@@ -469,7 +470,7 @@ const shelf=(()=>{
     if(from?.kind==='artist'&&name)return name
     if(from?.kind==='collection'&&name)return tr('Коллекции')+' · '+(collections.find(c=>c.id===from.id)?.name||name)
     if(from?.kind==='mix')return tr(mixes.find(m=>m[0]===from.id)?.[1]||'Плейлисты')
-    if(from?.kind==='owc')return Number.isInteger(from.year)?'OWC '+from.year:'OWC'
+    if(from?.kind==='owc')return Number.isInteger(from.year)?tournaments.edition(from.year,from.mode||'osu'):'OWC'
     if(from?.kind==='fav')return tr('Любимые')
     if(from?.kind==='profile')return tr('Профиль')
     if(from?.kind==='stable'||from?.kind==='lazer')return 'osu!'+from.kind

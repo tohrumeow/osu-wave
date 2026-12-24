@@ -510,3 +510,5 @@ npm run portable
 ```
 
 Переносимая сборка будет в `dist/portable/osu!wave V2.1.exe`. Команда `npm run pack` отдельно собирает папку `dist/osu-wave` для разработки. Неофициальный проект, не связан с командой osu!. MIT распространяется на код osu!wave. Права на музыку, изображения и зависимости принадлежат их владельцам.
+
+В OWC есть подборки osu!mania 4K и 7K, osu!catch и osu!taiko. [osu! wiki](https://github.com/ppy/osu-wiki/tree/7dc88260265aa25d6431f9f09af23115ff2ea02c/wiki/Tournaments) · [CC BY-NC 4.0](https://github.com/ppy/osu-wiki/blob/master/LICENCE.md) · `node scripts/cups.cjs dist/wiki221`

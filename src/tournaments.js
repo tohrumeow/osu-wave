@@ -5,7 +5,13 @@ const tournaments=(()=>{
     'Quarterfinals':'Четвертьфинал','Round of 16':'1/8','Round of 32':'1/16',
     'Group stage':'Групповой этап','Qualifiers':'Квалификация','3rd Place Playoffs':'За 3-е место'}
   const round=s=>{const [key,n]=s.split(' week ');return tr(rounds[key]||key)+(n?' · '+n:'')}
-  const edition=y=>'OWC '+(y<4?'#':'')+y
+  let mode='osu'
+  const modes={osu:'osu!',mania4K:'mania 4K',mania7K:'mania 7K',catch:'catch',taiko:'taiko'}
+  const cups={osu:'OWC',mania4K:'MWC 4K',mania7K:'MWC 7K',catch:'CWC',taiko:'TWC'}
+  const edition=(y,m=mode)=>(cups[m]||'OWC')+' '+(y<4?'#':'')+y
+  const matches=t=>(t.mode||'osu')===mode
+  const labels={Rice:'RC',Hybrid:'HY',Extreme:'EX'}
+  const modName=m=>m==='Q'?round('Qualifiers'):m
   const active=()=>filter==='owc'&&!!year
   const choices=(id,items,value)=>{
     const select=get(id)
@@ -21,11 +27,11 @@ const tournaments=(()=>{
   }
   function options(){
     if(!catalogue||!active())return
-    const entries=catalogue.filter(t=>t.year===year)
+    const entries=catalogue.filter(t=>matches(t)&&t.year===year)
     const stages=[...new Set(entries.map(t=>t.stage))]
     const mods=[...new Set(entries.map(t=>t.mod))]
     choices('stage',[['',tr('Все этапы')],...stages.map(s=>[s,round(s)])],get('stage').value)
-    choices('mod',[['',tr('Все моды')],...mods.map(m=>[m,m])],get('mod').value)
+    choices('mod',[['',tr('Все моды')],...mods.map(m=>[m,modName(m)])],get('mod').value)
     get('onDisk').setAttribute('aria-pressed',String(offline))
   }
   function reset(){
@@ -35,16 +41,40 @@ const tournaments=(()=>{
     get('mod').value=''
   }
   function gallery(root){
-    root.append(tag('h2','osu! World Cup'))
+    get('libraryTitle').textContent=(mode==='osu'?'osu!':'osu!'+modes[mode])+' World Cup'
+    get('libraryTitle').title=get('libraryTitle').textContent
     if(!catalogue)return
-    for(const y of new Set(catalogue.map(t=>t.year))){
-      const entries=catalogue.filter(t=>t.year===y)
+    const tabs=tag('div','','cupModes')
+    for(const [key,name] of Object.entries(modes)){
+      const tab=tag('button',name)
+      tab.dataset.cup=key
+      tab.setAttribute('aria-pressed',String(mode===key))
+      tab.onclick=()=>{
+        mode=key
+        reset()
+        scroll=0
+        render()
+        root.scrollTop=0
+        root.querySelector('[data-cup="'+key+'"]').focus({preventScroll:true})
+      }
+      tabs.append(tab)
+    }
+    root.append(tabs)
+    const pool=catalogue.filter(matches)
+    for(const y of [...new Set(pool.map(t=>t.year))].sort((a,b)=>b-a)){
+      const entries=pool.filter(t=>t.year===y)
       const b=tag('button','','edition'),art=tag('div','','banner'),img=new Image()
       img.loading='lazy'
       img.alt=''
-      img.src='assets/owc/'+y+([2017,2014,3,2,1].includes(y)?'.png':'.jpg')
-      if(y<2018)art.classList.add('vintage')
-      art.append(img)
+      const src=mode==='osu'?y+([2017,2014,3,2,1].includes(y)?'.png':'.jpg'):entries[0].banner
+      if(src){
+        img.src='assets/owc/'+src
+        if(mode==='osu'?y<2018:y<2020)art.classList.add('vintage')
+        art.append(img)
+      }else{
+        art.classList.add('cupClassic')
+        art.append(tag('strong','osu!catch'),tag('span','WORLD CUP  ·  '+y))
+      }
       const line=tag('div','','editionTitle')
       line.append(tag('b',edition(y)),tag('small',entries.length))
       for(const m of new Set(entries.map(t=>t.mod))){
@@ -64,7 +94,7 @@ const tournaments=(()=>{
   }
   function tracks(){
     const stage=get('stage').value,mod=get('mod').value
-    return (catalogue||[]).filter(t=>t.year===year&&(!stage||stage===t.stage)&&
+    return (catalogue||[]).filter(t=>matches(t)&&t.year===year&&(!stage||stage===t.stage)&&
       (!mod||t.mod===mod)).map(index()).filter(t=>!offline||t.source!=='превью')
   }
   function button(shape,title,action){
@@ -77,13 +107,13 @@ const tournaments=(()=>{
   }
   function decorate(el,t,meta){
     const item=t.pool
-    const slot=item.mod+(item.mod==='TB'?'':item.slot)
+    const slot=(labels[item.mod]||item.mod)+(item.mod==='TB'?'':item.slot)
     el.classList.add('poolRow')
     el.firstChild.textContent=slot
     el.firstChild.dataset.mod=item.mod
     const info=round(item.stage)
     meta.lastChild.textContent=music.artist(t)+' · '+info
-    el.title+=' · '+[item.year,round(item.stage),slot].join(' · ')
+    el.title+=' · '+[edition(item.year,item.mode||'osu'),round(item.stage),modName(item.mod),slot].join(' · ')
     el.append(meta,tag('small',tr(t.source),'origin'))
     const open=()=>player.map('site',item.mapId).catch(()=>toast(tr('Не удалось открыть страницу карты на osu!')))
     const site=button('site','Открыть на osu!',open)
@@ -96,5 +126,5 @@ const tournaments=(()=>{
   get('stage').onchange=get('mod').onchange=()=>render()
   get('onDisk').onclick=()=>{offline=!offline;options();render()}
   get('downloads').onclick=()=>player.map('folder')
-  return {prepare,gallery,reset,title:()=>edition(year),previous:()=>scroll,tracks,options,active,decorate,index,button}
+  return {edition,prepare,gallery,reset,title:()=>edition(year),previous:()=>scroll,tracks,options,active,decorate,index,button}
 })()
