@@ -70,6 +70,7 @@ function history(rows) {
 }
 
 function title(entry,lang) {
+  if(entry.tag==='v2.22.1')return {en:'Phone pairing and World Cup collections',ru:'Подключение телефона и новые турниры OWC',ja:'スマホ接続とワールドカップ'}[lang]
   if(entry.tag==='v2.22')return {en:'Desktop widgets and in-app updates',ru:'Виджеты для рабочего стола и обновления из плеера',ja:'デスクトップウィジェットとアプリ内アップデート'}[lang]
   if(entry.tag==='v2.21')return {en:'Shared mods and the capsule designer',ru:'Общие моды и конструктор капсулы',ja:'ルームの速度設定とカプセルのカスタマイズ'}[lang]
   if(entry.tag==='v2.1')return {en:'Connect and shared queues',ru:'Connect и общая очередь',ja:'Connect と共有キュー'}[lang]
@@ -77,6 +78,7 @@ function title(entry,lang) {
 }
 
 function screenshot(entry,lang,root) {
+  if(entry.tag==='v2.22.1')return root+'site/v2221/mania4K.png'
   if(entry.tag==='v2.22')return root+'site/v222/extensions.png'
   if(entry.tag==='v2.1')return root+'site/tablet-player.jpg'
   if (entry.tag==='v1.03') return root+'library.png'

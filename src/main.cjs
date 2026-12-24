@@ -438,13 +438,15 @@ ipcMain.handle('map-store',async(event,action,id)=>{
   })
   return mapStore(action,id)
 })
-ipcMain.handle('catalogue',()=>require('./owc.json').rows)
+let cups
+const worldCups=()=>cups??=require('./owc.json').rows.concat(require('./cups.json'))
+ipcMain.handle('catalogue',worldCups)
 ipcMain.handle('map',async(_,action,id)=>{
-  const t=require('./owc.json').rows.find(row=>row.mapId===id)
+  const t=action==='site'&&worldCups().find(row=>row.mapId===id)
   if(action==='set'&&Number.isSafeInteger(id)&&id>0)
     return shell.openExternal('https://osu.ppy.sh/beatmapsets/'+id)
   if(action==='site' && t){
-    await shell.openExternal('https://osu.ppy.sh/beatmapsets/'+t.setId+'#osu/'+t.mapId)
+    await shell.openExternal('https://osu.ppy.sh/beatmapsets/'+t.setId+'#'+(t.ruleset||'osu')+'/'+t.mapId)
     return true
   }
   if(action==='folder' && fs.existsSync(downloads))return shell.openPath(downloads)

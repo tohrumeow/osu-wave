@@ -253,3 +253,13 @@ button.versionSwitch:hover,.row button.versionSwitch:hover{color:#ffe8f0;backgro
 @media(max-width:980px){
   #localOnly{font-size:0;gap:0;min-width:30px}
 }
+.cupModes{display:flex;flex-wrap:wrap;gap:4px;padding-bottom:14px}
+.cupModes button{flex:1 0 auto;padding:0 8px;height:31px;border:1px solid #ffffff17;border-radius:7px;color:var(--sub);font-size:12px;font-weight:700}
+.cupModes button[aria-pressed=true]{color:var(--pink);border-color:var(--pink);background:#ff77a914}
+.editionTitle{flex-wrap:wrap}
+.edition [data-mod=Rice],.edition [data-mod=Extreme]{color:#87c8ec}
+.edition [data-mod=Hybrid],.edition [data-mod=MM]{color:#b6a1e4}
+.edition [data-mod=LN]{color:#eec772}
+.banner.cupClassic{align-content:center;gap:3px;background:radial-gradient(circle at 12% 105%,#ffffff24 0 16%,transparent 16.4%),radial-gradient(circle at 92% -45%,#ffffff26 0 22%,transparent 22.4%),linear-gradient(120deg,#bb495d,#75458b)}
+.cupClassic strong{font-size:23px;letter-spacing:-1px}
+.cupClassic span{font-size:11px;letter-spacing:2px}

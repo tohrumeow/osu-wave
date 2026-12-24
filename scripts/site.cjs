@@ -9,7 +9,7 @@ const releasesFile = process.env.RELEASES_FILE
 const entries = history(JSON.parse(fs.readFileSync(releasesFile || path.join(__dirname,'releases.json'),'utf8')))
 const version = entries[0].tag
 const v2Published = entries.some(entry=>entry.tag==='v2.0' && !entry.preview)
-const current222 = version==='v2.22'
+const current222 = version==='v2.22' || version==='v2.22.1'
 const current221 = current222 || version==='v2.21'
 const current21 = current221 || version==='v2.1'
 const showV2 = current21 || version==='v2.0' || version.startsWith('v1.')
@@ -286,14 +286,14 @@ ${communityPage ? community.render({lang,route,root,icon,repo,items}) : supportP
         <details class="platform-files">
           <summary>Android · iOS · Linux · macOS${current221?" · ZIP":""}${icon('down')}</summary>
           <div>
-            <a href="${current222?files+"osu-wave-android-v2.22-161.apk":current221?files+'osu-wave-android-v2.21.apk':files+(current21?'osu-wave-android-v2.1.0-94.apk':'osu-wave-android-v2-43.apk')}">Android <b>.apk</b></a>
+            <a href="${current222?repo+"/releases/download/v2.22/osu-wave-android-v2.22-161.apk":current221?files+'osu-wave-android-v2.21.apk':files+(current21?'osu-wave-android-v2.1.0-94.apk':'osu-wave-android-v2-43.apk')}">Android <b>.apk</b></a>
             <a href="${ios.file}">iPhone &amp; iPad · 16+ <b>${current221?"v2.1 · ":""}.ipa</b></a>
             <a href="${files}osu-wave-linux-x64.AppImage">Linux x64 <b>${current221&&!current222?"v2.1 · ":""}.AppImage</b></a>
             <a href="${appleFiles}osu-wave-macos-arm64.dmg">macOS · Apple silicon <b>${current221?"v2.1 · ":""}.dmg</b></a>
             <a href="${appleFiles}osu-wave-macos-x64.dmg">macOS · Intel <b>${current221?"v2.1 · ":""}.dmg</b></a>
             ${current221?`<a href="${files}osu-wave-windows-x64.zip">Windows x64 <b>.zip</b></a>`:""}
           </div>
-          ${current222?`<p>${escape(({ru:'Если у вас v2.22, откройте «Обновления» и нажмите «Проверить», затем «Обновить». Для более ранних версий установите v2.22 вручную один раз.',en:'On v2.22, select Check now and Update in Settings → Updates. On older versions, install v2.22 manually once.',ja:'v2.22 では設定から更新できます。旧バージョンの場合は一度だけ手動でインストールしてください。'})[lang])}</p>`:current221?`<p>${({en:"If Android doesn’t show the update, install the APK over your existing app.",ru:"Если Android не предлагает обновление, установите APK поверх приложения.",ja:"Android で更新が表示されない場合は、既存のアプリに APK を上書きインストールしてください。"})[lang]}</p>`:""}
+          ${current222?`<p>${escape(({ru:'Если у вас v2.22, откройте «Обновления» и нажмите «Проверить», затем «Обновить». Для более ранних версий установите актуальную версию вручную один раз.',en:'On v2.22, select Check now and Update in Settings → Updates. On older versions, install the latest version manually once.',ja:'v2.22 では設定から更新できます。旧バージョンの場合は一度だけ手動でインストールしてください。'})[lang])}</p>`:current221?`<p>${({en:"If Android doesn’t show the update, install the APK over your existing app.",ru:"Если Android не предлагает обновление, установите APK поверх приложения.",ja:"Android で更新が表示されない場合は、既存のアプリに APK を上書きインストールしてください。"})[lang]}</p>`:""}
           <a href="${current21?repo+'/releases/tag/'+version+'#sha256':report(lang)}">SHA-256</a> · <a href="${ios.guide}">${({en:'Sign the IPA before installing',ru:'Как подписать IPA перед установкой',ja:'IPA の署名とインストール'})[lang]}</a>
         </details>`:''}
       </div>

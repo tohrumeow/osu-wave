@@ -81,7 +81,7 @@ const files=[
   'gallery.cjs','gallery.js','gallery.css','gallery.json',
   'room.css','room.js','room-file.cjs','room-mirror.cjs','room-link.js','room-relay.js','room-view.js',
   'lastfm.cjs','scrobble.js',
-  'i18n.js','shortcuts.js','settings.js','tournaments.js','owc.json','packs.cjs',
+  'i18n.js','shortcuts.js','settings.js','tournaments.js','owc.json','cups.json','packs.cjs',
   'main.cjs','local-api.cjs','mini-window.cjs','mini-fullscreen.cjs','preload.cjs','updates.cjs','update-install.cjs','update-worker.cjs','update-signature.cjs','update-key.pem','discord.cjs','scan.cjs','rates.cjs','collections.cjs','library.cjs','watch.cjs','taskbar.cjs',
   'launch.html','launch.js','index.html','ui.js','style.css','vinyl.js','vinyl.css','guide.js','guide.css','themes.js','surface.js','nightcore.js','icons.js',
   'map-store.cjs','map-import.cjs','plasma.cjs','plasma.qml','pill.html','pill.js','pill-preload.cjs','capsule.js',

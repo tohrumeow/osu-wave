@@ -163,7 +163,7 @@ The capsule sits to the left of the system tray on the primary Windows taskbar. 
 
 - **Playlists** lets you create a list and add songs with **+**. Use the heart on a track to add it to Favorites.
 - **Cover / Storyboard** appears for maps with local visual events and matching files. Click the scene to enlarge it, then press Esc to return. Some gameplay effects and video codecs are unsupported. Click the large cover and choose **Save original** to copy the full-resolution image.
-- **OWC** groups tournament pools by year, round and mod. Local maps play in full. Other songs may have a short preview. In the desktop player, open the map page, download the .osz file and import it in osu!. The player picks up installed maps from the game folders. The folder button still opens previous downloads. On mobile, you can import .osz files directly. The .osuwave format carries playlists without audio.
+- **OWC** on Windows and Linux lets you choose osu!, osu!mania 4K or 7K, osu!catch and osu!taiko. It groups tournament pools by year, round and mod. Local maps play in full. Other songs may have a short preview. In the desktop player, open the map page, download the .osz file and import it in osu!. The player picks up installed maps from the game folders. The folder button still opens previous downloads. On mobile, you can import .osz files directly. The .osuwave format carries playlists without audio.
 - **HT** slows playback to 0.75×. **DT** plays at 1.5×. **NC** adds a pitch change and optional drums at 1.5×. The tournament mod filter only selects maps.
 
 ![OWC year selection and the storyboard for absolute by nuphory](docs/owc.png)
@@ -419,3 +419,5 @@ The demo loads public cover art from `assets.ppy.sh` and plays short previews fr
 An unofficial project by [tohrumeow](https://osu.ppy.sh/users/12764986). The [MIT license](LICENSE) covers the player code. Music, map visuals and third-party assets belong to their creators. Screenshots feature [nuphory — absolute](https://osu.ppy.sh/beatmapsets/2665952). No songs are bundled.
 
 Tournament data comes from [osu! World Cup](https://osu.ppy.sh/wiki/en/Tournaments/OWC) and [Bespoke music](https://osu.ppy.sh/wiki/en/Community/Bespoke_music) by [osu! wiki contributors](https://github.com/ppy/osu-wiki), licensed under [CC BY-NC 4.0](https://github.com/ppy/osu-wiki/blob/master/LICENCE.md). Tables are converted to JSON, joined by ID and annotated with slots and original songs. [Artwork sources and conversion details](README.ru.md#источники-данных).
+
+The World Cup browser includes osu!mania 4K and 7K, osu!catch and osu!taiko. [osu! wiki](https://github.com/ppy/osu-wiki/tree/7dc88260265aa25d6431f9f09af23115ff2ea02c/wiki/Tournaments) · [CC BY-NC 4.0](https://github.com/ppy/osu-wiki/blob/master/LICENCE.md) · `node scripts/cups.cjs dist/wiki221`
