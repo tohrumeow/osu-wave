@@ -35,3 +35,45 @@ if (location.pathname === '/' || location.pathname === '/index.html') {
     })
     .catch(() => {}) // Keep the published snapshot when offline.
 }
+
+// The invite stays usable when Discord is slow or inaccessible.
+;(() => {
+  const link = document.querySelector('.mast .discord')
+  if (!link) return
+  const label = link.getAttribute('aria-label')
+  const status = link.querySelector('small')
+  const endpoint = 'https://discord.com/api/v10/invites/' + link.pathname.slice(1) + '?with_counts=true'
+  let timer, pending = false, next = 0
+
+  async function refresh() {
+    clearTimeout(timer)
+    if (document.hidden || pending) return
+    if (Date.now() < next) {
+      timer = setTimeout(refresh, next - Date.now())
+      return
+    }
+    pending = true
+    let delay = 60000
+    try {
+      const response = await fetch(endpoint, {credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(6000)})
+      if (!response.ok) {
+        delay = Math.max(120000, (Number(response.headers.get('Retry-After')) || 0) * 1000)
+        throw Error()
+      }
+      const {guild, approximate_presence_count:count} = await response.json()
+      if (guild?.id !== '1585652389443141764' || !Number.isSafeInteger(count) || count < 0) throw Error()
+      status.querySelector('b').textContent = String(count)
+      status.hidden = false
+      link.setAttribute('aria-label', label + ' · ' + status.textContent)
+    } catch {
+      status.hidden = true
+      link.setAttribute('aria-label', label)
+    } finally {
+      pending = false
+      next = Date.now() + delay
+      if (!document.hidden) timer = setTimeout(refresh, delay)
+    }
+  }
+  document.addEventListener('visibilitychange', refresh)
+  refresh()
+})()

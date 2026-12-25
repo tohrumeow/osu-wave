@@ -425,3 +425,43 @@ html[data-mode=light] .hero{background:linear-gradient(112deg,#fbfcff,#eaf1ff)}
     transition:background-color .32s ease-in-out,color .32s ease-in-out,border-color .32s ease-in-out
   }
 }
+
+/* Discord in the shared Absolute header */
+header .mast .discord{
+  gap:7px;flex:none;white-space:nowrap;min-height:34px;padding:0 12px;
+  border:1px solid color-mix(in srgb,var(--pink) 34%,transparent);border-radius:99px;
+  background:color-mix(in srgb,var(--pink) 6%,transparent);color:var(--ink);font-size:14px
+}
+.discord svg,.discord small{color:var(--pink)}
+.discord small{font-size:12px;font-weight:650;letter-spacing:0}
+.discord b{font-variant-numeric:tabular-nums;font-weight:inherit}
+.discord small::before{content:"";display:inline-block;width:6px;height:6px;margin:0 6px 2px 2px;border-radius:50%;background:#21af80}
+[data-mode=dark] .discord small::before{background:#62e8bd}
+header .mast .discord:is(:hover,:focus-visible){border-color:var(--pink);background:color-mix(in srgb,var(--pink) 12%,transparent)}
+@media(min-width:1141px){
+  header .wrap.mast,header .mast nav{gap:14px;font-size:14px}
+  header .mast .lang{padding-left:15px}
+}
+@media(min-width:1141px) and (max-width:1430px){
+  header .mast .support-link span,.discord small span{display:none}
+}
+@media(max-width:680px){
+  .discord small span{display:none}
+  header .mast .discord{gap:5px;padding:0 9px}
+}
+@media(min-width:1141px) and (max-width:1230px){
+  header .mast .discord>span{display:none}
+}
+@media(min-width:1431px){
+  header .mast .brand{font-size:25px;gap:8px}
+  header .mast .lang{padding-left:12px}
+}
+@media(max-width:525px){
+  .discord>span{display:none}
+  header .mast .discord{padding:0 7px}
+}
+@media(max-width:380px){
+  header .wrap.mast{gap:4px}header .mast .brand{font-size:19px;gap:4px}
+  header .mast .lang{padding-left:4px}
+  header .mast .discord{padding:0 5px;gap:2px}
+}

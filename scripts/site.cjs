@@ -259,6 +259,11 @@ ${supportPage?`<link rel="stylesheet" href="${root}${asset('support.css')}">
     </nav>
     <a class="support-link" href="${supportUrl}" aria-label="${support}"${supportPage?' aria-current="page"':''}>${icon('heart')}<span>${supportLabel}</span></a>
     <a class="tg" href="${telegram}" aria-label="Telegram">${icon('telegram')}<span>Telegram</span></a>
+    <a class="discord" href="https://discord.gg/FAJURHXqvY" target="_blank" rel="noopener noreferrer" aria-label="${{ru:'Вступить в Discord osu!wave',en:'Join the osu!wave Discord',ja:'osu!wave の Discord に参加'}[lang]}">
+      <svg width="19" height="16" viewBox="0 0 24 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M20.3 2.1A20 20 0 0 0 15.4.6l-.6 1.3a19 19 0 0 0-5.6 0L8.6.6a20 20 0 0 0-4.9 1.5C1.2 5.9.4 10 .8 14.8a20 20 0 0 0 6 3.1l1.3-2.1-1.9-.9.5-.4a13.6 13.6 0 0 0 10.6 0l.5.4-1.9.9 1.3 2.1a20 20 0 0 0 6-3.1c.4-4.8-.4-8.9-2.9-12.7ZM10.3 10c0 3-4 3-4 0s4-3 4 0Zm7.4 0c0 3-4 3-4 0s4-3 4 0Z"/></svg>
+      <span>Discord</span>
+      <small hidden><b></b><span> ${{ru:'в сети',en:'online',ja:'オンライン'}[lang]}</span></small>
+    </a>
     <button id="theme-switch" hidden>
       <svg class="icon moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14.1A9 9 0 0 1 9.9 3.2a9 9 0 1 0 10.9 10.9Z"/></svg>
       <svg class="icon sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
