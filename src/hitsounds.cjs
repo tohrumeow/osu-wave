@@ -1,12 +1,17 @@
 // Read object timing for one selected difficulty. No audio files are read during a normal scan.
 const fs=require('node:fs/promises'),path=require('node:path')
 const {fileURLToPath,pathToFileURL}=require('node:url')
+const native=require('./native.cjs')
 const banks=['','normal','soft','drum']
 const kinds=['normal','whistle','finish','clap']
 const hash=/^[a-f0-9]{64}$/i
 const sampleFile=/^[^\\/:*?"<>|\0]{1,180}\.(wav|ogg|mp3)$/i
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(n,hi))
 function parse(text){
+  if(native?.parseHitsounds){
+    const res=native.parseHitsounds(text)
+    return {sounds:res.sounds,events:res.events.map(e=>[e.time,e.volume,e.keys])}
+  }
   const read=k=>text.match(new RegExp('^'+k+':[ \\t]*(.*)$','mi'))?.[1].trim()
   const section=name=>text.split(new RegExp('^\\['+name+'\\][ \\t]*\\r?$','mi'),2)[1]?.split(/^\[/m,1)[0].split(/\r?\n/)||[]
   const mode=Number(read('Mode'))||0,base=banks.indexOf(read('SampleSet')?.toLowerCase())

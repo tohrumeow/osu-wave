@@ -3,6 +3,7 @@
 const fs=require('node:fs/promises')
 const {join}=require('node:path')
 const {tempo}=require('./rates.cjs')
+const native=require('./native.cjs')
 const hash=/^[a-f0-9]{64}$/i
 const valid=c=>c.noTiming===true||Number.isFinite(c.low)&&Number.isFinite(c.high)&&c.low>0&&c.high>=c.low&&c.high<=5000
 
@@ -41,6 +42,27 @@ function create(sources){
     const changes=[]
     let cursor=done
     const end=Math.min(done+128,queue.length)
+    if(native?.readTemposBatch){
+      const byRoot=new Map()
+      for(let i=cursor;i<end;i++){
+        const [root,c]=queue[i]
+        if(!byRoot.has(root))byRoot.set(root,[])
+        byRoot.get(root).push(c)
+      }
+      for(const [root,charts] of byRoot){
+        const results=native.readTemposBatch(root,charts.map(c=>c.file))
+        for(let i=0;i<results.length;i++){
+          const row=results[i],c=charts[i]
+          if(row.skipped){skipped++;continue}
+          if(row.noTiming){c.noTiming=true;changes.push([c.file]);continue}
+          c.low=row.low
+          c.high=row.high
+          changes.push([c.file,c.low,c.high])
+        }
+      }
+      done=end
+      return {changes,done,skipped,total:queue.length}
+    }
     async function worker(){
       while(cursor<end){
         const [root,c]=queue[cursor++]

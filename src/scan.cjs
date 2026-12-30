@@ -5,6 +5,7 @@ const {collectionIndex}=require('./collections.cjs')
 const rates=require('./rates.cjs')
 const chartTags=require('./chart-tags.cjs')
 const {media}=require('./media-index.cjs')
+const native=require('./native.cjs')
 
 function names(artist,title,originalArtist,originalTitle){
   const out={artist:artist||originalArtist,title:title||originalTitle}
@@ -21,6 +22,10 @@ function installedCharts(songs){
   try{
     if(path.basename(songs).toLowerCase()!=='songs'||fs.statSync(file).size>512*1024*1024)return found
     const db=fs.readFileSync(file)
+    if(native?.parseInstalledCharts){
+      for(const hash of native.parseInstalledCharts(db))found.add(hash)
+      return found
+    }
     const marker=Buffer.from([11,32])
     for(let i=db.indexOf(marker);i>=0;i=db.indexOf(marker,i+2)){
       const hash=db.toString('latin1',i+2,i+34)
@@ -85,6 +90,31 @@ function stable(root, add, warnings,skipped,skins,index) {
         const map=local(name)?.path
         if(!map) continue
         const bytes=fs.readFileSync(map)
+        if(native?.parseOsuMetadata){
+          const needHash=!!(index||installed.size||collections.active)
+          const meta=native.parseOsuMetadata(bytes,needHash)
+          const expected=meta.audioFilename
+          const file=local(expected)
+          if(!file){
+            missingChart(skipped,{artist:meta.artist||meta.artistUnicode,title:meta.title||meta.titleUnicode||name,
+              mapper:meta.creator,setId:meta.setId},{name:meta.version,mapId:meta.mapId},expected,path.relative(root,map))
+            continue
+          }
+          const audio=file.path
+          const checksum=meta.md5||''
+          const tempoInfo=meta.tempo?(meta.tempo.low!=null&&meta.tempo.high!=null?{bpm:meta.tempo.bpm,low:meta.tempo.low,high:meta.tempo.high}:{bpm:meta.tempo.bpm}):{}
+          const track={audio,audioBytes:file.size,audioModified:file.modified,cover:local(meta.cover)?.path,
+            ...(meta.setId>0?{setId:meta.setId}:{}),
+            ...(meta.mapId>0?{mapId:meta.mapId}:{}),
+            ...names(meta.artist,meta.title||meta.titleUnicode||name,meta.artistUnicode,meta.titleUnicode),
+            mapper:meta.creator,source:'stable',added,map,
+            charts:[{name:meta.version||'',file:name,mode:meta.mode||0,
+              ...(meta.mapId>0?{mapId:meta.mapId}:{}),...tempoInfo,
+              ...chartTags(meta.tags)}]}
+          records.push({track,checksum})
+          emit({track,checksum})
+          continue
+        }
         const data=bytes.toString('utf8')
         // V8 can keep the entire .osu file alive behind a captured substring.
         // Detach metadata before keeping it in the library, including Version

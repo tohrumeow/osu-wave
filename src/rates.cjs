@@ -1,10 +1,16 @@
 const fs=require('node:fs')
 const path=require('node:path')
 const {createHash}=require('node:crypto')
+const native=require('./native.cjs')
 
 // Different audio files in a set are normal (e.g. compilations). Read the
 // actual charts for ambiguous groups only, in the scanner process.
 function tempo(text){
+  if(native?.parseTempo){
+    const hit=native.parseTempo(text)
+    if(!hit)return {}
+    return hit.low!=null&&hit.high!=null?{bpm:hit.bpm,low:hit.low,high:hit.high}:{bpm:hit.bpm}
+  }
   const timing=text.match(/^\[TimingPoints\][^\S\r\n]*\r?\n([^\[]*)/mi)?.[1]||''
   const points=[]
   for(const line of timing.split('\n')){

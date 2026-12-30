@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('player',{
   firstRun:async()=>emptyStorage&&await ipc.invoke('first-run'),
   library:(action,previous)=>ipc.invoke('library',action,previous),
   tempoBatch:action=>ipc.invoke('tempo-batch',action),
+  audioAnalyze:audio=>ipc.invoke('audio-analyze',audio),
   findSources:()=>ipc.invoke('find-sources'),
   setup:(lang,keys)=>ipc.invoke('setup',lang,keys),
   updates:(action,revision)=>ipc.invoke('updates',action,revision),

@@ -35,3 +35,5 @@ gateway/.vercel/
 !/docs/v2/screens/*.png
 !/preview/v2/screens/*.png
 !/guide/screens/*.png
+native/target/
+native/*.node

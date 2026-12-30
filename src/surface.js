@@ -240,6 +240,16 @@ const surface=(()=>{
   // Share one local decode between the waveform and the level estimate.
   async function decode(src,signal){
     try{
+      const fast=await player.audioAnalyze?.(src).catch(()=>null)
+      if(signal?.aborted)return
+      if(fast?.peaks?.length&&fast?.mono8k?.length){
+        const db=level(src)??sound.correction(fast.mono8k,8000)
+        const result={peaks:fast.peaks,db}
+        if(cache.size>=6)cache.delete(cache.keys().next().value)
+        cache.set(src,result)
+        remember(src,db)
+        return result
+      }
       const buffer=await readAudio(src,signal)
       if(signal.aborted||!buffer)return
       const db=level(src)??sound.correction(buffer.getChannelData(0),buffer.sampleRate)
@@ -311,6 +321,8 @@ const surface=(()=>{
     draw()
   })
   async function samples(t){
+    const fast=await player.audioAnalyze?.(t.audio).catch(()=>null)
+    if(fast?.mono8k?.length)return fast.mono8k
     const buffer=await readAudio(t.audio)
     if(!buffer)return
     // decodeAudioData retains the file's channel count. Compare the same

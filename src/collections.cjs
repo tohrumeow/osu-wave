@@ -1,5 +1,6 @@
 const fs=require('node:fs')
 const path=require('node:path')
+const native=require('./native.cjs')
 
 function stableFile(root){
   return path.join(path.basename(root).toLowerCase()==='songs'?path.dirname(root):root,'collection.db')
@@ -7,6 +8,7 @@ function stableFile(root){
 
 // https://github.com/ppy/osu/wiki/Legacy-database-file-structure#collectiondb-format
 function parseStable(data){
+  if(native?.parseStableCollections)return native.parseStableCollections(data)
   let offset=4 // client version
   function count(){
     const n=data.readInt32LE(offset)

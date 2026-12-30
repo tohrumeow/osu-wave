@@ -1,6 +1,7 @@
 // Compare only installed recordings with matching metadata. Never use titles,
 // BPM or file size as evidence that the actual music is the same.
 const recordings=(()=>{
+  const native=typeof require==='function'?(()=>{try{return require('./native.cjs')}catch{return null}})():null
   // Only strip a complete suffix. Keep artist, remix names and other edits.
   const suffix=/\s*[(\[]\s*(?:(?:sped\s*up|speed\s*up|slowed(?:\s*down)?|nightcore|daycore|double time|half time|dt|ht|nc|original|normal speed)(?:\s*(?:&|\+)\s*cut)?|short|cut|\d+(?:[.,]\d+)?\s*(?:bpm|x|×)|[x×]\s*\d+(?:[.,]\d+)?)(?:\s+ver(?:sion)?\.?)?\s*[)\]]$/i
   const bareRate=/\s+(?:[-–—]\s+)?(?:\d(?:[.,]\d+)?\s*[x×]|[x×]\s*\d(?:[.,]\d+)?|\d{2,3}(?:[.,]\d+)?\s*bpm|sped\s*up|speed\s*up|slowed(?:\s*down)?|nightcore|daycore)(?:\s+ver(?:sion)?\.?)?$/i
@@ -27,6 +28,7 @@ const recordings=(()=>{
   // 8 kHz mono data from the same decoder as the waveform. Keep low frequencies
   // so that different MP3 bit rates and sub-sample delays remain comparable.
   function sample(pcm){
+    if(native?.sampleWaveform)return native.sampleWaveform(pcm)??undefined
     if(pcm.length<8000*12||pcm.length>8000*600)return
     const wave=new Float32Array(Math.floor(pcm.length/4))
     let power=0,sum=0
@@ -54,6 +56,7 @@ const recordings=(()=>{
   }
   function same(a,b,scaled=false){
     if(!a||!b)return false
+    if(native?.sameRecording)return native.sameRecording(a,b,scaled)
     const len=Math.min(a.length,b.length)
     // A little leading silence and a slightly different fade are common.
     if(Math.abs(a.length-b.length)>Math.min(6000,len*.05))return false
@@ -90,6 +93,7 @@ const recordings=(()=>{
   // changes in energy in six frequency bands every 20 ms, using pairwise
   // differences and averages. Remove local gain to ignore mastering levels.
   function bands(pcm){
+    if(native?.extractBands)return native.extractBands(pcm)
     const frames=Math.floor(pcm.length/160)
     const energy=new Float32Array(frames*6),tmp=new Float32Array(160)
     for(let i=0;i<frames;i++){
@@ -135,6 +139,7 @@ const recordings=(()=>{
     return xx>1&&yy>1?xy/Math.sqrt(xx*yy):0
   }
   function stretched(a,b,rate,charted){
+    if(native?.stretchedMatch)return native.stretchedMatch(a,b,rate,!!charted)
     const frames=a.length/6,stride=Math.ceil(frames/240)
     let peak=0,delay=0
     for(let d=-70;d<=70;d++){

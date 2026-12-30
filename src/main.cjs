@@ -3,7 +3,8 @@ const miniWindow=require('./mini-window.cjs')
 const fs=require('node:fs'),path=require('node:path')
 const createLibrary=require('./library.cjs')
 const {distinctRoots,findGameFolders}=require('./sources.cjs')
-const {pathToFileURL}=require('node:url')
+const {pathToFileURL,fileURLToPath}=require('node:url')
+const native=require('./native.cjs')
 const join=path.join
 let win,tray,view='full',fullBounds,roots,autoDiscover=false
 let hideOnPanel=false,pill,pillReady=false,detachBar,customCursor=true
@@ -775,6 +776,10 @@ function updateTray(){
 const findSources=()=>findGameFolders({appData:app.getPath('appData'),home:app.getPath('home')},roots)
 ipcMain.handle('find-sources',event=>trusted(event)?findSources():[])
 ipcMain.handle('tempo-batch',(event,action)=>trusted(event)?library.tempoBatch(action,cache):undefined)
+ipcMain.handle('audio-analyze',async(event,audio)=>{
+  if(!trusted(event)||!libraryIndex.has(audio)||!native?.decodeAudioFile)return null
+  try{return await native.decodeAudioFile(fileURLToPath(audio))}catch{return null}
+})
 ipcMain.handle('library',async(event,action,previous)=>{
   if(!trusted(event))return
   // Old OWC downloads can be opened in Explorer to install in osu!. They
