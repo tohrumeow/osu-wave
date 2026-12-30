@@ -77,7 +77,15 @@ jobs:
         run: |
           set -eu
           test ! -f "$RUNNER_TEMP/identity"
-          brew install xcodegen
+          curl --proto '=https' --proto-redir '=https' --fail --retry 3 --silent --show-error --location \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/tool.zip"
+          cd "$RUNNER_TEMP"
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  tool.zip' | shasum -a 256 -c -
+          ditto -x -k tool.zip tools
+          chmod +x tools/xcodegen/bin/xcodegen
+          "$RUNNER_TEMP/tools/xcodegen/bin/xcodegen" --version
+          echo "$RUNNER_TEMP/tools/xcodegen/bin" >> "$GITHUB_PATH"
+          test -x "$(brew --prefix openssl@3)/bin/openssl"
           xcodebuild -version
       - name: Build universal device IPA
         id: build
