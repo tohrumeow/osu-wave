@@ -1,0 +1,125 @@
+name: Build osu!wave for iPhone and iPad
+on:
+  push:
+    branches: [codex/ios-device-v3]
+    paths: [.github/workflows/ios-device-v3.yml]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'tohrumeow/osu-wave' && github.actor == 'tohrumeow' && github.triggering_actor == 'tohrumeow' && github.ref == 'refs/heads/codex/ios-device-v3' && !github.event.repository.private
+    runs-on: macos-26
+    timeout-minutes: 32
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+    steps:
+      - name: Make a single-job checkout identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh-keygen -q -t ed25519 -N '' -C "wave-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -f "$RUNNER_TEMP/identity"
+          cp "$RUNNER_TEMP/identity.pub" request.pub
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          cat >"$RUNNER_TEMP/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIID1DCCAjygAwIBAgIIALjyFMZbBWowDQYJKoZIhvcNAQELBQAwKjEoMCYGA1UE
+          AxMfb3N1LXdhdmUgaU9TIGFydGlmYWN0IHJlY2lwaWVudDAeFw0yNjEyMzAwMzQ0
+          MjRaFw0yNzAxMDYwNDQ0MjRaMCoxKDAmBgNVBAMTH29zdS13YXZlIGlPUyBhcnRp
+          ZmFjdCByZWNpcGllbnQwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQCg
+          7gkwbxj/l5N2wxoB0IZFsgJoPmu7ewdmaog4kEZazDxYID5vd6kHgeIuvi3DRvG2
+          S7ZLVlzAgjvknnme7dqVBFuXacZoOayOgTaDx7dUaahTLDME27BKrMZxA5ItUW/G
+          +eXUObwgcIHggNNLE70hVw1pWbfFvWEhZbBLaY9kzXYPAEXva+G7VuJvCleuKeiG
+          M5k9NHg1z/Py865kNM9gCBRTm9/QFz7Dz5TyMDC40aL9PtoNbmhHYLPfbsHPxC04
+          SavqDtzTIgWsq0DvyXWjoY9sIivKcfbN729nmaspQXe44cMzrGYxvny88Z22Vzsc
+          ljF1FkZYxUbfppzgNInj86qP4+dlDosZheFs4FhBsk+vbwxkAdFsB+yI9gcP+B2J
+          fYMzyFGANLpPba55+LXw1auoeG4c8ehAPI4OCq2DItroFZZD0b2nc5pcRS90MfIm
+          xav8HyM/93f3PKbZ61Ei0NyJql0Cr92/eqLwyNT5p/RH8MikXp7kDMf8Sfr4DnUC
+          AwEAATANBgkqhkiG9w0BAQsFAAOCAYEACv/rZHNdhxIi7Z+OcwAH8nyPMSV0nR3h
+          7crWXWGRIzhXDwiXaiw5ymis91XQPRkLm/LhUb3qX+M4GL/sdpap9VKn3w55Tt1e
+          8nc4ONIF3dXkRb1/BPU0BYMTfVi0wzsXQtPdvG2cAvIbOngnoBRO0uvDD6HHNMjP
+          /IOXilsSiBy0tCary6b/12sI81n/t+pExkbO7LFT1E8CrWYBM21pdJSi5NTidLLo
+          UbsxxfhkBLdcZRbdpLkDa1HnSCNbJGzyayFcZMBHahgtDRVW/2ElA1jphtYnydyR
+          WHpP4ATW9jXbxG9rxInxmR12ENu4wpCfm97//StFHYg3MJBaSyEpKpVShlgtFFyF
+          95cp6rVqroZO/vOQxfqVx66TYyJMyNUBUchJ94JjBTHrt7HkUjE6887po9jQiw+M
+          8IXrGwKce/RX9F1D5FQhb4nSaqo5hbfu2lN4Qu30UaVAixE2V/bcCQoXlJjG6gJu
+          5CevnKp6h3n2U4Y3ahQB9udAHP5Ao1uz
+          -----END CERTIFICATE-----
+          PEM
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checkout-request-${{ github.run_attempt }}
+          path: request.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Fetch pinned sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          identity="$RUNNER_TEMP/identity"
+          trap 'rm -f "$identity"' EXIT
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -i $identity"
+          commit='74d5fc6d98f5f3764bd000792e84648b7871ba64'
+          git init -q "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/project"
+          for try in {1..48}; do
+            if git fetch --no-tags --no-recurse-submodules --depth 1 git@github.com:tohrumeow/osu-wave-ios-preview.git "$commit" >"$RUNNER_TEMP/checkout.log" 2>&1; then
+              test "$(git rev-parse FETCH_HEAD)" = "$commit"
+              git checkout -q --detach FETCH_HEAD >"$RUNNER_TEMP/checkout.log" 2>&1
+              exit 0
+            fi
+            sleep 7
+          done
+          echo 'The project snapshot was not available in time.'
+          exit 1
+      - name: Prepare XcodeGen
+        run: |
+          set -eu
+          test ! -f "$RUNNER_TEMP/identity"
+          brew install xcodegen
+          xcodebuild -version
+      - name: Build universal device IPA
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/project/mobile/ios"
+          {
+            swift ci/DistributionIcon.swift Assets.xcassets/AppIcon.appiconset/AppIcon.png
+            bash build-device.sh
+            cd out/ipa
+            shasum -a 256 -c *.ipa.sha256
+            /usr/bin/zip -q -0 "$RUNNER_TEMP/device.zip" *.ipa *.ipa.sha256
+          } >"$RUNNER_TEMP/build.txt" 2>&1
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/device.zip" -out "$GITHUB_WORKSPACE/device.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-${{ github.run_attempt }}
+          path: device.cms
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Run iPhone and iPad checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/project/mobile/ios"
+          bash ci/simulate.sh >"$RUNNER_TEMP/checks.txt" 2>&1
+      - name: Protect diagnostic output
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          /usr/bin/zip -q -j "$RUNNER_TEMP/report.zip" build.txt checks.txt project/mobile/ios/out/screens/*.png
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/report.zip" -out "$GITHUB_WORKSPACE/report.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.build.outcome != 'skipped'
+        with:
+          name: report-${{ github.run_attempt }}
+          path: report.cms
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: warn
+
