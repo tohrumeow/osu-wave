@@ -60,7 +60,7 @@ jobs:
           identity="$RUNNER_TEMP/identity"
           trap 'rm -f "$identity"' EXIT
           export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -i $identity"
-          commit='74d5fc6d98f5f3764bd000792e84648b7871ba64'
+          commit='7c562cb8a24ab3caeac35d18011a99fca820cd5c'
           git init -q "$RUNNER_TEMP/project"
           cd "$RUNNER_TEMP/project"
           for try in {1..48}; do
