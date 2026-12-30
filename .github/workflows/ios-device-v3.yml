@@ -8,7 +8,7 @@ permissions:
 jobs:
   package:
     if: github.repository == 'tohrumeow/osu-wave' && github.actor == 'tohrumeow' && github.triggering_actor == 'tohrumeow' && github.ref == 'refs/heads/codex/ios-device-v3' && !github.event.repository.private
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 32
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
