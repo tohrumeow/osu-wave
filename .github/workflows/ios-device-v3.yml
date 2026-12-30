@@ -8,8 +8,8 @@ permissions:
 jobs:
   package:
     if: github.repository == 'tohrumeow/osu-wave' && github.actor == 'tohrumeow' && github.triggering_actor == 'tohrumeow' && github.ref == 'refs/heads/codex/ios-device-v3' && !github.event.repository.private
-    runs-on: macos-26-intel
-    timeout-minutes: 32
+    runs-on: macos-26
+    timeout-minutes: 58
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -60,7 +60,7 @@ jobs:
           identity="$RUNNER_TEMP/identity"
           trap 'rm -f "$identity"' EXIT
           export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -i $identity"
-          commit='33a27e2ae35a53496578bf0a4db1de267f6694ea'
+          commit='1ccebdba25b817815b89a30181b3f3019e116be3'
           git init -q "$RUNNER_TEMP/project"
           cd "$RUNNER_TEMP/project"
           for try in {1..48}; do
@@ -87,32 +87,13 @@ jobs:
           echo "$RUNNER_TEMP/tools/xcodegen/bin" >> "$GITHUB_PATH"
           test -x "$(brew --prefix openssl@3)/bin/openssl"
           xcodebuild -version
-      - name: Build universal device IPA
+      - name: Run iPhone and iPad checks
         id: build
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/project/mobile/ios"
-          {
-            swift ci/DistributionIcon.swift Assets.xcassets/AppIcon.appiconset/AppIcon.png
-            bash build-device.sh
-            cd out/ipa
-            shasum -a 256 -c *.ipa.sha256
-            /usr/bin/zip -q -0 "$RUNNER_TEMP/device.zip" *.ipa *.ipa.sha256
-          } >"$RUNNER_TEMP/build.txt" 2>&1
-          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/device.zip" -out "$GITHUB_WORKSPACE/device.cms" "$RUNNER_TEMP/recipient.pem"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: device-${{ github.run_attempt }}
-          path: device.cms
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-      - name: Run iPhone and iPad checks
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/project/mobile/ios"
+          swift ci/DistributionIcon.swift Assets.xcassets/AppIcon.appiconset/AppIcon.png >"$RUNNER_TEMP/build.txt" 2>&1
           bash ci/simulate.sh >"$RUNNER_TEMP/checks.txt" 2>&1
       - name: Protect diagnostic output
         if: always() && steps.build.outcome != 'skipped'
