@@ -130,19 +130,19 @@
     location.assign('https://osu.ppy.sh/oauth/authorize?'+params)
   }
   const phoneChoice=el('rubPhone'),transfer=el('memberTransfer')
-  const phoneHint=el('memberPhoneStatus')?.textContent
+  const continueSbp=el('continueSbp')
   function bindPhone(button,number,feedback,guest){
     if(!el(button))return
     el(button).onclick=async()=>{
       const phone=el(number),value=phone.textContent.replace(/[ -]/g,'')
       if(!/^\+7\d{10}$/.test(value))return
-      const suffix=guest?' Перевод без значка.':' Проверьте получателя перед отправкой.'
+      const suffix=guest?' Перевод без значка.':' '+t.phoneHint
       try{
         await navigator.clipboard.writeText(value)
-        el(feedback).textContent='Номер скопирован. Банк получателя — Т‑Банк.'+suffix
+        el(feedback).textContent=t.phoneCopied+suffix
       }catch{
         getSelection().selectAllChildren(phone)
-        el(feedback).textContent='Скопируйте выделенный номер вручную.'+suffix
+        el(feedback).textContent=t.phoneDenied+suffix
       }
     }
   }
@@ -192,11 +192,12 @@
     for(const button of el('rubChoice').querySelectorAll('button'))
       button.setAttribute('aria-pressed',String(button.id===method))
     if(transfer){
-      transfer.hidden=!phone
-      el('memberPhone').textContent=phone?el('guestPhone').textContent:''
-      el('memberPhoneStatus').textContent=phoneHint
+      continueSbp.hidden=!phone
+      transfer.hidden=true
+      el('memberPhone').textContent=''
+      el('memberPhoneStatus').textContent=t.phoneHint
     }
-    el('instruction').textContent=phone?t.phoneManual:alerts?t.daRub:t.manual
+    el('instruction').textContent=phone?t.phoneStart:alerts?t.daRub:t.manual
     el('pay').hidden=phone
     if(phone)el('pay').removeAttribute('href')
     else el('pay').href=alerts?alertsLink:bankLink
@@ -206,6 +207,14 @@
     el('copy').querySelector('span').textContent=t.copy
   }
   for(const button of el('rubChoice').querySelectorAll('button'))button.onclick=()=>rubMethod(button.id)
+  if(continueSbp)continueSbp.onclick=()=>{
+    if(el('account').hidden||continueSbp.hidden||pending?.currency!=='RUB'||pending.url!==bankLink||phoneChoice.getAttribute('aria-pressed')!=='true')return
+    el('memberPhone').textContent=transfer.dataset.phone
+    continueSbp.hidden=true
+    el('instruction').textContent=t.phoneManual
+    transfer.hidden=false
+    transfer.focus()
+  }
   function order(item,active=false){
     if(item&&!optionFor(item.currency)&&item.url!==(item.currency==='RUB'?bankLink:alertsLink))throw Error('provider')
     clearTimeout(deadline)
@@ -218,7 +227,7 @@
     el('gift').hidden=!!item||active
     el('receipt').hidden=!item
     el('rubChoice').hidden=item?.currency!=='RUB'
-    if(transfer){transfer.hidden=true;el('memberPhone').textContent=''}
+    if(transfer){continueSbp.hidden=true;transfer.hidden=true;el('memberPhone').textContent=''}
     el('pay').removeAttribute('href')
     if(!item){
       el('copy').querySelector('code').textContent=''

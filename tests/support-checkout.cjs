@@ -69,13 +69,10 @@ async function run(){
     }
     if(/^\/(ru\/|ja\/)?support\/$/.test(route)){
       let html=fs.readFileSync(path.join(root,route,'index.html'),'utf8')
-      if(route==='/ru/support/'){
-        if(!html.includes('id="guestPhone"')){
-          const rendered=require('../scripts/site-support.cjs').page('ru',()=>'', '#','#','+70000000000')
-          html=html.replace(/<main class="giving wrap"[\s\S]*?<\/main>/,()=>rendered.match(/<main class="giving wrap"[\s\S]*?<\/main>/)[0])
-        }
-        html=html.replace(/id="guestPhone">[^<]+</,'id="guestPhone">+7 000 000-00-00<')
-      }
+      const lang=route.split('/')[1]==='support'?'en':route.split('/')[1]
+      const rendered=require('../scripts/site-support.cjs').page(lang,()=>'', '#','#','+70000000000')
+      const main=/<main class="giving wrap"[\s\S]*?<\/main>/
+      html=html.replace(main,()=>rendered.match(main)[0])
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
       return res.end(html.replace('<head>',"<head><script>document.documentElement.dataset.fixture="+
         JSON.stringify(JSON.stringify(user))+";("+stub+")()</script>"))
@@ -120,6 +117,13 @@ async function run(){
     if(state==='lost')assert.equal(calls.at(-1)[1],'GET')
     assert.ok(await js("!byId('rubChoice').hidden&&byId('pay').href.startsWith('https://t.tb.ru/')"))
     assert.ok(await js("['rubChoice','fundraiser','rubAlerts','pay'].every(id=>byId(id).offsetWidth>0&&byId(id).scrollWidth<=byId(id).clientWidth+1)"))
+    assert.ok(await js("byId('rubPhone').click();byId('memberTransfer').hidden&&!byId('memberPhone').textContent&&byId('continueSbp').offsetWidth>0&&byId('pay').hidden"))
+    await js("byId('copy').click();true")
+    assert.equal(await js('window.copied'),rows[0].code)
+    assert.ok(await js("byId('continueSbp').click();byId('memberTransfer').innerText.includes('Т‑Банк')&&byId('memberPhone').offsetWidth>0&&byId('continueSbp').hidden"))
+    await js("byId('copyMemberPhone').click();true")
+    await until("window.copied==='+70000000000'")
+    assert.equal(await js("byId('copy').querySelector('code').textContent"),rows[0].code)
     await js("byId('rubAlerts').click();byId('copy').click();true")
     assert.equal(await js("byId('pay').href"),'https://www.donationalerts.com/r/tohru1221')
     assert.equal(await js('window.copied'),rows[0].code)
@@ -135,7 +139,7 @@ async function run(){
     await js(submit)
     await until("!byId('receipt').hidden")
     assert.ok(await js("byId('memberTransfer').hidden&&byId('fundraiser').getAttribute('aria-pressed')==='true'"))
-    await js("byId('rubPhone').click();byId('copyMemberPhone').click()")
+    await js("byId('rubPhone').click();byId('continueSbp').click();byId('copyMemberPhone').click()")
     await until("window.copied==='+70000000000'&&byId('memberPhoneStatus').textContent.includes('скопирован')")
     assert.ok(await js("byId('memberTransfer').offsetWidth>0&&byId('pay').hidden&&!byId('pay').hasAttribute('href')&&byId('thank').hidden&&byId('instruction').textContent===words().phoneManual"))
     assert.ok(await js("['rubChoice','rubPhone','memberTransfer','copyMemberPhone','copy'].every(id=>byId(id).offsetWidth>0&&byId(id).scrollWidth<=byId(id).clientWidth+1)"))

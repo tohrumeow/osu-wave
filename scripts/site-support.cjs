@@ -1,7 +1,9 @@
 const copy={
   ru:{
     preferred:'Рекомендуем',rubChoice:'Способ перевода в рублях',daPay:'Открыть DonationAlerts',
-    phoneManual:'Вставьте код заявки в сообщение к переводу. Если поля нет, пришлите мне в Telegram код, сумму и время перевода. Значок появится после ручной проверки.',
+    sbp:'СБП<br>по номеру',recipient:'В приложении своего банка выберите перевод по СБП. Банк получателя',copyPhone:'Скопировать номер',
+    phoneHint:'Перед отправкой проверьте получателя и сумму.',phoneCopied:'Номер скопирован.',phoneDenied:'Скопируйте выделенный номер вручную.',
+    phoneStart:'Сохраните код WAVE и нажмите «Перейти к оплате», чтобы увидеть номер.',phoneManual:'Вставьте код заявки в сообщение к переводу. Если поля нет, пришлите мне в Telegram код, сумму и время перевода. Значок появится после ручной проверки.',
     daRub:'Выберите RUB, укажите сумму заявки и вставьте код в текст сообщения. Я проверю перевод вручную. Если RUB нет в списке, выберите сбор Т‑Банка.',
     daGuest:'Сбор может потребовать вход в Т‑Банк. В DonationAlerts выберите RUB, если он доступен.',
     connectionError:'Нет связи с osu!wave. Проверьте подключение и обновите страницу перед переводом.',limit:'Слишком много запросов. Повторите через минуту.',
@@ -52,6 +54,10 @@ const copy={
     amount:'Contribution',currency:'Currency',login:'Sign in with osu!',logout:'Switch account',create:'Support the creator',
     hint:'Sign in with the osu! account you use in the player so the badge goes to your profile.',
     usd:'DonationAlerts payments are checked automatically using the code in your message.',rub:'I recommend T‑Bank. You can also use DonationAlerts if RUB is available. I check ruble transfers manually.',
+    sbp:'SBP<br>by phone',recipient:'In your banking app, choose SBP by phone. Recipient bank',copyPhone:'Copy number',
+    phoneHint:'Check the recipient and amount before sending.',phoneCopied:'Number copied.',phoneDenied:'Copy the selected number manually.',
+    phoneIntro:'After creating a request, choose T‑Bank, DonationAlerts or SBP by phone. I verify RUB transfers manually.',
+    phoneStart:'Save the WAVE code and select “Continue to payment” to see the number.',phoneManual:'Include the code in the transfer message. If there is no message field, send me the code, amount and time on Telegram. I verify transfers manually.',
     pay:'Continue to payment',again:'Change amount',copy:'Copy code',sent:'Code copied',min:'Minimum',wait:'Waiting for confirmation',
     use:'Enter the same amount and currency at checkout. Paste this code as the entire text message.',
     manual:'Transfer the amount shown. Include the code as a comment if possible. Otherwise, contact me on Telegram with the code, time and amount. Keep your receipt and card details private.',
@@ -80,6 +86,10 @@ const copy={
     amount:'支援金額',currency:'通貨',login:'osu! でログイン',logout:'アカウントを切り替える',create:'作者を応援',
     hint:'バッジを受け取るにはプレーヤーと同じ osu! アカウントでログインしてください。',
     usd:'DonationAlerts はメッセージのコードで自動確認されます。',rub:'T‑Bank がおすすめです。RUB を選択できる場合は DonationAlerts も利用できます。ルーブルでの送金は手動で確認します。',
+    sbp:'SBP<br>電話番号',recipient:'銀行アプリで電話番号による SBP 送金を選択してください。送金先の銀行',copyPhone:'番号をコピー',
+    phoneHint:'送金前に受取人と金額をご確認ください。',phoneCopied:'番号をコピーしました。',phoneDenied:'選択した番号を手動でコピーしてください。',
+    phoneIntro:'申請後に T‑Bank、DonationAlerts、電話番号による SBP 送金から選べます。入金は手動で確認します。',
+    phoneStart:'WAVE コードを保存し、「支払いに進む」を押すと電話番号が表示されます。',phoneManual:'送金メッセージにコードを入力してください。入力欄がない場合は Telegram でコード、金額、日時をお知らせください。入金は手動で確認します。',
     pay:'支払いに進む',again:'金額を変更',copy:'コードをコピー',sent:'コピーしました',min:'最低額',wait:'確認待ち',
     use:'決済画面でも同じ金額と通貨を指定し、メッセージにはこのコードだけを入力してください。',
     manual:'表示金額を振り込み、コメント欄があればコードを記入してください。なければ Telegram でコード、日時、金額をお知らせください。領収書やカード情報を公開しないでください。',
@@ -109,9 +119,12 @@ function deposit(t){
     <button id="copyAddress" class="continue">${t.copyAddress}</button>
     <button id="withBadge">${t.withCrypto}</button></div>`
 }
-function guestTransfer(number){
+function formatPhone(number){
   if(!/^\+7\d{10}$/.test(number))throw Error('Expected a Russian phone number in international format')
-  const formatted=number.replace(/^(\+7)(\d{3})(\d{3})(\d{2})(\d{2})$/,'$1 $2 $3-$4-$5')
+  return number.replace(/^(\+7)(\d{3})(\d{3})(\d{2})(\d{2})$/,'$1 $2 $3-$4-$5')
+}
+function guestTransfer(number){
+  const formatted=formatPhone(number)
   return `<section class="guest-transfer" aria-labelledby="guestTransferTitle">
         <h3 id="guestTransferTitle">По номеру телефона</h3>
         <p>В приложении банка выберите перевод по СБП, введите номер и выберите <b>Т‑Банк</b>.</p>
@@ -177,19 +190,20 @@ function page(lang,icon,telegram,repo,phone=process.env.WAVE_RU_GUEST_PHONE||'')
       <h3 id="total"></h3>
       <div id="rubChoice" class="methods" role="group" aria-label="${t.rubChoice}" hidden>
         <button type="button" id="fundraiser" aria-pressed="true">${rub?'Сбор Т‑Банка':'T‑Bank'}<br><span>${t.preferred}</span></button>
-        ${rub&&phone?'<button type="button" id="rubPhone" aria-pressed="false">СБП<br>по номеру</button>':''}
         <button type="button" id="rubAlerts" aria-pressed="false">DonationAlerts</button>
+        ${phone?`<button type="button" id="rubPhone" aria-pressed="false">${t.sbp}</button>`:''}
       </div>
-      ${rub&&phone?`<div id="memberTransfer" class="guest-transfer" hidden>
-        <p>В своём банке выберите перевод по СБП на номер телефона. Банк получателя — <b>Т‑Банк</b>.</p>
-        <div><strong id="memberPhone"></strong>
-          <button type="button" id="copyMemberPhone" aria-describedby="memberPhone">Скопировать номер</button>
-        </div>
-        <small id="memberPhoneStatus" role="status">Перед отправкой проверьте получателя и сумму.</small>
-      </div>`:''}
       <p id="instruction"></p>
       <button id="copy"><code></code><span>${t.copy}</span></button>
       <a class="continue" id="pay" target="_blank" rel="noopener noreferrer"><span>${t.pay}</span> ${icon('external')}</a>
+      ${phone?`<button type="button" class="continue" id="continueSbp" aria-controls="memberTransfer" hidden>${t.pay}</button>
+      <div id="memberTransfer" class="guest-transfer" hidden data-phone="${formatPhone(phone)}" tabindex="-1">
+        <p>${t.recipient} — <b>${rub?'Т‑Банк':'T‑Bank (Т‑Банк)'}</b></p>
+        <div><strong id="memberPhone"></strong>
+          <button type="button" id="copyMemberPhone" aria-describedby="memberPhone">${t.copyPhone}</button>
+        </div>
+        <small id="memberPhoneStatus" role="status">${t.phoneHint}</small>
+      </div>`:''}
       <div class="verify"><button id="check">${t.check}</button><button id="again">${t.again}</button></div>
     </div>
     <p id="notice" role="status"></p><small>${t.privacy}</small>

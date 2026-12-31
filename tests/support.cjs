@@ -243,7 +243,7 @@ test('Russian guest transfers are isolated from the account and other locales',(
   assert.ok(member.includes('id="copyMemberPhone"')&&member.includes('id="memberPhone"></strong>'))
   assert.ok(!guest.includes('id="rubPhone"')&&!guest.includes('id="memberTransfer"'))
   assert.ok(!render('ru','').includes('id="rubPhone"'))
-  for(const lang of ['en','ja'])assert.ok(!render(lang,phone).includes('id="rubPhone"'))
+  for(const lang of ['en','ja'])assert.ok(render(lang,phone).includes('id="rubPhone"'))
   assert.ok(guest.includes('id="guestPhone">+7 000 000-00-00<'))
   assert.ok(guest.includes('id="copyPhone"')&&guest.includes('без значка Supporter'))
   for(const lang of ['en','ja'])assert.ok(!render(lang,phone).includes('id="guestPhone"'))
