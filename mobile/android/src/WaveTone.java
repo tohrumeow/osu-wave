@@ -28,9 +28,12 @@ final class WaveTone {
         volume(gain);
         if(preset!=0)open();
     }
+    private final MusicFocus.Ramp ramp=new MusicFocus.Ramp(()->volume(volume));
+    void duck(boolean value){ ramp.set(value); }
     void volume(float gain){
         volume=gain;
-        if(output!=null)output.setVolume(volume*headroom,volume*headroom);
+        float level=ramp.level(volume*headroom);
+        if(output!=null)output.setVolume(level,level);
     }
     boolean open(){
         if(eq!=null)return true;
@@ -92,6 +95,7 @@ final class WaveTone {
         return false;
     }
     void release(){
+        ramp.reset();
         output=null;
         if(eq!=null)eq.release();
         eq=null;headroom=1;

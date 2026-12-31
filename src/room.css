@@ -1,8 +1,12 @@
 #room{width:min(538px,94vw);padding:22px;max-height:92vh;overflow-y:auto;overscroll-behavior:contain}
-#room #roomListControl{display:flex;align-items:center;gap:8px;margin-top:8px}
+#room #roomQueueControl,#room #roomListControl{display:flex;align-items:center;gap:8px;margin-top:8px}
 #room input[type=checkbox]{accent-color:var(--pink)}
 #room #roomGuide{margin-top:8px;color:var(--muted)}
 #room #roomActions{position:sticky;bottom:-22px;background:var(--panel,#1c1a21);padding:10px 0;z-index:2}
+#room #roomActions button{min-height:42px;border-radius:9px;font-weight:680;background:#ffffff06;border:1px solid #ffffff24;color:#faf7fb}
+#room #roomActions #roomHide{background:#ff80ab0c;border-color:#ff80ab85}
+#room #roomActions button:hover{background:#ffffff13;border-color:#ff80ab}
+#room #roomActions #roomHide:hover{background:#ff80ab1a}
 #room h2{margin:0;padding-right:38px;font-size:23px;letter-spacing:-.7px}
 #room p{margin:5px 0;font-size:13px}
 #roomStatus{color:var(--pink);font-weight:680;min-height:20px}
@@ -39,6 +43,36 @@
 #room .roomNote{font-size:12px;line-height:1.55}
 #roomShare{display:flex;align-items:center;gap:8px;margin-top:16px}
 #roomShare input{accent-color:var(--pink)}
+#roomFriends{margin:14px 0;padding-top:14px;border-top:1px solid var(--line)}
+#roomFriends>.line{flex-wrap:wrap}
+#roomFriends #roomInviteFriends,#roomFriends #friendConnect{flex:1;white-space:normal;color:var(--pink);background:#ff80ab0d}
+#roomFriends #friendOff{margin-left:auto}
+#roomInviteFriends:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin-left:4px}
+#roomInviteFriends[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
+#room:has(#friendPicker:not([hidden])) #roomInvite{display:none}
+#roomFriends #friendStatus{font-size:13px;color:var(--muted);line-height:1.45}
+#room #friendSearch{margin:7px 0;font:inherit;font-size:14px}
+#friendRows{list-style:none;padding:0;margin:0;max-height:clamp(112px,calc(92vh - 380px),280px);overflow-y:auto;overscroll-behavior:contain}
+#friendRows li{display:flex;align-items:center;gap:12px;padding:8px 4px;min-width:0}
+#friendRows li+li{border-top:1px solid var(--line)}
+#friendRows li div{flex:1;min-width:0}
+#friendRows b,#friendRows small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#friendRows b{font-size:14px}
+#friendRows small{margin-top:3px;color:var(--muted);font-size:12px}
+#friendRows .friendOnline{color:#81dabb}
+#room #friendRows button{padding:0 12px;font-size:13px;min-height:32px}
+#room #friendRows button:enabled{color:var(--pink)}
+#friendPages{justify-content:center;margin-top:8px;font-size:13px}
+.friendAvatar{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;overflow:hidden;background:#ff80ab20;color:var(--pink);font-weight:700}
+.friendAvatar img{width:100%;height:100%;object-fit:cover}
+#friendOffer{width:min(390px,94vw);padding:22px}
+#friendOffer h2{margin:0 0 18px;font-size:21px}
+#friendOffer .line{gap:12px}
+#friendOffer .line:last-child{justify-content:flex-end}
+#friendOffer strong{overflow-wrap:anywhere}
+#friendOffer p{font-size:14px;line-height:1.45;margin:2px 0}
+#friendOffer #friendPrivacy{margin:14px 0 20px;font-size:12px;color:var(--muted)}
+#friendOffer button{padding:0 17px}
 #roomDigits{display:block;letter-spacing:.18em;font:720 26px Consolas,monospace;margin:10px 0}
 #roomActions,#roomDecision{flex-wrap:wrap}
 #roomActions{margin-top:16px}
@@ -52,6 +86,7 @@
 #roomProgress{display:block;width:100%;height:5px;appearance:none;margin:14px 0 8px}
 #roomProgress::-webkit-progress-bar{background:#ffffff1f;border-radius:4px;overflow:hidden}
 #roomProgress::-webkit-progress-value{background:var(--pink)}
+#roomHits{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .roomTimes{justify-content:space-between;color:var(--muted);font:12px Consolas,monospace}
 #room #roomNext{margin:15px 0}
 #roomNext:empty{display:none!important}
@@ -89,7 +124,8 @@
 #roomBadge.live{width:92%;background:linear-gradient(100deg,#4c2639,#302535);text-align:left}
 #roomBadge.live::before{content:"";display:inline-block;width:8px;height:8px;background:#82ecc3;border-radius:50%;margin-right:9px;box-shadow:0 0 8px #82ecc363}
 #openRoom.inRoom{color:var(--pink);border-color:#ff80ab80;background:#ff80ab1a}
-#roomSongs .playing b{color:var(--pink)}
+#roomSongs .playing b,#roomSongs .playing>span:first-child{color:var(--pink)}
+#room #roomQueue #roomCurrent{padding:0 6px;font-variant-numeric:tabular-nums}
 @media(max-width:600px){#roomBadge{display:none}}
 @media(max-height:630px){#room{padding:18px 22px}#room .roomLead{margin:12px 0;padding:10px}#roomJoin{margin:12px 0;padding-top:12px}}
 @media(max-height:800px){

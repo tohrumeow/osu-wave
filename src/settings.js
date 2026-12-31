@@ -2,7 +2,7 @@
   const names={play:'Играть / пауза',prev:'Предыдущий',next:'Следующий',ht:'HT · Half Time',
     nm:'1×',dt:'DT · Double Time',nc:'NC · Nightcore',mini:'Мини-плеер',bar:'Капсула на панели задач',full:'Библиотека'}
   let bindings={...shortcuts.defaults,...JSON.parse(localStorage.keys||'{}')}
-  let openStudioCapsule
+  let openStudioCapsule,openSettingsCapsule
   if(!['win32','linux'].includes(player.platform)){
     $('studioBar').hidden=true
     delete names.bar
@@ -11,6 +11,8 @@
     let display=capsuleView.read()
     try{display=capsuleView.read(JSON.parse(localStorage.capsuleDisplay))}catch{}
     const dialog=$('capsuleOptions'),slider=$('capsulePosition'),rail=$('capsuleRail')
+    $('panelPlacementRow').hidden=player.platform!=='win32'&&!(player.platform==='linux'&&!player.plasma)
+    $('panelPlacement').onchange=()=>change({panel:$('panelPlacement').value})
     const sizes=$('capsuleSizes').querySelectorAll('button')
     const finishes=$('capsuleFinishes').querySelectorAll('button')
     function publishCapsule(){
@@ -22,9 +24,10 @@
     for(const b of partButtons)b.onclick=()=>change({parts:{...display.parts,[b.parentNode.dataset.part]:b.value}})
     $('capsulePreset').onclick=()=>change({parts:display.parts?.frame?{frame:display.parts.frame}:null})
     function renderCapsule(){
+      $('panelPlacement').value=display.panel||'auto'
       if(player.plasma){
         $('capsuleAlign').parentElement.hidden=slider.hidden=true
-        slider.nextElementSibling.textContent=tr('Капсула появится автоматически. Переместить её можно в режиме редактирования панели KDE.')
+        slider.nextElementSibling.textContent=tr(player.gnome?'Включите расширение osu!wave в GNOME Extensions. После первой установки может потребоваться повторный вход в систему.':'Капсула появится автоматически. Переместить её можно в режиме редактирования панели KDE.')
       }
       capsuleView.draw(player.plasma?{...display,position:50}:display,true)
       const parts=capsuleView.parts(display)
@@ -56,44 +59,73 @@
     }
     slider.oninput=()=>change({position:slider.valueAsNumber,align:'free'})
     $('capsuleColor').oninput=()=>change({color:$('capsuleColor').value,finish:null})
-    $('capsuleReset').onclick=()=>change({...capsuleView.read(),parts:null,finish:null})
+    $('capsuleReset').onclick=()=>change({...capsuleView.read(),parts:null,finish:null,panel:null})
     $('capsuleDone').onclick=()=>$('capsuleControls').closest('dialog').close()
     // Share one live preview, including its drag handler, across all three views.
+    let drawn=false,sampleUrl,sampleGlow
     function showCapsule(panel){
-      panel.append($('capsuleControls'))
-      renderCapsule()
+      const controls=$('capsuleControls')
+      if(controls.parentNode!==panel)panel.append(controls)
+      if(!drawn){renderCapsule();drawn=true}
       if(panel===dialog&&!dialog.open)dialog.showModal()
-      syncSample()
+      // The resize observer synchronizes the sample when the rail appears.
+      if(previewVisible)syncSample()
     }
+    function sampleArt(src){
+      if(src===sampleUrl)return
+      sampleGlow?.remove()
+      sampleGlow=null
+      for(const img of [$('barGlow'),$('barCover')]){
+        if(sampleUrl)rowCover.detach(img,sampleUrl)
+        img.removeAttribute('src')
+        if(src)rowCover(img,src)
+      }
+      sampleUrl=src
+    }
+    // Bake the small halo once per visible cover. Live CSS blur in this
+    // clipped preview otherwise compiles several GPU passes on first paint.
+    const glow=$('barGlow')
+    glow.addEventListener('load',()=>{
+      if(!previewVisible||!sampleUrl||!glow.naturalWidth)return
+      const canvas=document.createElement('canvas')
+      canvas.width=112
+      canvas.height=86
+      const ctx=canvas.getContext('2d',{willReadFrequently:true})
+      if(!ctx)return
+      const side=Math.min(glow.naturalWidth,glow.naturalHeight)
+      ctx.filter='blur(11px)'
+      ctx.drawImage(glow,(glow.naturalWidth-side)/2,(glow.naturalHeight-side)/2,side,side,0,0,86,86)
+      canvas.className='sampleGlow'
+      sampleGlow?.remove()
+      sampleGlow=canvas
+      glow.after(canvas)
+    })
     function syncSample(){
       capsuleView.track(current?music.title(current):'osu!wave',current?music.artist(current):'osu!')
       rail.classList.toggle('playing',!audio.paused)
       $('barPlay').innerHTML=icon(audio.paused?'play':'pause')
-      for(const img of [$('barGlow'),$('barCover')]){
-        const src=current?.cover||'../mobile/android/res/drawable-nodpi/jacket0.png'
-        if(img.getAttribute('src')!==src)img.src=src
-      }
+      sampleArt(current?.cover||'../mobile/android/res/drawable-nodpi/jacket0.png')
     }
     window.addEventListener('capsule-track',()=>{if(previewVisible)syncSample()})
     $('capsuleOpen').onclick=()=>showCapsule(dialog)
-    $('capsuleTab').addEventListener('click',()=>showCapsule($('capsulePane')))
+    openSettingsCapsule=()=>showCapsule($('capsulePane'))
     openStudioCapsule=()=>showCapsule($('studioCapsule'))
     if(!player.plasma)capsuleView.drag(rail,()=>({travel:rail.clientWidth-$('pill').offsetWidth,position:display.position}),
       position=>change({position,align:'free'}))
     // Sample the music bus only while a visible face needs a live spectrum.
-    let hostVisible=false,previewVisible=false,meter,timer
+    let hostVisible=false,previewVisible=false,meter,timer,previewStart
     function sendSignal(){
-      const progress=audio.duration>0?Math.max(0,Math.min(1,audio.currentTime/audio.duration)):0
+      const progress=!audio.ended&&audio.duration>0?Math.max(0,Math.min(1,audio.currentTime/audio.duration)):0
       const bins=meter?.read()
       // Remote previews bypass Web Audio. Indicate playback without routing them through a silent analyser.
       const levels=bins?capsuleView.bands(bins):!audio.paused&&!surface.saving()&&capsuleView.needsMeter(display)
-        ?Array.from({length:19},(_,i)=>Math.round(140+95*Math.sin(i*1.6+audio.currentTime*6))):null
+        ?surface.clipLevels(19,255)??Array.from({length:19},(_,i)=>Math.round(140+95*Math.sin(i*1.6+audio.currentTime*6))):null
       if(previewVisible)capsuleView.signal(progress,levels)
       if(hostVisible)player.capsuleSignal(progress,levels)
     }
     function refreshSignal(){
       const active=previewVisible||hostVisible
-      const wantMeter=active&&capsuleView.needsMeter(display)&&!audio.paused&&!surface.saving()
+      const wantMeter=(hostVisible||previewVisible&&!previewStart)&&capsuleView.needsMeter(display)&&!audio.paused&&!surface.saving()
       if(wantMeter&&meter){sendSignal();return}
       clearInterval(timer)
       timer=null
@@ -102,21 +134,34 @@
       if(!active)return
       if(wantMeter){
         try{meter=audio.spectrum()}catch{}
-        if(meter)timer=setInterval(sendSignal,80)
+        timer=setInterval(sendSignal,capsuleView.sampleMs)
       }
       sendSignal()
     }
-    new ResizeObserver(()=>{
-      previewVisible=rail.offsetWidth>0&&!surface.hidden()
+    function updatePreview(){
+      // The sample moves between dialogs. A closed owner cannot be visible
+      // and asking for its width during the initial Linux layout is costly.
+      const closed=player.platform==='linux'&&(player.softwareDisplay||surface.mode()!=='standard')&&rail.closest('dialog:not([open])')
+      const visible=!closed&&rail.offsetWidth>0&&!surface.hidden()
+      if(visible!==previewVisible){
+        previewVisible=visible
+        if(!visible)sampleArt(null)
+        clearTimeout(previewStart)
+        // Avoid creating a Web Audio graph for a tab skipped within one
+        // spectrum sample. The actual taskbar capsule always starts at once.
+        previewStart=visible&&!hostVisible&&!meter&&capsuleView.needsMeter(display)&&!surface.saving()?
+          setTimeout(()=>{previewStart=null;refreshSignal()},80):null
+      }
       if(previewVisible)syncSample()
       refreshSignal()
-    }).observe(rail)
-    window.addEventListener('wave-visibility',()=>{previewVisible=rail.offsetWidth>0&&!surface.hidden();refreshSignal()})
+    }
+    new ResizeObserver(updatePreview).observe(rail)
+    window.addEventListener('wave-visibility',updatePreview)
     window.addEventListener('capsule-visible',e=>{hostVisible=e.detail;refreshSignal()})
     window.addEventListener('wave-appearance',refreshSignal)
     for(const name of ['playing','pause','ended','emptied'])audio.addEventListener(name,refreshSignal)
     for(const name of ['timeupdate','seeked','durationchange'])audio.addEventListener(name,()=>{
-      if((previewVisible||hostVisible)&&(display.parts?.wave==='progress'||(!meter&&capsuleView.needsMeter(display)&&!audio.paused&&!surface.saving())))sendSignal()
+      if((previewVisible||hostVisible)&&(display.parts?.wave==='progress'||(!timer&&capsuleView.needsMeter(display)&&!audio.paused&&!surface.saving())))sendSignal()
     })
     for(const button of finishes)button.onclick=()=>change({finish:button.dataset.finish})
     window.addEventListener('wave-look',()=>{
@@ -124,7 +169,9 @@
     })
     publishCapsule()
   }
-  const studioTabs=['studioPlayer','studioMini','studioBar']
+  const studioTabs=['studioPlayer','studioMini','studioBar','studioCommunity']
+  let widgets
+  if(!player.widgetCatalog)$('studioCommunity').hidden=true
   function studioTab(id){
     for(const key of studioTabs){
       const b=$(key),selected=key===id
@@ -133,6 +180,10 @@
       $(b.getAttribute('aria-controls')).hidden=!selected
     }
     if(id==='studioBar')openStudioCapsule?.()
+    if(id==='studioCommunity'){
+      widgets??=createWidgetBrowser()
+      widgets.open()
+    }else widgets?.close()
   }
   for(const key of studioTabs)$(key).onclick=()=>studioTab(key)
   $('studio').addEventListener('close',()=>studioTab('studioPlayer'))
@@ -248,12 +299,41 @@
       tr('Для выхода нужна доступная глобальная клавиша «Библиотека».')
   }
   player.miniSupport().then(support=>{
+    if(player.platform==='linux'){
+      $('panelPlacementRow').hidden=!support.position||player.plasma
+      if(support.compat&&!support.forced&&!$('linuxCompat')){
+        const label=document.createElement('label'),input=document.createElement('input')
+        input.type='checkbox'
+        input.id='linuxCompat'
+        input.checked=support.preferred
+        label.append(tr('Режим XWayland для управления окнами (после перезапуска)'),input)
+        input.onchange=async()=>{
+          input.disabled=true
+          try{if(!await player.linuxDesktop('compat',input.checked))input.checked=!input.checked}
+          catch{input.checked=!input.checked}
+          finally{input.disabled=false}
+        }
+        $('miniCompositor').after(label)
+      }
+      if(support.gnome&&!$('gnomeSetup')){
+        const button=document.createElement('button')
+        button.id='gnomeSetup'
+        button.textContent=tr('Установить расширение панели GNOME')
+        button.onclick=async()=>{
+          button.disabled=true
+          const result=await player.linuxDesktop('panel').catch(()=>false)
+          button.textContent=tr(result==='enabled'?'Расширение включено':result==='installed'?'Включите osu!wave в GNOME Extensions':'Не удалось установить расширение')
+          button.disabled=result==='enabled'
+        }
+        $('panelPlacementRow').before(button)
+      }
+    }
     $('miniFullscreen').closest('label').hidden=!support.fullscreen
     $('miniAlpha').closest('label').hidden=!support.alpha
     $('miniClickDetails').hidden=!support.pass
     $('miniResetPosition').hidden=$('miniPin').hidden=$('miniPinned').closest('label').hidden=!support.position
     $('miniCompositor').hidden=support.position
-    if(!support.position){
+    if(!support.position||player.platform==='linux'){
       document.addEventListener('pointerenter',()=>player.miniInside(true))
       document.addEventListener('pointerleave',()=>player.miniInside(false))
     }
@@ -275,7 +355,7 @@
     $('widthValue').textContent=mini.width+' px'
     $('alphaValue').textContent=mini.alpha+'%'
     $('miniSample').style.width=100*mini.width/588+'%'
-    $('miniSample').style.opacity=player.platform==='linux'?1:mini.alpha/100
+    $('miniSample').style.opacity=mini.alpha/100
     $('miniDelay').disabled=!mini.auto
     $('miniText').disabled=!mini.auto
     $('miniOpacity').disabled=$('miniPosition').disabled=!mini.auto||!mini.text
@@ -361,6 +441,7 @@
   function drawAudio(){
     const {fade,normalize,eq,custom,preset}=audio.prefs
     const seconds=new Intl.NumberFormat(language(),{style:'unit',unit:'second',unitDisplay:'short',maximumFractionDigits:1})
+    $('manualFade').checked=audio.prefs.manualFade
     $('fadeTime').value=fade
     paint($('fadeTime'))
     $('fadeValue').textContent=fade?seconds.format(fade):tr('Выкл.')
@@ -384,14 +465,29 @@
     audio.configure(update)
     drawAudio()
   }
+  $('manualFade').onchange=()=>changeAudio({manualFade:$('manualFade').checked})
   $('fadeTime').oninput=()=>changeAudio({fade:$('fadeTime').valueAsNumber})
   $('normalize').onchange=()=>changeAudio({normalize:$('normalize').checked})
   $('eqEnabled').onchange=()=>changeAudio({eq:$('eqEnabled').checked})
   $('eqPreset').onchange=()=>changeAudio({preset:$('eqPreset').value})
   $('eqReset').onclick=()=>changeAudio({preset:'flat',custom:sound.presets.flat})
   drawAudio()
-  const panes=['look','audio','mini','capsule','key','update']
+  const panes=['look','player','audio','mini','capsule','key','update']
   const prefs=$('preferences'),query=$('settingQuery'),matches=$('settingMatches')
+  // Keep the actual deck interactive. Child dialogs still use the modal layer.
+  function showPreferences(){
+    if(prefs.open)return
+    $('appearance').setAttribute('aria-expanded','true')
+    for(const panel of document.querySelectorAll('main>section'))panel.inert=true
+    prefs.show()
+  }
+  $('appearance').onclick=()=>prefs.open?prefs.close():showPreferences()
+  window.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.defaultPrevented||!prefs.open||e.isComposing||
+       document.querySelector(':modal,:popover-open'))return
+    e.preventDefault()
+    prefs.close()
+  })
   const help=$('playerHelp')
   $('helpOpen').onclick=()=>help.showModal()
   $('discordHelp').onclick=()=>{
@@ -413,25 +509,40 @@
     matches.replaceChildren()
     prefs.style.removeProperty('height')
     highlighted?.classList.remove('settingFound')
+    highlighted=null
     clearTimeout(flashTimer)
   }
+  let activePane='look'
   function tab(name){
-    clearSearch()
-    if(name!=='key')$('mediaHelp').open=false
-    if(name!=='mini')$('miniClickDetails').open=false
-    $('preferences').scrollTop=0
-    for(const id of panes){
-      $(id+'Tab').classList.toggle('active',name===id)
-      $(id+'Pane').hidden=name!==id
+    // Reset scroll before mutating the document. Doing it after mounting
+    // the capsule forces a layout of both the outgoing and incoming panes.
+    if(prefs.open)prefs.scrollTop=0
+    if(query.value||!matches.hidden||highlighted)clearSearch()
+    if(name!==activePane){
+      if(activePane==='key')$('mediaHelp').open=false
+      if(activePane==='mini')$('miniClickDetails').open=false
+      $(activePane+'Tab').classList.remove('active')
+      $(activePane+'Pane').hidden=true
+      $(name+'Tab').classList.add('active')
+      $(name+'Pane').hidden=false
+      if(name==='player')surface.markerMenu()
+      activePane=name
     }
+    if(name==='capsule')openSettingsCapsule?.()
     if(editing){editing=null;apply()}
+    if(name==='update'&&release?.tag)markHistoryRead([release.tag])
   }
   for(const name of panes)$(name+'Tab').onclick=()=>tab(name)
-  $('preferences').onclose=()=>tab('look')
+  prefs.onbeforetoggle=event=>{
+    if(event.newState!=='closed')return
+    tab('look')
+    $('appearance').setAttribute('aria-expanded','false')
+    for(const panel of document.querySelectorAll('main>section'))panel.inert=false
+  }
   $('miniSettings').onclick=()=>{
     if(innerWidth<=600)player.window('full')
     tab('mini')
-    if(!prefs.open)prefs.showModal()
+    showPreferences()
   }
   // Use the same names as the visible controls, and accept searches in all
   // three languages even when the interface uses a different one.
@@ -463,27 +574,257 @@
     if(!name)return $('apiName').focus()
     manageApi('issue',{name,control:$('apiControl').checked})
   }
-  $('supportAuthor').onclick=()=>player.window('support-'+language())
+  const siteLocale=()=>['ru','ja'].includes(language())?language():'en'
+  $('supportAuthor').onclick=()=>player.window('support-'+siteLocale())
+  $('widgetCatalog').onclick=()=>player.window('extensions-'+siteLocale())
+  $('widgetManage').onclick=()=>{
+    $('widgetPage').close()
+    $('localApi').open=true
+    reveal('look','localApi')
+  }
+  // Grants describe access, not connection status. Never issue keys or
+  // start the local server when opening the directory.
+  let widgetRequest=0
+  $('widgetOpen').onclick=async()=>{
+    const page=$('widgetPage'),list=$('widgetAccess'),id=++widgetRequest
+    list.replaceChildren()
+    page.showModal()
+    try{
+      const grants=await player.localApi('list')
+      if(!page.open||id!==widgetRequest)return
+      if(!grants.length)list.textContent=tr('Ключи пока не выданы.')
+      for(const grant of grants){
+        const row=tag('div')
+        row.append(tag('b',grant.name),tag('span',tr(grant.control?'Чтение и управление':'Только чтение')))
+        list.append(row)
+      }
+    }catch{if(id===widgetRequest)list.textContent=tr('Не удалось обновить доступ')}
+  }
+  function createWidgetBrowser(){
+    const sections=$('widgetSections'),page=$('widgetPageView'),heading=$('widgetHeading')
+    const choices=$('widgetChoices'),listing=$('widgetListing'),details=$('widgetDetails')
+    const back=$('widgetBack'),reload=$('widgetReload'),more=$('moreWidgets')
+    const download=$('widgetDownload'),permissions=$('widgetPermissions'),notice=$('widgetNotice')
+    const media=$('widgetMedia'),preview=$('widgetPreview'),pages=$('widgetPages'),versions=$('widgetVersions')
+    const filters=$('widgetPlatforms')
+    const native=player.platform==='linux'?'Linux':'Windows'
+    const animated=url=>/\.gif\?/i.test(url)
+    let revision=0,section=null,selected=null,items=[],entries=[],platform=native,offline=false
+    const status=text=>{notice.textContent=tr(text);notice.hidden=!text}
+    const version=(entry,os)=>entry.versions?.[os]||entry.tag
+    function clearMedia(){
+      preview.replaceChildren()
+      pages.replaceChildren()
+      versions.replaceChildren()
+    }
+    function showImage(entry,index){
+      const url=entry.images[index]
+      preview.replaceChildren()
+      for(const b of pages.children)b.setAttribute('aria-pressed',String(+b.dataset.index===index))
+      const img=tag('img')
+      img.alt=entry.name
+      img.referrerPolicy='no-referrer'
+      img.decoding='async'
+      img.onerror=()=>{if(img.parentNode===preview)preview.textContent=tr('Предпросмотр недоступен')}
+      if(animated(url)){
+        const play=tag('button',tr('Показать GIF'))
+        play.insertAdjacentHTML('afterbegin',icon('play'))
+        play.onclick=()=>{
+          if(img.parentNode)return showImage(entry,index)
+          img.src=url
+          preview.prepend(img)
+          play.textContent=tr('Скрыть GIF')
+        }
+        preview.append(play)
+      }else{
+        img.src=url
+        preview.append(img)
+      }
+    }
+    function showVersion(entry,os){
+      selected={id:entry.id,platform:os,tag:version(entry,os)}
+      for(const b of versions.children)b.setAttribute('aria-pressed',String(b.dataset.os===os))
+      permissions.hidden=entry.access==='none'||native!==os
+      download.disabled=false
+      status('')
+    }
+    function select(entry){
+      revision++
+      listing.hidden=reload.hidden=true
+      details.hidden=false
+      heading.textContent=entry.name
+      $('widgetBy').textContent=entry.repository
+      $('widgetRights').textContent=tr({none:'Без доступа к плееру',read:'Только чтение',control:'Чтение и управление'}[entry.access])
+      $('widgetSummary').textContent=entry.description
+      for(const os of entry.platforms){
+        const b=tag('button',os+' · '+version(entry,os))
+        b.dataset.os=os
+        b.onclick=()=>showVersion(entry,os)
+        versions.append(b)
+      }
+      showVersion(entry,platform)
+      media.hidden=!entry.images.length
+      if(entry.images.length>1)entry.images.forEach((url,i)=>{
+        const b=tag('button',animated(url)?(i+1)+' · GIF':i+1)
+        b.dataset.index=i
+        b.onclick=()=>showImage(entry,i)
+        pages.append(b)
+      })
+      if(entry.images.length)showImage(entry,0)
+      back.focus()
+    }
+    function showBatch(){
+      const start=choices.childElementCount
+      for(const entry of entries.slice(start,start+9)){
+        const button=tag('button'),scene=tag('span',null,'widgetScene')
+        button.dataset.widget=entry.id
+        button.title=entry.name
+        scene.setAttribute('aria-hidden','true')
+        const photo=entry.images.find(url=>!animated(url))
+        if(photo){
+          const img=tag('img')
+          img.alt=''
+          img.loading='lazy'
+          img.decoding='async'
+          img.referrerPolicy='no-referrer'
+          img.onerror=()=>{scene.innerHTML=icon('widgets')}
+          img.src=photo
+          scene.append(img)
+        }else scene.innerHTML=icon(entry.images.length?'play':'widgets')
+        button.append(scene,tag('strong',entry.name))
+        button.onclick=()=>select(entry)
+        choices.append(button)
+      }
+      more.hidden=choices.childElementCount>=entries.length
+    }
+    more.onclick=()=>{
+      const index=choices.childElementCount
+      showBatch()
+      choices.children[index]?.focus()
+    }
+    function message(){
+      status(reload.disabled?'Загрузка…':offline?'Не удалось обновить каталог. Попробуйте ещё раз позже.':
+        entries.length?'':'В этом разделе пока ничего нет.')
+    }
+    function draw(os){
+      platform=os
+      for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.os===os))
+      entries=items.filter(entry=>entry.category===section.dataset.category&&entry.platforms.includes(os))
+      choices.replaceChildren()
+      showBatch()
+      choices.scrollTop=0
+      message()
+    }
+    async function list(refresh){
+      const id=++revision
+      reload.disabled=true
+      items=[]
+      draw(platform)
+      const result=await player.widgetCatalog(refresh?'refresh':'list').catch(()=>null)
+      if(id!==revision)return
+      reload.disabled=false
+      offline=!result||result.unavailable
+      items=result?.items||[]
+      draw(platform)
+    }
+    function reset(){
+      revision++
+      if(reload.disabled)player.widgetCatalog('cancel').catch(()=>{})
+      reload.disabled=reload.hidden=false
+      section=selected=null
+      page.hidden=details.hidden=true
+      sections.hidden=listing.hidden=false
+      items=[]
+      entries=[]
+      choices.replaceChildren()
+      clearMedia()
+      status('')
+    }
+    function goBack(){
+      if(selected){
+        revision++
+        const id=selected.id
+        selected=null
+        clearMedia()
+        details.hidden=true
+        listing.hidden=reload.hidden=false
+        heading.textContent=section.textContent
+        message()
+        Array.from(choices.children).find(b=>b.dataset.widget===id)?.focus({preventScroll:true})
+      }else{
+        const from=section
+        reset()
+        from?.focus()
+      }
+    }
+    for(const b of sections.children)b.onclick=()=>{
+      section=b
+      sections.hidden=true
+      page.hidden=false
+      heading.textContent=b.textContent
+      back.focus()
+      list(false)
+    }
+    for(const b of filters.children)b.onclick=()=>draw(b.dataset.os)
+    back.onclick=goBack
+    $('studio').addEventListener('cancel',e=>{
+      if(!section)return
+      e.preventDefault()
+      goBack()
+    })
+    reload.onclick=()=>list(true)
+    permissions.onclick=()=>{
+      $('studio').close()
+      showPreferences()
+      $('localApi').open=true
+      reveal('look','localApi')
+    }
+    download.onclick=async()=>{
+      const choice=selected
+      if(!choice)return
+      download.disabled=true
+      const ok=await player.widgetCatalog('open',choice).catch(()=>false)
+      if(choice!==selected)return
+      download.disabled=false
+      if(!ok)status('Не удалось открыть ссылку.')
+    }
+    return {open(){reset();platform=native},close:reset}
+  }
   const places={
     look:[
       ['lang','Язык','english русский 日本語'],
+      ['quickLook','Темы','Desktop Classic Vinyl тема оформление appearance'],
       ['helpOpen','Справка','обучение подсказки помощь guide tour help getting started 使い方 チュートリアル'],
       ['librarySettings','Папки и названия треков','stable lazer maps songs источники карты библиотека метаданные оригинал sources metadata library ライブラリ'],
+      ['listeningSync','Синхронизация статистики и значков','sync cloud backup achievements badges stats wrapped account listening синхронизация достижения сохранение облако аккаунт прослушивания профиль 同期 実績'],
       ['discord','Показывать трек в Discord','presence activity активность дискорд подключения connections 連携'],
+      ['widgetOpen','Пользовательские виджеты','extensions widgets плагины каталог виджет'],
       ['localApi','Локальный API','plugins modules виджеты плагины websocket'],
       ['supportAuthor','Поддержать автора','supporter donate поддержка донат'],
       ['lastButton','Last.fm','lastfm scrobble scrobbling скробблинг подключения 連携'],
-      ['capsuleOpen','Плеер на панели задач','капсула цвет размер темы положение capsule taskbar color position size themes'],
+      ['capsuleOpen','Плеер на панели задач','капсула цвет размер темы положение размещение над панелью capsule taskbar color position placement size themes タスクバー 配置'],
       ['cursorOpen','Курсор osu!wave','skin trail скин след マウス'],
       ['startup','Запускать при входе в систему','автозапуск вход пуск startup automatic launch login mini capsule 起動'],
       ['transferOpen','Перенос данных','экспорт импорт копия восстановление backup data restore transfer import export バックアップ'],
       ['powerSave','Энергосбережение','экономия батареи анимации power saver battery energy animations 省電力'],
+      ['performanceMode','Производительность','режим standard lightweight gaming mode performance память 軽量'],
+      ['autoGame','Включать Gaming Mode при запуске osu!','автоматически performance gaming auto 自動'],
+      ['graphicsMode','Аппаратное ускорение','оперативная память графика видеокарта ram gpu memory graphics メモリ'],
+      ['trayDelay','Освобождать память в трее','таймер память трей memory tray timer メモリ'],
       ['animations','Анимации интерфейса','анимация переходы плавность motion transition animations'],
+    ],
+    player:[
+      ['waveOrigin','Направление спектра','слева справа из центра origin direction left center right'],
+      ['seekMarkers','Маркер перемотки','наклейки курсор стикер пекора пиппи кот seek marker sticker cursor pippi whitecat pekora'],
+      ['waveStyle','Стиль визуализатора','форма волны волна столбики визуализатор wave bars spectrum'],
+      ['showRecord','Показывать пластинку','vinyl'],
+      ['recordSettings','Оформление пластинки','vinyl label'],
       ['liveWave','Живая волна','визуализатор спектр эквалайзер visualizer spectrum waveform ビジュアライザー'],
       ['spin','Вращение пластинки'],['grain','Зернистость'],['dots','Пиксельный фон']
     ],
     audio:[
-      ['fadeTime','Плавный переход','cross fade кроссфейд'],['normalize','Выравнивать громкость треков','нормализация normalization'],
+      ['fadeTime','Плавный переход','cross fade crossfade кроссфейд'],['manualFade','Плавная смена вручную (1 с)','manual crossfade кроссфейд'],
+      ['hitTop','По умолчанию самая сложная карта','difficulty stars звезды'],['normalize','Выравнивать громкость треков','нормализация normalization'],
       ['hits','Хитсаунды карты','hit sounds hitsounds hitsample сложность громкость скин синхронизация только скин разница 1:1 volume sync difficulty skin 音 ヒットサウンド'],
       ['toneShift','Сдвиг тона','полутоны высота звука тональность semitones pitch shift transpose 半音'],
       ['drums','Ударные в Nightcore','nc найткор'],['eqEnabled','Эквалайзер','eq bass пресет бас']
@@ -515,11 +856,11 @@
       drawTone()
       return $(id).focus()
     }
-    if(['helpOpen','librarySettings','capsuleOpen','cursorOpen'].includes(id))return $(id).click()
+    if(['helpOpen','librarySettings','capsuleOpen','cursorOpen','widgetOpen'].includes(id))return $(id).click()
     const node=target(id)
     if(!node)return
     if(id==='miniClickDetails')node.open=true
-    const control=node.querySelector('summary')||node
+    const control=node.querySelector('summary,#seekMarkers [aria-pressed=true]')||node
     highlighted=node.closest('label')||node.labels?.[0]||node
     highlighted.classList.add('settingFound')
     if(control.disabled)$(pane+'Tab').focus()
@@ -549,7 +890,7 @@
         const node=target(id)
         if(!node||node.closest('[hidden]:not(#'+pane+'Pane)'))continue
         const own=clean(words(key)+' '+extra)
-        const appearance=pane==='look'&&['capsuleOpen','cursorOpen','powerSave','animations','liveWave','spin','grain','dots'].includes(id)
+        const appearance=pane==='player'||pane==='look'&&['capsuleOpen','cursorOpen','powerSave','graphicsMode','animations'].includes(id)
         const full=own+' '+clean(context+(appearance?' '+words('Оформление'):''))
         if(!terms.every(term=>full.includes(term)))continue
         const button=tag('button')
@@ -609,20 +950,112 @@
   startupToggle.onchange=startupView.onchange=()=>startupAction(true)
   $('lang').addEventListener('change',()=>queueMicrotask(drawStartup))
   startupAction()
+  if(player.graphics){
+    const control=$('graphicsMode')
+    player.graphics().then(enabled=>{
+      if(typeof enabled!=='boolean')return
+      control.checked=enabled
+      $('graphicsRow').hidden=false
+      control.onchange=async()=>{
+        control.disabled=true
+        try{control.checked=await player.graphics(control.checked)}
+        catch{control.checked=!control.checked;toast(tr('Не удалось сохранить настройку графики.'))}
+        finally{control.disabled=false}
+      }
+    }).catch(()=>{})
+  }
   const auto=$('autoUpdates')
   auto.checked=localStorage.autoUpdates!=='false'
   const alerts=$('updateAlerts')
   alerts.checked=localStorage.updateAlerts!=='false'
   alerts.disabled=!auto.checked
   alerts.onchange=()=>{localStorage.updateAlerts=alerts.checked}
-  player.updates('version').then(v=>{$('installedVersion').textContent=v}).catch(()=>{})
+  const historyButton=$('openHistory')
+  let historyTag,historyScript
+  function markHistoryRead(tags){
+    const read=new Set([...tags,...(localStorage.readReleases||'').split(' ')])
+    try{localStorage.readReleases=[...read].filter(Boolean).slice(0,12).join(' ')}catch{}
+    showHistoryBadge()
+  }
+  function showHistoryBadge(){
+    const unread=!!historyTag&&!(localStorage.readReleases||'').split(' ').includes(historyTag)
+    historyButton.classList.toggle('unread',unread)
+    historyButton.title=tr('История обновлений')+(unread?' · '+tr('Новый выпуск')+' '+historyTag:'')
+    historyButton.setAttribute('aria-label',historyButton.title)
+  }
+  player.updates('version').then(v=>{
+    $('installedVersion').textContent=v?.label||v||''
+    $('previewHighlights').hidden=!String(v?.label||v||'').startsWith('V3.0 Preview')
+    historyTag??=v?.historyTag
+    showHistoryBadge()
+  }).catch(()=>{})
+  historyButton.onclick=()=>{
+    const open=()=>openReleaseHistory(historyTag,markHistoryRead)
+    if(typeof openReleaseHistory==='function')return open()
+    if(historyScript)return
+    historyScript=document.createElement('script')
+    historyScript.src='release-history.js'
+    historyScript.onload=open
+    historyScript.onerror=()=>{
+      historyScript.remove()
+      historyScript=null
+      toast(tr('Не удалось загрузить историю обновлений.'))
+    }
+    document.head.append(historyScript)
+  }
   let installing=false
+  const diagnostic=player.downloadCheck===true
+  if(diagnostic){
+    $('downloadHint').hidden=false
+    $('checkUpdate').textContent=tr('Скачать для проверки')
+    for(const el of $('updatePane').querySelectorAll('label,p:not(#downloadHint)'))el.hidden=true
+  }
+  function showUpdateProgress(info){
+    const active=['loading','verifying','connecting'].includes(info.state)
+    updateTransfer=active?info:null
+    drawTransferNotice()
+    const changed=installing!==active
+    installing=active
+    const box=$('updateMeter')
+    if(changed)drawUpdate()
+    box.hidden=!active&&info.state!=='checked'
+    if(!box.hidden){
+      const verified=info.state==='checked'
+      const finishing=info.state==='verifying'
+      const label=tr(verified?'Файл проверен и удалён':finishing?'Проверяем файл…':info.state==='connecting'?'Подключение к GitHub…':'Загрузка')
+      if($('updateStatus').textContent!==label)$('updateStatus').textContent=label
+      drawFileMeter(box,verified?{...info,percent:100}:finishing?{...info,percent:99}:info,label)
+      if(verified&&info.ms>0){
+        const rate=box.lastElementChild
+        rate.hidden=false
+        const speed=info.total*1000/info.ms
+        rate.textContent=fileRate(speed)+'   ·   '+(speed*8e-6).toFixed(1)+' '+tr('Мбит/с')+'   ·   '+(info.ms/1000).toFixed(1)+' '+tr('сек.')
+      }
+    }else if(info.state==='cancelled')$('updateStatus').textContent=tr('Загрузка отменена')
+    else if(info.state==='failed')$('updateStatus').textContent=tr(diagnostic?'Не удалось скачать или проверить файл.':'Не удалось установить обновление. Попробуйте ещё раз.')
+  }
   player.listen((id,value)=>{
-    if(id==='updateProgress'&&installing)$('updateStatus').textContent=tr('Загрузка…')+' '+value+'%'
+    if(id!=='updateProgress')return
+    if(typeof value==='number'){
+      if(installing)$('updateStatus').textContent=tr('Загрузка…')+' '+value+'%'
+    }else if(value?.state)showUpdateProgress(value)
   })
   function drawUpdate(){
+    if(release?.tag)historyTag=release.tag
+    showHistoryBadge()
+    if(diagnostic){
+      $('checkUpdate').textContent=tr(installing?'Отмена':'Скачать для проверки')
+      return
+    }
     $('openRelease').textContent=tr(installing?'Отмена':release?.installable?'Обновить':'Открыть на GitHub')
-    if(installing){$('checkUpdate').disabled=true;return}
+    if(installing){
+      $('checkUpdate').disabled=true
+      $('updateNotice').hidden=true
+      $('releaseDetails').hidden=false
+      if(!release)$('releaseDetails').querySelector('h3').hidden=true
+      return
+    }
+    $('releaseDetails').querySelector('h3').hidden=false
     const show=!!release&&localStorage.dismissedUpdate!==release.revision
     const label=tr(release?.sameVersion?'Доступна новая сборка':'Доступно обновление')
     $('updateLabel').textContent=label
@@ -642,7 +1075,7 @@
   }
   function schedule(ms){
     clearTimeout(timer)
-    if(auto.checked&&!surface.saving())timer=setTimeout(()=>check(true),ms)
+    if(!diagnostic&&auto.checked&&!surface.saving())timer=setTimeout(()=>check(true),ms)
   }
   async function check(automatic=false){
     if(installing||checkState==='checking')return
@@ -664,21 +1097,23 @@
     alerts.disabled=!auto.checked
     schedule(0)
   }
-  $('checkUpdate').onclick=()=>check()
-  $('reviewUpdate').onclick=()=>{tab('update');if(!$('preferences').open)$('preferences').showModal()}
+  $('checkUpdate').onclick=async()=>{
+    if(!diagnostic)return check()
+    if(installing)return player.updates('cancel')
+    showUpdateProgress({state:'connecting'})
+    const result=await player.updates('download-check').catch(()=>'failed')
+    if(installing&&result!=='checked')showUpdateProgress({state:result||'failed'})
+  }
+  $('reviewUpdate').onclick=()=>{tab('update');showPreferences()}
   $('dismissUpdate').onclick=()=>{localStorage.dismissedUpdate=release.revision;drawUpdate()}
   $('openRelease').onclick=async()=>{
     if(installing)return player.updates('cancel')
     if(!release?.installable)return player.updates('open')
-    installing=true
-    drawUpdate()
-    $('updateStatus').textContent=tr('Загрузка…')
+    showUpdateProgress({state:'connecting'})
     const result=await player.updates('install',release.revision).catch(()=>null)
     if(result==='restart')return
-    installing=false
-    drawUpdate()
+    if(installing)showUpdateProgress({state:result==='cancelled'?'cancelled':'failed'})
     schedule(6*60*60*1000)
-    if(result!=='cancelled')$('updateStatus').textContent=tr('Не удалось установить обновление. Попробуйте ещё раз.')
   }
   schedule(12000)
   window.addEventListener('wave-power',()=>schedule(12000))
@@ -751,13 +1186,13 @@
   window.addEventListener('blur',()=>{if(testing())$('mediaHelp').open=false})
   $('mediaKeys').onchange=()=>{
     localStorage.mediaKeys=$('mediaKeys').checked
-    shortcuts.connectSession(navigator.mediaSession,handleMedia,$('mediaKeys').checked)
+    shortcuts.connectSession(playbackSession,handleMedia,$('mediaKeys').checked)
     apply()
   }
-  shortcuts.connectSession(navigator.mediaSession,handleMedia,$('mediaKeys').checked)
+  shortcuts.connectSession(playbackSession,handleMedia,$('mediaKeys').checked)
   window.addEventListener('wave-resume',()=>{
     handleMedia.reset()
-    shortcuts.connectSession(navigator.mediaSession,handleMedia,$('mediaKeys').checked)
+    shortcuts.connectSession(playbackSession,handleMedia,$('mediaKeys').checked)
     apply()
   })
   function handle(event,combo){

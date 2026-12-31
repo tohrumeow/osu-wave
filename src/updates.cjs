@@ -1,6 +1,7 @@
 const fs=require('node:fs')
 const {createHash}=require('node:crypto')
-const endpoint='https://api.github.com/repos/tohrumeow/osu-wave/releases/latest'
+const releases='https://api.github.com/repos/tohrumeow/osu-wave/releases'
+const endpoint=releases+'/latest'
 
 function version(tag){
   const m=/^v?(\d{1,6})\.(\d{1,6})(?:\.(\d{1,6}))?$/i.exec(tag)
@@ -42,9 +43,9 @@ function notes(body){
   return Object.fromEntries(Object.entries(sections).filter(([,lines])=>lines.length))
 }
 
-async function digest(file){
+async function digest(file,signal){
   const hash=createHash('sha256')
-  for await(const chunk of fs.createReadStream(file))hash.update(chunk)
+  for await(const chunk of fs.createReadStream(file,signal?{signal,highWaterMark:524288}:undefined))hash.update(chunk)
   return 'sha256:'+hash.digest('hex')
 }
 
@@ -70,16 +71,48 @@ async function compareRelease(release,installed,localHash){
   return {status:'available',tag,sameVersion:!diff&&!installed.preview,revision:tag+'-'+(asset.digest||asset.id),notes:notes(release.body)}
 }
 
+function releasePage(tag){
+  if(typeof tag!=='string'||!version(tag))return null
+  return 'https://github.com/tohrumeow/osu-wave/releases/tag/'+tag
+}
+function releaseList(rows){
+  if(!Array.isArray(rows))return []
+  const seen=new Set(),list=[]
+  for(const row of rows){
+    if(!row||row.draft!==false||row.prerelease!==false||!releasePage(row.tag_name))continue
+    const date=Date.parse(row.published_at)
+    if(!Number.isFinite(date))continue
+    const summary=notes(row.body)
+    if(summary.en||summary.ru||summary.ja)delete summary.default
+    for(const key of Object.keys(summary))summary[key]=summary[key].slice(0,3)
+    list.push({tag:row.tag_name,date,notes:summary})
+  }
+  return list.sort((a,b)=>b.date-a.date).filter(({tag})=>{
+    const key=releaseTag(tag)
+    if(seen.has(key))return false
+    seen.add(key)
+    return true
+  }).slice(0,12)
+}
+
+async function requestRelease(url,request,signal){
+  const timeout=AbortSignal.timeout(10000)
+  const response=await request(url,{
+    headers:{Accept:'application/vnd.github+json','User-Agent':'osu-wave'},
+    redirect:'error',credentials:'omit',signal:signal?AbortSignal.any([signal,timeout]):timeout
+  })
+  if(!response.ok)throw Error('Release unavailable')
+  return response.json()
+}
+const latestRelease=(request,signal)=>requestRelease(endpoint,request,signal)
+async function releaseHistory(request,signal){
+  return releaseList(await requestRelease(releases+'?per_page=20',request,signal))
+}
 function createChecker(installed,launcher,request=fetch,onRelease=()=>{}){
   let hash,pending
   const fingerprint=launcher&&installed.builtAt?async()=>hash??(hash=await digest(launcher)):null
   async function check(){
-    const response=await request(endpoint,{
-      headers:{Accept:'application/vnd.github+json','User-Agent':'osu-wave'},
-      redirect:'error',credentials:'omit',signal:AbortSignal.timeout(10000)
-    })
-    if(!response.ok)throw Error('Release unavailable')
-    const release=await response.json()
+    const release=await latestRelease(request)
     const result=await compareRelease(release,installed,fingerprint)
     onRelease(result,release)
     return result
@@ -122,4 +155,5 @@ function createUpdateAlerts({platform,tray,Notification,icon,tr,open}){
   }
   return {remember,notify}
 }
-module.exports={digest,createChecker,compareRelease,notes,releaseTag,buildLabel,createUpdateAlerts}
+module.exports={latestRelease,digest,createChecker,compareRelease,notes,releaseTag,buildLabel,createUpdateAlerts,
+  releaseList,releasePage,releaseHistory}

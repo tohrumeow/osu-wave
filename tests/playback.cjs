@@ -1,7 +1,7 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const {createAudioOutput,outputList}=require('../src/audio-output.js')
-const {playbackRate,createSegment}=require('../src/playback.js')
+const {playbackRate,createSegment,createTrackPlayback}=require('../src/playback.js')
 const sound=require('../src/sound.js')
 const pitch=require('../src/pitch.js')
 const createOrder=require('../src/play-order.js')
@@ -69,6 +69,66 @@ test('Pitch rejects invalid steps, private keys in imports and failed storage wr
   p.edit({audio:'file:///song'},false,12)
   assert.equal(p.base(),0)
   assert.equal(errors,1)
+})
+
+test('Saved mods and source-time loops survive reloading, leaving global speed unchanged',()=>{
+  const storage={speed:'dt',getItem(k){return this[k]},setItem(k,v){this[k]=v},removeItem(k){delete this[k]}}
+  const a={mapId:8,setId:1,audio:'file:///stable/song.ogg'},b={...a,mapId:9,audio:'file:///other'}
+  const p=createTrackPlayback(storage)
+  assert.equal(p.open(a).id,'dt')
+  p.choose('nc',1.5,false)
+  p.remember(true,'nc',1.5,false)
+  p.saveBounds([165,380])
+  assert.equal(storage.speed,'dt')
+  assert.equal(p.open(b).id,'dt')
+  assert.equal(p.bounds(),undefined)
+  p.remember(true,'custom',1.32,true)
+  assert.deepEqual(p.next(a),{ab:[165,380],mod:{id:'nc',rate:1.5,keep:false}})
+  const q=createTrackPlayback(storage)
+  assert.equal(q.open({...a,audio:'file:///lazer/copy'}).id,'nc')
+  assert.deepEqual(q.bounds(),[165,380])
+  assert.equal(q.remember(false).id,'dt')
+  assert.deepEqual(q.bounds(),[165,380])
+  assert.deepEqual(q.open(b),{id:'custom',rate:1.32,keep:true})
+  q.choose('dc',.75,false)
+  assert.equal(q.open(b).id,'dc')
+  assert.equal(q.open({...a,source:'превью'}).id,'dt')
+  assert.equal(q.bounds(),undefined)
+  q.open(a)
+  q.saveBounds()
+  assert.equal(storage['waveTrack.v1:map:8'],undefined)
+})
+test('Track preferences ignore invalid data, keep unknown fields and handle a full disk',()=>{
+  const stored={mod:{id:'custom',rate:7,keep:true},ab:[4,3],future:{v:2}}
+  let raw=JSON.stringify(stored),writes=0,errors=0
+  const p=createTrackPlayback({getItem:()=>raw,setItem(k,v){writes++;raw=v}},()=>errors++)
+  const song={audio:'file:///stable/local.wav'}
+  assert.equal(p.open(song).id,'nm')
+  assert.equal(p.bounds(),undefined)
+  p.saveBounds([5,12])
+  assert.deepEqual(JSON.parse(raw).future,stored.future)
+  assert.equal(writes,1)
+  raw='garbage'
+  assert.equal(p.open(song).id,'nm')
+  assert.equal(p.bounds(),undefined)
+  const q=createTrackPlayback({getItem:()=>null,setItem(){throw Error('quota')}},()=>errors++)
+  q.open(song)
+  assert.equal(q.saveBounds([2,4]),false)
+  assert.equal(q.bounds(),undefined)
+  assert.equal(errors,1)
+})
+test('Restore uses raw A-B positions, accepts an in-range resume and rejects a shortened recording',()=>{
+  const audio=fakePlayer(),s=createSegment(audio,()=>{})
+  audio.playbackRate=.75
+  assert.ok(!s.restore([2,350]))
+  assert.ok(!s.restore([2,2]))
+  assert.ok(s.restore([14,71],38))
+  assert.equal(audio.currentTime,38)
+  assert.ok(s.restore([14,71],71))
+  assert.equal(audio.currentTime,14)
+  assert.ok(s.restore([14,71],3))
+  assert.equal(audio.currentTime,14)
+  s.clear()
 })
 
 function fakePlayer(){
@@ -324,7 +384,7 @@ test('Custom speed handles decimal commas, bad stored values, rounding and bound
 
 test('New audio options are opt-in, range-checked and do not overwrite a custom curve',()=>{
   const defaults=sound.settings('damaged')
-  assert.deepEqual(defaults,{eq:false,fade:0,normalize:false,custom:[0,0,0,0,0,0,0],preset:'flat'})
+  assert.deepEqual(defaults,{eq:false,manualFade:false,fade:0,normalize:false,custom:[0,0,0,0,0,0,0],preset:'flat'})
   const saved=sound.settings(JSON.stringify({eq:true,fade:15,preset:'__proto__',custom:[-100,11,4,'2',-3]}))
   assert.equal(saved.preset,'flat')
   assert.equal(saved.fade,12)

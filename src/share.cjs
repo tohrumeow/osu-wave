@@ -6,6 +6,20 @@ const validId=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647
 function link(id){
   return validId(id)?'https://osu.ppy.sh/beatmapsets/'+id:null
 }
+// Only the main process chooses a destination. Treat all track metadata as text.
+function musicSearch(service,artist,title){
+  if(typeof artist!=='string'||typeof title!=='string'||artist.length>512||title.length>512||!title.trim())return null
+  const query=(artist+' '+title).trim().replace(/\s+/g,' ')
+  if(/^[.]+$/.test(query)||/[\x00-\x1f\x7f]/.test(query))return null
+  let term
+  try{term=encodeURIComponent(query)}catch{return null}
+  switch(service){
+    case 'spotify':return 'https://open.spotify.com/search/'+term
+    case 'apple':return 'https://music.apple.com/search?term='+term
+    case 'youtube':return 'https://music.youtube.com/search?q='+term
+    default:return null
+  }
+}
 function check(ok){
   if(!ok)throw new Error('Invalid osu!wave playlist')
 }
@@ -59,4 +73,4 @@ async function write(file,payload){
   check(!info||info.isFile()&&info.nlink===1)
   await fs.writeFile(file,payload,{flag:info?'w':'wx'})
 }
-module.exports={encode,decode,filename,read,write,link}
+module.exports={encode,decode,filename,read,write,link,musicSearch}

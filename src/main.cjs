@@ -1,4 +1,12 @@
 const {app,BrowserWindow,Tray,Menu,nativeImage,ipcMain,dialog,screen,shell,clipboard,globalShortcut,safeStorage,session,powerMonitor}=require('electron')
+// Electron exposes app.name as MPRIS Identity. Keep both existing profile
+// locations, including a separate local Preview and any custom --user-data-dir.
+if(process.platform==='linux'){
+  const profile=app.getPath('userData'),sessionPath=app.getPath('sessionData')
+  app.setName('osu!wave')
+  app.setPath('userData',profile)
+  app.setPath('sessionData',sessionPath)
+}
 const miniWindow=require('./mini-window.cjs')
 const fs=require('node:fs'),path=require('node:path')
 const createLibrary=require('./library.cjs')
@@ -11,6 +19,7 @@ const hasTaskbar=process.platform==='win32'
 const hasCapsule=hasTaskbar||process.platform==='linux'
 let barMode=hasTaskbar?'auto':'off'
 const capsuleView=require('./capsule.js')
+const capsuleExit=require('./capsule-exit.cjs')()
 let capsuleDisplay=capsuleView.read()
 let media={label:'osu!wave',playing:false,speed:'nm',volume:40}
 let menuKey
@@ -80,10 +89,17 @@ async function ensureIndex(){
   }finally{clearTimeout(timer)}
 }
 let sentRevision,sentPositions=new WeakMap()
+let waitingForKeyring=false
 let cloud,cloudTicket,indexedLibrary,verifiedLibrary,identity,libraryIndex=new Map(),connectCollections=[],phoneBridge
 let lastfm
 ipcMain.handle('lastfm',(event,action,value)=>trusted(event)&&lastfm?lastfm.handle(action,value):null)
 const trusted=event=>win&&!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame
+let widgetCatalog
+ipcMain.handle('widget-catalog',(event,action,id)=>{
+  if(!trusted(event))return
+  widgetCatalog??=require('./widget-catalog.cjs').catalog(fetch,url=>shell.openExternal(url))
+  return widgetCatalog(action,id)
+})
 let localApi,localMedia={}
 ipcMain.handle('local-api',async(event,action,data)=>{
   if(!trusted(event))return
@@ -91,7 +107,7 @@ ipcMain.handle('local-api',async(event,action,data)=>{
     localApi??=require('./local-api.cjs').createApi(()=>localMedia,send,state=>{
       const cover=state.cover
       if(cover?.startsWith('data:image/jpeg;base64,'))return cover
-      if(cover?.startsWith('file:///')&&libraryIndex.get(state.audio)?.cover===cover)return cover
+      if(require('./cover.cjs').selected(libraryIndex,state.audio,cover,state.coverOwner))return cover
     })
     const {id,key}=await localApi.issue(data.name,data.control)
     if(!trusted(event)){localApi.revoke(id);return}
@@ -125,21 +141,57 @@ ipcMain.handle('phone-export',async(event,action,data)=>{
     return
   }
   if(action==='save')return phoneExport.save(indexedLibrary,data,async()=>{
-    const result=await dialog.showOpenDialog(win,{title:tr('Экспорт на телефон'),properties:['openDirectory','createDirectory']})
+    const result=await dialog.showOpenDialog(win.native(),{title:tr('Экспорт на телефон'),properties:['openDirectory','createDirectory']})
     if(!result.canceled&&trusted(event))return result.filePaths[0]
   })
 })
 app.on('before-quit',()=>phoneExport.cancel())
 const buildOptions=require('../package.json')
+let friendClient,friendOwner,friendGeneration=0
+function disconnectFriends(){
+  friendGeneration++
+  friendClient?.stop()
+  friendClient=friendOwner=undefined
+}
+// The desktop feature set is shared by the test and release channels.
+const unifiedDesktop=hasCapsule&&!buildOptions.connectPreview
+const manualFile=join(app.getPath('userData'),'manual-library')
+let manualLibrary=hasCapsule&&fs.existsSync(manualFile)
+library.setManual(manualLibrary)
+let stopWatchingGame,automaticGaming=false,gaming=false
+if(hasCapsule){
+  ipcMain.on('performance-mode',(event,prefs)=>{
+    if(!trusted(event))return
+    gaming=prefs.mode==='gaming'
+    library.setMode(prefs.mode)
+    if(prefs.auto&&!stopWatchingGame)stopWatchingGame=require('./game-watch.cjs').watch(active=>send('gameRunning',active))
+    if(!prefs.auto){stopWatchingGame?.();stopWatchingGame=null}
+    if(automaticGaming!==prefs.automatic){
+      automaticGaming=prefs.automatic
+      updateTray()
+    }
+  })
+  app.on('before-quit',()=>stopWatchingGame?.())
+}
+const linuxDesktop=process.platform==='linux'&&unifiedDesktop
+let softwareDisplay=false
+if(unifiedDesktop){
+  const graphics=require('./graphics-mode.cjs')(app)
+  softwareDisplay=linuxDesktop&&!graphics()
+  ipcMain.handle('graphics-mode',(event,value)=>trusted(event)?graphics(value):null)
+}
 const cloudEnabled=!!(buildOptions.cloudLibrary||buildOptions.connectPreview)||(!app.isPackaged&&process.argv.includes('--connect-preview'))
 ipcMain.handle('wave-connect',async(event,action,payload)=>{
   if(!trusted(event))return null
   if(action==='enabled')return true
   if(action==='features')return {cloud:cloudEnabled}
   if(action==='supporter')return cloud?.supporter()
+  if(action==='profile-style')return cloud?.appearance(payload)
+  if(action==='listening-sync')return cloud?.progress(payload)
   if(action==='cloud')return cloud?.state()
   if(action==='cloud-remove'){try{await cloud.remove();return true}catch{return false}}
-  if(action==='cloud-sync'){cloud?.schedule(payload);return true}
+  if(action==='cloud-restore')return cloud?.restore(payload.owner,payload.checkpoint)
+  if(action==='cloud-sync')return cloud?.publish(payload)
   // Share only freshly scanned entries or an authenticated, unchanged snapshot.
   if(deferredIndex&&['library','start','restore','refresh'].includes(action))await ensureIndex()
   if(['library','start','restore','refresh'].includes(action)&&indexedLibrary&&!verifiedLibrary)
@@ -174,6 +226,10 @@ ipcMain.handle('room-copy',(event,code)=>{
   return true
 })
 ipcMain.handle('first-run',event=>trusted(event)&&freshProfile)
+const community=require('./community.cjs')
+const refreshCommunity=community.online(n=>send('communityOnline',n))
+let communityEnabled=false
+const communityVisibility=visible=>refreshCommunity(communityEnabled&&visible)
 const discord=require('./discord.cjs').createPresence('1582377552784261264',state=>send('discordState',state),{
   onJoin:code=>{mode('full');send('roomJoin',code)}
 })
@@ -192,7 +248,7 @@ ipcMain.on('discord', (event,track,receive)=>{
   discordAllowed=!!receive
   discord.update(track,receive)
 })
-if(hasTaskbar){
+if(hasTaskbar||linuxDesktop){
   let copy
   ipcMain.on('player-settings',(event,data)=>{
     if(!trusted(event)){event.returnValue=null;return}
@@ -214,10 +270,12 @@ ipcMain.handle('backup-v2',(event,data)=>{
     return true
   }catch{return false}
 })
-const {createChecker,buildLabel,createUpdateAlerts}=require('./updates.cjs')
+const {createChecker,buildLabel,createUpdateAlerts,releasePage,releaseHistory}=require('./updates.cjs')
+let historyRequest
 const openRelease=()=>shell.openExternal('https://github.com/tohrumeow/osu-wave/releases/latest')
 let updateAlerts
-const startup=require('./startup.cjs').create(app,process.env.OSUWAVE_LAUNCHER)
+const startup=require('./startup.cjs').create(app,process.env.OSUWAVE_LAUNCHER,process.platform,
+  linuxDesktop&&require('./update-install.cjs').target('linux',process.env)||process.execPath,process.argv,linuxDesktop&&!!buildOptions.localPreview)
 ipcMain.handle('startup',(event,enabled,view)=>{
   if(!trusted(event))return {supported:false}
   return enabled===undefined?startup.read():startup.write(enabled,view)
@@ -225,7 +283,8 @@ ipcMain.handle('startup',(event,enabled,view)=>{
 const updater=require('./update-install.cjs')
 const launcher=app.isPackaged&&updater.target(process.platform,process.env)
 let confirmBoot=updater.handoff(launcher),offer
-const installation=updater.installer({file:launcher,platform:process.platform,quit:()=>app.quit(),progress:n=>send('updateProgress',n)})
+const installation=require('./download-status.cjs').transfers({updater,launcher,platform:process.platform,
+  quit:()=>app.quit(),temp:()=>app.getPath('temp'),send:value=>send('updateProgress',value)})
 const updates=createChecker({...require('../package.json'),platform:process.platform,arch:process.arch},launcher,fetch,(result,release)=>{
   offer=null
   if(result.status!=='available'||!launcher)return
@@ -239,10 +298,37 @@ const updates=createChecker({...require('../package.json'),platform:process.plat
 delete process.env.OSUWAVE_LAUNCHER
 ipcMain.handle('updates',async(event,action,revision)=>{
   if(!trusted(event))return
-  if(action==='version')return buildLabel(require('../package.json'))
+  // Reading published notes never creates an install offer, even in Preview.
+  if(action==='version'){
+    const version=buildOptions.previewName==='Unified Desktop'?'V'+buildOptions.version.split('.').slice(0,2).join('.')+' ':''
+    const label=buildOptions.localPreview
+      ?version+'Preview'+(buildOptions.previewName?' - '+buildOptions.previewName:'')
+      :buildLabel(buildOptions)
+    return {label,historyTag:buildOptions.historyTag}
+  }
+  if(action==='history-local')return require('./release-notes.json')
+  if(action==='history-link'){
+    const url=releasePage(revision)
+    if(!url)return false
+    return shell.openExternal(url).then(()=>true,()=>false)
+  }
+  if(action==='history-cancel')return historyRequest?.abort()
+  if(action==='history'){
+    historyRequest?.abort()
+    const controller=historyRequest=new AbortController()
+    try{return await releaseHistory(fetch,controller.signal)}
+    catch{return null}
+    finally{if(controller===historyRequest)historyRequest=null}
+  }
+  if(buildOptions.localPreview){
+    if(action==='download-check'&&hasCapsule)return installation.start()
+    if(action==='cancel')return installation.cancel()
+    if(action==='check')return {status:'unavailable'}
+    return
+  }
   if(action==='check')return updateAlerts.remember(await updates())
   if(action==='notify')return updateAlerts.notify(revision)
-  if(action==='install'&&offer&&revision===offer.revision)return installation.install(offer.asset)
+  if(action==='install'&&offer&&revision===offer.revision)return installation.start(offer.asset)
   if(action==='cancel')return installation.cancel()
   if(action==='ready'&&confirmBoot){
     const confirm=confirmBoot
@@ -254,10 +340,17 @@ ipcMain.handle('updates',async(event,action,revision)=>{
 ipcMain.handle('identity',async(event,action,value)=>{
   if(!trusted(event))return
   try{
-    if(action==='logout'){cloud?.logout();await phoneBridge?.handle('logout').catch(()=>{})}
+    if(action==='logout'){disconnectFriends();waitingForKeyring=false;cloud?.logout();await phoneBridge?.handle('logout').catch(()=>{})}
     const result=await identity(action,value)
+    if(action==='info'&&cloud&&result?.account&&waitingForKeyring&&!result.temporary){
+      waitingForKeyring=!cloud.resume(result.account.id)
+      if(waitingForKeyring)result.temporary=true
+      else if(deferredIndex&&cloud.active())library.verify()
+    }
     if(action==='site'&&result?.account&&cloud){
+      waitingForKeyring=false
       try{cloud.login(result.account.id,cloudTicket)}catch{cloud.logout()}
+      if(cloud.temporary()){waitingForKeyring=true;result.temporary=true}
       cloudTicket=undefined
       if(deferredIndex)library.verify()
     }
@@ -268,6 +361,19 @@ ipcMain.handle('identity',async(event,action,value)=>{
     return result
   }
   catch{return {error:'failed'}}
+})
+ipcMain.handle('copy-track',(event,value)=>{
+  if(!trusted(event))return false
+  const links=require('./track-link.js')
+  const parsed=links.parse(value)
+  if(!parsed)return false
+  try{clipboard.writeText(links.encode(parsed));return true}catch{return false}
+})
+ipcMain.handle('music-search',async(event,service,artist,title)=>{
+  if(!trusted(event))return false
+  const url=require('./share.cjs').musicSearch(service,artist,title)
+  if(!url)return false
+  try{await shell.openExternal(url);return true}catch{return false}
 })
 ipcMain.handle('copy-map',(event,id)=>{
   if(!trusted(event))return false
@@ -285,7 +391,7 @@ ipcMain.handle('transfer',async(event,action,payload)=>{
     if(action==='hasLegacy')return fs.existsSync(join(app.getPath('userData'),'before-v2.json'))
     if(action==='legacy')return await require('./backup.cjs').readBackup(app.getPath('userData'))
     if(action==='import'||action==='restore'){
-      const file=action==='restore'?last:(await dialog.showOpenDialog(win,{title:tr('Импорт'),filters,properties:['openFile']})).filePaths[0]
+      const file=action==='restore'?last:(await dialog.showOpenDialog(win.native(),{title:tr('Импорт'),filters,properties:['openFile']})).filePaths[0]
       if(!file)return
       const stat=await fs.promises.lstat(file)
       if(!stat.isFile()||stat.size>max||!file.toLowerCase().endsWith('.wavebackup'))return {error:true}
@@ -301,7 +407,7 @@ ipcMain.handle('transfer',async(event,action,payload)=>{
       return {saved:true}
     }
     if(action==='export'){
-      const result=await dialog.showSaveDialog(win,{title:tr('Экспорт'),filters,properties:['showOverwriteConfirmation'],
+      const result=await dialog.showSaveDialog(win.native(),{title:tr('Экспорт'),filters,properties:['showOverwriteConfirmation'],
         defaultPath:join(app.getPath('documents'),'osu-wave.wavebackup')})
       if(result.canceled)return
       if(!result.filePath.toLowerCase().endsWith('.wavebackup'))return {error:true}
@@ -315,11 +421,11 @@ ipcMain.handle('playlist-file',async(event,action,data)=>{
   const share=require('./share.cjs'),filters=[{name:'osu!wave',extensions:['osuwave']}]
   try{
     if(action==='import'){
-      const {filePaths,canceled}=await dialog.showOpenDialog(win,{title:tr('Импорт плейлиста'),properties:['openFile'],filters})
+      const {filePaths,canceled}=await dialog.showOpenDialog(win.native(),{title:tr('Импорт плейлиста'),properties:['openFile'],filters})
       if(!canceled)return await share.read(filePaths[0])
     }else if(action==='export'){
       const payload=share.encode(data)
-      const {filePath,canceled}=await dialog.showSaveDialog(win,{title:tr('Поделиться плейлистом'),
+      const {filePath,canceled}=await dialog.showSaveDialog(win.native(),{title:tr('Поделиться плейлистом'),
         defaultPath:join(app.getPath('downloads'),share.filename(data.name)),filters,properties:['showOverwriteConfirmation']})
       if(canceled)return
       await share.write(filePath,payload)
@@ -337,22 +443,37 @@ ipcMain.handle('translate-title',(event,audio,language,target)=>{
 ipcMain.handle('lyrics',async(event,audio,action,options)=>{
   if(!trusted(event)||!libraryIndex.has(audio)||!audio.startsWith('file:'))return {error:true}
   if(action==='lookup'){
+    if(!options?.skipCompanion){
+      const data=await require('./lyrics-file.cjs').companion(audio,options?.duration)
+      if(data){
+        const {artist,title}=libraryIndex.get(audio)||{}
+        return {status:'ok',matches:[{id:'local',provider:'LRC',artist,title,exact:true,data}]}
+      }
+    }
     lookupLyrics??=require('./lyrics-online.cjs').create()
     return lookupLyrics(libraryIndex.get(audio),options?.duration,options?.backup===true)
   }
   lyricFiles??=require('./lyrics-file.cjs').create(app.getPath('userData'),async()=>{
-    const result=await dialog.showOpenDialog(win,{title:tr('Текст песни'),properties:['openFile'],
+    const result=await dialog.showOpenDialog(win.native(),{title:tr('Текст песни'),properties:['openFile'],
       filters:[{name:'LRC / TXT',extensions:['lrc','txt']}]})
     if(!result.canceled)return result.filePaths[0]
   })
   return lyricFiles(audio,action,options)
 })
-ipcMain.handle('save-wrapped',async(event,png)=>{
-  if(!trusted(event)||typeof png!=='string'||png.length>9*1024*1024||!png.startsWith('data:image/png;base64,'))return 'error'
+ipcMain.handle('save-wrapped',async(event,png,copy)=>{
+  if(!trusted(event))return 'error'
   try{
-    const data=Buffer.from(png.slice(22),'base64')
+    let data
+    if(png instanceof ArrayBuffer&&png.byteLength<=7*1024*1024)data=Buffer.from(png)
+    else if(typeof png==='string'&&png.length<=9*1024*1024&&png.startsWith('data:image/png;base64,'))data=Buffer.from(png.slice(22),'base64')
+    else return 'error'
     if(data.toString('hex',0,16)!=='89504e470d0a1a0a0000000d49484452'||data.readUInt32BE(16)!==1080||data.readUInt32BE(20)!==1350)return 'error'
-    const result=await dialog.showSaveDialog(win,{
+    if(copy===true){
+      const {ClipboardItem}=require('electron')
+      await clipboard.write([new ClipboardItem({'image/png':new Blob([data],{type:'image/png'})})])
+      return 'copied'
+    }
+    const result=await dialog.showSaveDialog(win.native(),{
       title:tr('Сохранить PNG'),defaultPath:join(app.getPath('pictures'),'osu-wave-wrapped.png'),
       filters:[{name:'PNG',extensions:['png']}],properties:['showOverwriteConfirmation']
     })
@@ -362,11 +483,12 @@ ipcMain.handle('save-wrapped',async(event,png)=>{
     return 'saved'
   }catch{return 'error'}
 })
-ipcMain.handle('save-cover',async(event,audio,cover)=>{
+ipcMain.handle('save-cover',async(event,audio,cover,owner)=>{
   if(!trusted(event))return 'error'
   try{
-    return await require('./cover.cjs').save(libraryIndex.get(audio),cover,async(name,ext)=>{
-      const result=await dialog.showSaveDialog(win,{
+    const artwork=require('./cover.cjs')
+    return await artwork.save(artwork.selected(libraryIndex,audio,cover,owner),cover,async(name,ext)=>{
+      const result=await dialog.showSaveDialog(win.native(),{
         title:tr('Сохранить оригинал'),defaultPath:join(app.getPath('pictures'),name),
         filters:[{name:ext.toUpperCase(),extensions:[ext]}]
       })
@@ -415,8 +537,9 @@ ipcMain.handle('artist-data',async(event,action,name,entry)=>{
   if(!trusted(event))return
   if(action==='popular')return require('./popular.json')
   if(action==='directory')return require('./featured.json')
-  if(!['links','more','open','songs'].includes(action))return
+  if(!['links','more','open','songs','maps'].includes(action))return
   try{
+    if(action==='maps')return await require('./artist-links.cjs').maps(name)
     if(action==='songs')return await require('./artist-links.cjs').songs(name)
     const data=await require('./artist-links.cjs').resources(name,action==='more')
     if(action!=='open')return data
@@ -497,18 +620,40 @@ function showLaunchPanel(player,icon){
   panel.loadFile(join(__dirname,'launch.html')).catch(finish)
 }
 function logo(){
+  if(linuxDesktop){
+    const small=nativeImage.createFromPath(join(__dirname,'linux-ui.png'))
+    if(!small.isEmpty())return small
+  }
   return nativeImage.createFromPath(join(__dirname,'..','dist','wave.png'))
 }
 // The draggable area of the mini window does not receive DOM mouse events.
 let hoverTimer,miniDelay=1600,miniPinned=false,miniLayout,fullMaximized=false
 let dimensions=miniWindow.size(),passing=false,inside=false
 let fullscreenMonitor,hideFullscreen=false,pinRecovery
-const wayland=process.platform==='linux'&&app.commandLine.getSwitchValue('ozone-platform')!=='x11'&&
-  (process.env.XDG_SESSION_TYPE==='wayland'||!!process.env.WAYLAND_DISPLAY)
-const plasma=!!wayland&&(/(?:^|:)KDE(?:$|:)/i.test(process.env.XDG_CURRENT_DESKTOP||'')||process.env.KDE_SESSION_VERSION==='6')
+const linux=process.platform==='linux'?require('./linux-desktop.cjs').configure(app):null
+const wayland=!!linux?.wayland
+const plasma=!!(linux?.plasma||linux?.gnome)
 const alphaSupported=process.platform==='win32'||process.platform==='darwin'
-ipcMain.handle('mini-support',()=>({alpha:alphaSupported,position:!wayland,pass:!wayland,fullscreen:hasTaskbar}))
+ipcMain.handle('mini-support',()=>({alpha:alphaSupported||!!linux,position:!wayland,pass:!wayland,
+  fullscreen:hasTaskbar||!!linux?.fullscreen,...(linux?linux.support():{})}))
+let gnomeInstalled
+if(linux)ipcMain.handle('linux-desktop',async(event,action,value)=>{
+  if(!trusted(event))return false
+  if(action==='compat')return linux.preference(value)
+  if(action==='panel'&&linux.gnome){
+    const result=await require('./linux-gnome.cjs').enable(panelData())
+    if(result){
+      gnomeInstalled=true
+      if(barMode==='visible'&&!win.isDestroyed())syncBar()
+    }
+    return result
+  }
+  return false
+})
+function panelData(){return process.env.XDG_DATA_HOME||join(app.getPath('home'),'.local','share')}
 function watchFullscreen(){
+  if(view==='mini'&&hideFullscreen&&linux?.fullscreen&&!fullscreenMonitor)
+    fullscreenMonitor=require('./linux-desktop.cjs').watch(win,screen)
   if(view==='mini'&&hideFullscreen)fullscreenMonitor?.watch()
 }
 function applyPin(){
@@ -543,21 +688,24 @@ ipcMain.handle('mini-pass',(event,expected)=>{
   }
 })
 ipcMain.on('mini-inside',(event,over)=>{
-  if(wayland&&trusted(event))inside=over===true
+  if(!linux||view!=='mini'||!trusted(event)||inside===(over===true))return
+  inside=over===true
+  watchMini(true)
 })
 ipcMain.on('mini-delay',(event,ms,pinned,width,alpha,action,hide)=>{
   if(!trusted(event)||!Number.isInteger(ms)||ms< -1||ms>10000)return
   const prev=dimensions
-  if(hasTaskbar&&typeof hide==='boolean'&&hide!==hideFullscreen){
+  if((hasTaskbar||linux?.fullscreen)&&typeof hide==='boolean'&&hide!==hideFullscreen){
     hideFullscreen=hide
     if(hide)watchFullscreen()
-    else fullscreenMonitor.stop(true)
+    else fullscreenMonitor?.stop(true)
   }
   dimensions=miniWindow.size(width,alpha)
   if(action==='reset')miniLayout.reset()
   if(view==='mini'){
     if(dimensions.width!==prev.width||action==='reset')miniLayout.apply(dimensions.width,action)
     if(alphaSupported&&dimensions.alpha!==prev.alpha)win.setOpacity(dimensions.alpha/100)
+    if(linux&&dimensions.alpha!==prev.alpha)send('linuxAlpha',dimensions.alpha)
   }
   const changed=miniDelay!==ms
   miniDelay=ms
@@ -567,11 +715,23 @@ ipcMain.on('mini-delay',(event,ms,pinned,width,alpha,action,hide)=>{
   }
   if(view==='mini'&&changed)watchMini()
 })
-function watchMini(){
+function watchMini(pointerChange){
   clearInterval(hoverTimer)
   send('miniIdle',passing?'pass':false)
   if(passing)return
   if(miniDelay<0||view!=='mini'||!win.isVisible()||win.isMinimized())return
+  if(linux){
+    // The mini surface sends enter/leave. A single delayed hide is enough
+    // even on Wayland where we cannot query the global cursor position.
+    if(pointerChange!==true&&!wayland){
+      const p=screen.getCursorScreenPoint(),b=win.getBounds()
+      inside=p.x>=b.x&&p.x<b.x+b.width&&p.y>=b.y&&p.y<b.y+b.height
+    }
+    if(!inside)hoverTimer=setTimeout(()=>{
+      if(view==='mini'&&!passing&&!inside&&win.isVisible())send('miniIdle',true)
+    },miniDelay)
+    return
+  }
   let outside=Date.now(),idle=false
   hoverTimer=setInterval(()=>{
     if(win.isDestroyed())return clearInterval(hoverTimer)
@@ -586,7 +746,7 @@ function watchMini(){
   },75)
 }
 function panelAvailable(){
-  return plasma||hasTaskbar||(!wayland&&!!require('./taskbar.cjs').panelRect(screen.getPrimaryDisplay(),capsuleDisplay))
+  return plasma||hasTaskbar||(!wayland&&!!require('./taskbar.cjs').panelTarget(screen,capsuleDisplay,win))
 }
 function mode(next){
   restoreClicks()
@@ -599,7 +759,7 @@ function mode(next){
     if(plasma){
       showBar()
       if(detachBar?.active)win.hide()
-      else if(detachBar&&!detachBar.active)send('plasmaStarting')
+      else if(detachBar&&!detachBar.active)send(linux.gnome?'gnomeSetup':'plasmaStarting')
       return
     }
     if(!hasTaskbar&&!pill?.isVisible())hideOnPanel=true
@@ -623,6 +783,12 @@ function mode(next){
   // A tiling WM decides whether to float the window when it is mapped.
   if(process.platform==='linux'&&win.isVisible())win.hide()
   view=next
+  if(linux){
+    inside=false
+    win.linuxMini(next==='mini'&&dimensions.alpha<100)
+    send('linuxAlpha',next==='mini'?dimensions.alpha:100)
+  }
+  communityVisibility(view==='full'&&win.isVisible()&&!win.isMinimized())
   win.setResizable(true)
   if(process.platform==='linux')win.setMaximumSize(0,0)
   win.setMinimumSize(1,1)
@@ -650,6 +816,7 @@ function send(action,value){
 
 function showBar(){
   if(barMode==='off')return send('taskbar',true)
+  if(linux?.gnome)gnomeInstalled=undefined
   barMode='visible'
   syncBar()
   updateTray()
@@ -665,10 +832,21 @@ function syncBar(){
   if(!hasCapsule)return
   if(barMode!=='visible'){
     hideOnPanel=false
-    if(pill && !pill.isDestroyed())pill.destroy()
+    if(pill&&!pill.isDestroyed()){
+      const animate=pillReady&&!media.still&&!media.saving&&(plasma?detachBar?.active:pill.isVisible())
+      capsuleExit.hide(pill,animate)
+    }
     return
   }
+  if(pill)capsuleExit.cancel(pill)
   if(!pill){
+    // A missing extension cannot consume frames. Skip the entire renderer
+    // and bridge until installation or another explicit attempt.
+    if(linux?.gnome){
+      if(gnomeInstalled===false)return
+      gnomeInstalled=require('./linux-gnome.cjs').installed(panelData())
+      if(!gnomeInstalled)return send('gnomeSetup')
+    }
     pill=new BrowserWindow({width:162,height:32,minWidth:1,minHeight:1,show:false,frame:false,resizable:false,
       focusable:false,skipTaskbar:true,hasShadow:false,thickFrame:false,roundedCorners:false,
       transparent:true,backgroundColor:'#00000000',
@@ -679,6 +857,7 @@ function syncBar(){
     pill.on('show',()=>send('capsuleVisible',true))
     pill.on('hide',()=>send('capsuleVisible',false))
     pill.on('closed',()=>{
+      capsuleExit.clear()
       send('capsuleVisible',false)
       stopProbe()
       pillReady=false
@@ -689,12 +868,13 @@ function syncBar(){
   if(pillReady){
     pill.webContents.send('media',{...media,customCursor,language:language(),capsuleDisplay})
     if(plasma){
-      detachBar??=require('./plasma.cjs').attach(pill,process.env.XDG_DATA_HOME||join(app.getPath('home'),'.local','share'),
-        ()=>capsuleDisplay,active=>send('capsuleVisible',active),()=>send('plasmaFailed'),()=>send('plasmaSetup'))
+      detachBar??=require('./plasma.cjs').attach(pill,panelData(),
+        ()=>capsuleDisplay,active=>send('capsuleVisible',active),()=>send(linux.gnome?'gnomeSetup':'plasmaFailed'),
+        ()=>send(linux.gnome?'gnomeSetup':'plasmaSetup'),linux.gnome)
       return
     }
     const host=require('./taskbar.cjs')
-    detachBar??=hasTaskbar?host.attach(pill,screen,()=>capsuleDisplay):host.attachPanel(pill,screen,()=>capsuleDisplay,wayland)
+    detachBar??=hasTaskbar?host.attach(pill,screen,()=>capsuleDisplay,win):host.attachPanel(pill,screen,()=>capsuleDisplay,wayland,win)
     if(hideOnPanel){
       hideOnPanel=false
       if(pill.isVisible())win.hide()
@@ -712,11 +892,13 @@ ipcMain.on('capsule-display',(event,prefs)=>{
   const previous=capsuleDisplay
   capsuleDisplay=capsuleView.read(prefs)
   if(previous.align!==capsuleDisplay.align&&tray)updateTray()
-  if(previous.size!==capsuleDisplay.size||previous.position!==capsuleDisplay.position)detachBar?.relayout()
+  if(previous.size!==capsuleDisplay.size||previous.position!==capsuleDisplay.position||
+     previous.panel!==capsuleDisplay.panel)detachBar?.relayout()
   if(pillReady)pill.webContents.send('pill-style',capsuleDisplay)
 })
 ipcMain.on('pill',(event,id,value)=>{
   if(event.sender!==pill?.webContents)return
+  if(id==='faded')return capsuleExit.finish(pill,value)
   if(id==='position'&&Number.isInteger(value)&&value>=0&&value<=100)send('capsulePosition',value)
   if(['play','prev','next','like'].includes(id))send(id)
   if(id==='volume' && Number.isInteger(value) && value>=0 && value<=100)send(id,value)
@@ -729,7 +911,10 @@ ipcMain.on('appearance',(_,enabled,cursor)=>{
   if(!hasCapsule)return
   if(enabled&&!hasTaskbar&&!panelAvailable()&&barMode==='off')send('panelUnavailable')
   if(!enabled)barMode='off'
-  else if(barMode==='off')barMode='visible'
+  else if(barMode==='off'){
+    if(linux?.gnome)gnomeInstalled=undefined
+    barMode='visible'
+  }
   syncBar()
   updateTray()
 })
@@ -744,13 +929,14 @@ function status(_,state){
 function updateTray(){
   if(!win||win.isDestroyed()||!tray||tray.isDestroyed())return
   const {label,playing,speed}=media
-  const key=JSON.stringify([label,playing,speed,barMode,media.rate,passing,capsuleDisplay.align])
+  const key=JSON.stringify([label,playing,speed,barMode,media.rate,passing,capsuleDisplay.align,automaticGaming])
   if(key===menuKey)return
   menuKey=key
   win.webContents.send('action','barState',barMode==='visible')
   tray.setToolTip(label)
   tray.setContextMenu(Menu.buildFromTemplate([
     {label,enabled:false},
+    ...automaticGaming?[{label:tr('Gaming Mode · автоматически'),enabled:false}]:[],
     ...passing?[{label:tr('Вернуть управление'),click:restoreClicks}]:[],
     ...[['Назад','prev'],[playing?'Пауза':'Играть','play'],['Дальше','next']].map(([label,id])=>({label:tr(label),click:()=>send(id)})),
     {type:'separator'},
@@ -777,24 +963,45 @@ ipcMain.handle('find-sources',event=>trusted(event)?findSources():[])
 ipcMain.handle('tempo-batch',(event,action)=>trusted(event)?library.tempoBatch(action,cache):undefined)
 ipcMain.handle('library',async(event,action,previous)=>{
   if(!trusted(event))return
+  if(hasCapsule&&typeof action?.manualLibrary==='boolean'){
+    const next=action.manualLibrary
+    if(next){
+      if(autoDiscover&&roots.length){
+        fs.writeFileSync(config+'.tmp',JSON.stringify(roots))
+        fs.renameSync(config+'.tmp',config)
+        autoDiscover=false
+      }
+      fs.writeFileSync(manualFile,'1')
+    }
+    else fs.rmSync(manualFile,{force:true})
+    manualLibrary=next
+    if(next&&deferredIndex){deferredIndex.finish();deferredIndex=undefined}
+    library.setManual(next)
+    return {manualLibrary}
+  }
+  if(action==='scan-setting'&&hasCapsule)return {manualLibrary}
+  if(manualLibrary&&(action===undefined||action==='auto')){
+    indexedLibrary=library.trustedIndex()?libraryIndex:undefined
+    verifiedLibrary=cloudEnabled&&indexedLibrary?require('./cloud-library.cjs').installed(indexedLibrary,true):undefined
+    return {deferred:true,manualLibrary:true}
+  }
   // Old OWC downloads can be opened in Explorer to install in osu!. They
   // are no longer a desktop playback source, including after a cache restore.
-  const visibleLibrary=result=>{
+  const visibleLibrary=(result,prepared)=>{
     if(!result)return
     const hasDownloads=fs.existsSync(downloads)
     const {visible,transport}=require('./media-index.cjs')
     libraryIndex=new Map()
     connectCollections=result.collections||[]
-    const tracks=result.tracks.map(t=>{
-      libraryIndex.set(t.audio,t)
-      return visible(t)
-    })
+    for(const t of result.tracks)libraryIndex.set(t.audio,t)
+    const tracks=prepared?result.tracks:result.tracks.map(visible)
     if(action!=='cache'){
       indexedLibrary=libraryIndex
       verifiedLibrary=cloudEnabled?require('./cloud-library.cjs').installed(indexedLibrary,
         library.trustedIndex()&&!result.errors.length):undefined
+      cloud?.incomplete(!!(result.errors.length||result.offlineRoots?.length))
     }
-    const response=transport({...result,tracks,roots,hasDownloads},previous)
+    const response=transport({...result,tracks,roots,hasDownloads},previous,library.compactReply(action),prepared)
     if(action!=='cache'&&(action!=='auto'||response.data))cloud?.schedule()
     if(action==='auto'&&response.data&&previous&&previous===sentRevision){
       const delta=result.tracks.map((t,i)=>sentPositions.get(t)??tracks[i])
@@ -804,15 +1011,19 @@ ipcMain.handle('library',async(event,action,previous)=>{
     sentPositions=new WeakMap()
     result.tracks.forEach((t,i)=>sentPositions.set(t,i))
     sentRevision=response.revision
+    if(gaming)library.rememberView(response)
     return response
   }
   if(action==='cache'){
-    if(autoDiscover)roots=(await findSources()).map(s=>s.root)
-    const saved=await library.restore(roots,cache)
-    return visibleLibrary(saved)
+    if(autoDiscover&&!manualLibrary)roots=(await findSources()).map(s=>s.root)
+    const replay=gaming&&await library.recallView(roots,cache,sentRevision)
+    if(replay&&replay.revision===sentRevision)return {...replay,hasDownloads:fs.existsSync(downloads)}
+    let prepared
+    const saved=await library.restore(roots,cache,value=>{prepared=value})
+    return visibleLibrary(saved,prepared)
   }
   let next=roots
-  const imported=action==='auto'&&importReady
+  const imported=importReady&&(action==='auto'||action==='refresh')
   if(imported){
     importReady=false
     if(!roots.includes(mapRoot))next=distinctRoots([...roots,mapRoot],downloads)
@@ -822,7 +1033,7 @@ ipcMain.handle('library',async(event,action,previous)=>{
     if(found.length)next=found.map(s=>s.root)
   }
   if(action==='add'){
-    const result=await dialog.showOpenDialog(win,{title:tr('Папка Songs или папка с client.realm'),properties:['openDirectory']})
+    const result=await dialog.showOpenDialog(win.native(),{title:tr('Папка Songs или папка с client.realm'),properties:['openDirectory']})
     if(result.canceled)return
     next=distinctRoots([...roots,...result.filePaths],downloads)
     if(next.length===roots.length)return {notice:'Эта папка уже подключена'}
@@ -895,7 +1106,7 @@ ipcMain.handle('pick-cursor',async(event,index)=>{
   }
   const stable=roots.find(folder=>path.basename(folder).toLowerCase()==='songs')
   const skins=stable&&path.join(path.dirname(stable),'Skins')
-  const result=await dialog.showOpenDialog(win,{
+  const result=await dialog.showOpenDialog(win.native(),{
     title:tr('Выбрать курсор'),properties:['openFile'],
     defaultPath:skins&&fs.existsSync(skins)?skins:undefined,
     filters:[{name:'osu! / PNG',extensions:['osk','png']}]
@@ -904,9 +1115,18 @@ ipcMain.handle('pick-cursor',async(event,index)=>{
   try{return await require('./skin-cursor.cjs').readCursor(result.filePaths[0])}
   catch{return {error:true}}
 })
+ipcMain.handle('export-theme',async(event,data)=>{
+  if(!trusted(event)||typeof data!=='string'||Buffer.byteLength(data)>4194304)return false
+  const result=await dialog.showSaveDialog(win.native(),{defaultPath:'mini.osuwavetheme',
+    filters:[{name:'osu!wave',extensions:['osuwavetheme']}],properties:['showOverwriteConfirmation']})
+  if(result.canceled)return false
+  if(!result.filePath.toLowerCase().endsWith('.osuwavetheme'))throw Error('Invalid extension')
+  await fs.promises.writeFile(result.filePath,data,{mode:0o600})
+  return true
+})
 ipcMain.handle('wallpaper',async(event,target)=>{
   if(!trusted(event))return
-  const result=await dialog.showOpenDialog(win,{title:tr(target==='player'?'Фон плеера':'Фон мини-плеера'),properties:['openFile'],
+  const result=await dialog.showOpenDialog(win.native(),{title:tr(target==='player'?'Фон плеера':'Фон мини-плеера'),properties:['openFile'],
     filters:[{name:tr('Изображения'),extensions:['png','jpg','jpeg','webp']}]})
   if(result.canceled)return
   return pathToFileURL(result.filePaths[0]).href
@@ -955,9 +1175,15 @@ ipcMain.handle('preview',async(_,id)=>{
 })
 ipcMain.on('status',status)
 ipcMain.on('window',(event,cmd)=>{
-  if(['support-en','support-ru','support-ja'].includes(cmd)&&trusted(event)){
-    const locale=cmd.slice(8)
-    const url='https://tohrumeow.github.io/osu-wave/'+(locale==='en'?'':locale+'/')+'support/'
+  if((cmd==='community-start'||cmd==='community-stop')&&trusted(event)){
+    communityEnabled=cmd==='community-start'
+    communityVisibility(view==='full'&&win.isVisible()&&!win.isMinimized())
+    return
+  }
+  if(cmd==='reloadAfterImport'&&trusted(event))return win.webContents.reload()
+  if(['support-en','support-ru','support-ja','extensions-en','extensions-ru','extensions-ja'].includes(cmd)&&trusted(event)){
+    const [page,locale]=cmd.split('-')
+    const url='https://tohrumeow.github.io/osu-wave/'+(locale==='en'?'':locale+'/')+page+'/'
     shell.openExternal(url).catch(()=>dialog.showErrorBox('osu!wave',url))
     return
   }
@@ -966,8 +1192,8 @@ ipcMain.on('window',(event,cmd)=>{
     shell.openExternal(url).catch(()=>dialog.showErrorBox('osu!wave',url))
     return
   }
-  if((cmd==='telegram'||cmd==='tiktok')&&trusted(event)){
-    const url=cmd==='telegram'?'https://t.me/osuwave':'https://www.tiktok.com/@osuwaveuwu'
+  if((cmd==='telegram'||cmd==='tiktok'||cmd==='community')&&trusted(event)){
+    const url=cmd==='community'?community.invite:cmd==='telegram'?'https://t.me/osuwave':'https://www.tiktok.com/@osuwaveuwu'
     shell.openExternal(url).catch(()=>dialog.showErrorBox('osu!wave',url))
     return
   }
@@ -978,7 +1204,9 @@ ipcMain.on('window',(event,cmd)=>{
   if(cmd==='min'){keepCapsule();win.minimize()}
   if(cmd==='quit')app.quit()
 })
-if(!app.requestSingleInstanceLock())app.quit()
+const primary=app.requestSingleInstanceLock()
+if(primary&&(hasTaskbar||linuxDesktop)&&fs.existsSync(config))library.primeCache(cache)
+if(!primary)app.quit()
 else app.whenReady().then(()=>{
   const firstOpen=require('./startup.cjs').claimLaunch(app.getPath('userData'),freshProfile)
   lastfm=require('./lastfm.cjs').create({dir:app.getPath('userData'),storage:safeStorage,sharedAccess:true,
@@ -992,7 +1220,23 @@ else app.whenReady().then(()=>{
       await run('xdg-open',[url],{timeout:15000})
     }
   }
-  if(cloudEnabled)cloud=require('./cloud-library.cjs').create(app.getPath('userData'),safeStorage,()=>verifiedLibrary)
+  if(unifiedDesktop){
+    ipcMain.handle('room-friends',async(event,action,value)=>{
+      if(!trusted(event))return
+      if(action==='off')disconnectFriends()
+      if(action==='connect'&&!friendClient){
+        const generation=friendGeneration
+        const {account}=await identity('info')
+        if(!account||generation!==friendGeneration)return {state:'off',result:'account'}
+        friendOwner=account.id
+        friendClient??=require('./friend-invites.cjs').create({open:openBrowser,notify:data=>send('roomFriends',data)})
+      }
+      if(!friendClient)return {state:'off'}
+      return friendClient.handle(friendOwner,action,value)
+    })
+    app.on('before-quit',disconnectFriends)
+  }
+  if(cloudEnabled)cloud=require('./cloud-library.cjs').create(app.getPath('userData'),safeStorage,()=>verifiedLibrary,fetch,()=>connectCollections)
   identity=require('./identity.cjs')(app.getPath('userData'),safeStorage,openBrowser,undefined,undefined,
     async(signal,ready)=>{
       const user=await require('./oauth.cjs').sharedLogin(openBrowser,signal,ready,async(url,options)=>{
@@ -1006,17 +1250,24 @@ else app.whenReady().then(()=>{
       if(!signal.aborted&&cloud)cloudTicket=user.library
       return user
     })
-  if(cloud)identity('info').then(({account})=>{
-    cloud.resume(account?.id)
+  if(cloud)identity('info').then(({account,temporary})=>{
+    waitingForKeyring=!!temporary&&!account
+    if(waitingForKeyring)return
+    waitingForKeyring=!cloud.resume(account?.id)
     if(deferredIndex&&cloud.active())library.verify()
   })
   const ses=session.defaultSession
-  const playerPage=pathToFileURL(join(__dirname,'index.html')).href
+  const playerPage=pathToFileURL(join(__dirname,'transport.html')).href
+  const interfacePage=pathToFileURL(join(__dirname,'index.html')).href
   const localPlayer=wc=>!!wc&&wc===win?.webContents&&wc.getURL()===playerPage
+  const localDocument=details=>details.isMainFrame||details.requestingUrl===interfacePage
+  // Only the bundled player UI can enumerate local font families.
+  const lyricFonts=(permission,details)=>permission==='local-fonts'&&!details.isMainFrame&&details.requestingUrl===interfacePage
   ses.setPermissionRequestHandler((wc,permission,done,details)=>
-    done(permission==='fullscreen'&&details.isMainFrame&&localPlayer(wc)))
+    done(localPlayer(wc)&&(permission==='fullscreen'&&localDocument(details)||lyricFonts(permission,details))))
   ses.setPermissionCheckHandler((wc,permission,origin,details)=>
-    ['speaker-selection','fullscreen'].includes(permission)&&details.isMainFrame&&origin.startsWith('file:')&&localPlayer(wc))
+    localPlayer(wc)&&origin.startsWith('file:')&&
+      (['speaker-selection','fullscreen'].includes(permission)&&localDocument(details)||lyricFonts(permission,details)))
   ses.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,done)=>{
     const url=new URL(details.url)
     const allowed=url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&
@@ -1025,7 +1276,7 @@ else app.whenReady().then(()=>{
       details.method==='GET'
     done({cancel:!allowed})
   })
-  app.on('before-quit',()=>{discord.stop();identity('cancel');require('./story-files.cjs').clear()})
+  app.on('before-quit',()=>{discord.stop();identity('cancel');identity('flush');if(cloud?.temporary())cloud.flush();require('./story-files.cjs').clear()})
   const icon=logo()
   try{
     const saved=JSON.parse(fs.readFileSync(config,'utf8'))
@@ -1033,9 +1284,19 @@ else app.whenReady().then(()=>{
     roots=distinctRoots(saved,downloads)
   }catch{roots=[];autoDiscover=true}
   const initialView=startup.atLogin()
-  win=new BrowserWindow({width:1160,height:760,minWidth:820,minHeight:550,frame:false,icon,show:!initialView&&!firstOpen,
-    backgroundColor:'#141416',webPreferences:{preload:join(__dirname,'preload.cjs'),additionalArguments:hasTaskbar?['--wave-persist']:plasma?['--wave-plasma']:[],sandbox:true,backgroundThrottling:false}})
+  win=require('./player-window.cjs')({width:1160,height:760,minWidth:820,minHeight:550,frame:false,icon,show:!initialView&&!firstOpen,
+    backgroundColor:'#141416',webPreferences:{preload:join(__dirname,'preload.cjs'),additionalArguments:[
+      ...(hasTaskbar||linuxDesktop)?['--wave-persist',...(unifiedDesktop?['--wave-graphics']:[]),...(buildOptions.localPreview?['--wave-download-check']:[])]:[],
+      ...softwareDisplay?['--wave-software-display']:[],
+      ...plasma?['--wave-plasma']:[],
+      ...linux?.gnome?['--wave-gnome']:[],
+      ...hasCapsule?['--wave-performance',...(manualLibrary?['--wave-manual']:[])]:[],
+      ...unifiedDesktop?['--wave-friends']:[]
+    ],sandbox:true,backgroundThrottling:false}})
   miniLayout=miniWindow.layout(win,screen,join(app.getPath('userData'),'mini-position.json'),wayland)
+  ipcMain.on('window-park',(event,unloaded)=>{
+    if(trusted(event)&&!fullscreenMonitor?.hidden())win.park(gaming&&unloaded===true)
+  })
   if(hasTaskbar){
     fullscreenMonitor=require('./mini-fullscreen.cjs').monitor(win,screen)
     pinRecovery=miniWindow.pinRecovery(win,()=>view==='mini'&&miniPinned)
@@ -1047,7 +1308,7 @@ else app.whenReady().then(()=>{
     }
   })
   win.on('close',miniLayout.flush)
-  if(hasTaskbar)win.on('close',()=>win.webContents.session.flushStorageData())
+  if(hasTaskbar||linuxDesktop)win.on('close',()=>win.webContents.session.flushStorageData())
   function refit(){
     if(win.isDestroyed()||view!=='mini'||win.isMinimized())return
     miniLayout.apply(dimensions.width)
@@ -1058,24 +1319,45 @@ else app.whenReady().then(()=>{
   powerMonitor.on('suspend',()=>send('suspend'))
   powerMonitor.on('resume',()=>{restoreClicks();refit();send('resume')})
   win.on('hide',()=>{
+    if(linux)inside=false
+    historyRequest?.abort()
     if(fullscreenMonitor?.hidden())return
     fullscreenMonitor?.stop()
     restoreClicks()
   })
-  win.on('minimize',()=>{fullscreenMonitor?.stop();restoreClicks()})
-  win.on('closed',()=>fullscreenMonitor?.stop())
-  for(const name of ['did-start-loading','render-process-gone'])win.webContents.on(name,restoreClicks)
-  for(const name of ['did-start-loading','render-process-gone','destroyed'])win.webContents.on(name,()=>{systemCursor?.stop();phoneBridge?.stop()})
-  for(const name of ['show','restore','hide','minimize'])win.on(name,watchMini)
-  // Audio scheduling stays live in the tray. Notify only the visual layers.
-  const visibility=()=>send('windowVisible',win.isVisible()&&!win.isMinimized())
-  for(const name of ['show','restore','hide','minimize'])win.on(name,visibility)
-  win.webContents.on('did-finish-load',visibility)
-  for(const name of ['did-start-loading','render-process-gone'])win.webContents.on(name,()=>{
+  win.on('minimize',()=>{historyRequest?.abort();fullscreenMonitor?.stop();restoreClicks()})
+  win.on('closed',()=>{communityVisibility(false);fullscreenMonitor?.stop()})
+  function stopTransport(){
+    stopWatchingGame?.()
+    stopWatchingGame=null
+    automaticGaming=false
+    restoreClicks()
+    systemCursor?.stop()
+    phoneBridge?.stop()
     localApi?.stop()
     localMedia={}
+    discord.stop()
+  }
+  // Remounting the visual frame must not disconnect the background services.
+  win.webContents.on('did-start-navigation',event=>{
+    if(event.isMainFrame&&!event.isSameDocument)stopTransport()
   })
-  win.on('show',applyPin)
+  win.webContents.on('render-process-gone',stopTransport)
+  win.webContents.on('destroyed',()=>{systemCursor?.stop();phoneBridge?.stop()})
+  for(const name of ['show','restore','hide','minimize'])win.on(name,watchMini)
+  // Audio scheduling stays live in the tray. Notify only the visual layers.
+  const visibility=()=>{
+    const shown=win.isVisible()
+    communityVisibility(shown&&!win.isMinimized()&&view==='full')
+    send('windowVisible',shown&&!win.isMinimized())
+    send('windowTray',!shown&&!win.isMinimized()&&!fullscreenMonitor?.hidden())
+  }
+  for(const name of ['show','restore','hide','minimize'])win.on(name,visibility)
+  win.webContents.on('did-finish-load',visibility)
+  win.on('show',()=>{
+    if(view==='mini'&&alphaSupported)win.setOpacity(dimensions.alpha/100)
+    applyPin()
+  })
   win.on('show',watchFullscreen)
   win.on('restore',refit)
   win.on('closed',()=>clearInterval(hoverTimer))
@@ -1084,9 +1366,14 @@ else app.whenReady().then(()=>{
   win.on('hide',guardTransition)
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   win.webContents.on('will-navigate',e=>e.preventDefault())
-  win.webContents.on('render-process-gone',()=>discord.stop())
-  win.webContents.on('did-start-loading',()=>discord.stop())
+  win.webContents.on('will-frame-navigate',e=>{
+    if(e.isMainFrame||e.url!==interfacePage)e.preventDefault()
+  })
   win.on('closed',()=>{stopProbe();library.close();app.quit()})
+  // Start loading the local documents while Linux registers the tray icon.
+  // Navigation guards above are in place and the launch panel still owns first run.
+  const loadingEarly=linuxDesktop&&!initialView&&!firstOpen
+  if(loadingEarly)win.loadFile(join(__dirname,'transport.html'))
   tray=new Tray(icon)
   updateAlerts=createUpdateAlerts({platform:process.platform,tray,Notification:require('electron').Notification,icon,tr,open:()=>{mode('full');send('reviewUpdate')}})
   tray.on('click',()=>mode(win.isVisible() && view==='full'?'mini':'full'))
@@ -1105,5 +1392,5 @@ else app.whenReady().then(()=>{
     else win.showInactive()
   })
   if(!initialView&&firstOpen)showLaunchPanel(win,icon)
-  win.loadFile(join(__dirname,'index.html'))
+  if(!loadingEarly)win.loadFile(join(__dirname,'transport.html'))
 })

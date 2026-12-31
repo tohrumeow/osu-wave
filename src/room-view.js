@@ -31,7 +31,8 @@ roomSession=(()=>{
   }
   const invited=()=>session&&host&&mode==='waiting'&&discordToggle.checked&&$('roomDiscord').checked
   const invitation=()=>invited()?code:undefined
-  const message=s=>{status.textContent=s?tr(s):''}
+  let noticeTimer
+  const message=s=>{clearTimeout(noticeTimer);status.textContent=s?tr(s):''}
   const hide=(id,hidden)=>{$(id).hidden=hidden}
   const localSong=t=>t?.audio?.startsWith('file:')&&waveRoom.ref(t)
   let canChoose=false,partner=''
@@ -53,15 +54,27 @@ roomSession=(()=>{
     $('roomHold').textContent=tr('Пауза')
     toast(tr('Запрос отправлен ведущему'))
   }
+  let queueEnabled=false
+  const canQueue=song=>following()&&queueEnabled&&!!localSong(song)
+  function enqueue(song){
+    if(!canQueue(song)||!session.enqueue(song.setId,waveRoom.ref(song).mapId))return queueResult('denied')
+    toast(tr('Запрос отправлен ведущему'))
+  }
+  function queueResult(result){
+    toast(tr(({added:'Добавлено в очередь комнаты',missing:'Трек недоступен у ведущего',
+      busy:'Подождите немного и повторите',duplicate:'Трек уже в очереди комнаты',
+      denied:'Ведущий не разрешил добавлять треки'})[result]))
+  }
   function skip(delta){
     if(!session?.skip(delta))toast(tr('Выбор трека недоступен. Проверьте разрешение ведущего и версию плеера.'))
   }
-  let page=0,shared=[],rendered='',indexed,available
+  let page=0,browsing,shared={tracks:[],current:-1},rendered='',indexed,available
+  const sharedPage=index=>waveRoom.page(shared.tracks,index,shared.current)
   function drawQueue(list){
     const tracks=lastResult?.tracks
     const playing=host?current:frame?.song
     const key=JSON.stringify([language(),host,canChoose,playing?.setId,playing?.mapId,list])
-    if(key===rendered&&indexed===tracks)return
+    if(key===rendered&&(host||!list||indexed===tracks))return
     rendered=key
     const songs=$('roomSongs')
     songs.replaceChildren()
@@ -76,10 +89,18 @@ roomSession=(()=>{
         for(const chart of t.charts||[])available.add(chart.setId)
       }
     }
-    const {start,total,items}=list
+    const {start,total,items,current:position}=list
     page=start/waveRoom.pageSize
     const end=start+items.length
+    $('roomListTitle').textContent=tr(position===-1?'Далее в очереди':'Плейлист комнаты')
     $('roomRange').textContent=(start+1)+'–'+end+' / '+total
+    const jump=$('roomCurrent')
+    jump.hidden=!(position>=0&&(position<start||position>=end))
+    if(!jump.hidden){
+      jump.textContent='#'+(position+1)
+      jump.title=tr('Сейчас играет')+' · '+jump.textContent
+      jump.setAttribute('aria-label',jump.title)
+    }
     for(const id of ['roomPrev','roomMore'])hide(id,total<=waveRoom.pageSize)
     $('roomPrev').disabled=start===0
     $('roomMore').disabled=end===total
@@ -87,7 +108,11 @@ roomSession=(()=>{
     songs.scrollTop=0
     for(const [i,t] of items.entries()){
       const row=tag('li'),meta=tag('div'),name=t.title||'#'+t.setId
-      row.classList.toggle('playing',playing?.setId===t.setId&&(!t.mapId||playing.mapId===t.mapId))
+      const matches=playing?.setId===t.setId&&(!t.mapId||playing.mapId===t.mapId)
+      if(matches&&(position===undefined||position===start+i)){
+        row.classList.add('playing')
+        row.setAttribute('aria-current','true')
+      }
       meta.title=[t.artist,name].filter(Boolean).join(' — ')
       meta.append(tag('b',name),tag('small',t.artist))
       const thumb=tag('img')
@@ -117,18 +142,26 @@ roomSession=(()=>{
       }
       songs.append(row)
     }
+    // A compact window may only fit two of the four rows.
+    const active=songs.querySelector('.playing')
+    if(active&&songs.scrollHeight>songs.clientHeight)songs.scrollTop=active.offsetTop-songs.firstChild.offsetTop
   }
-  function changePage(delta){
+  function browse(index){
     if(!live)return
-    if(host)drawQueue(waveRoom.page(shared,page+delta))
-    else session.requestPage(page+delta)
+    browsing=index
+    if(host)drawQueue(sharedPage(index))
+    else session.requestPage(index,frame?.upcoming?.current)
   }
-  $('roomPrev').onclick=()=>changePage(-1)
-  $('roomMore').onclick=()=>changePage(1)
+  $('roomPrev').onclick=()=>browse(page-1)
+  $('roomMore').onclick=()=>browse(page+1)
+  $('roomCurrent').onclick=()=>browse()
   function queueChanged(){
     if(hosting()){
-      shared=lineup.roomTracks($('roomShareList').checked).filter(t=>!journal.hidden(t)).map(localSong).filter(Boolean)
-      if(dialog.open)drawQueue(waveRoom.page(shared,page))
+      const list=lineup.roomList($('roomShareList').checked,t=>!journal.hidden(t)&&localSong(t))
+      const now=list.tracks[list.current],before=shared.tracks[shared.current]
+      if(!list.tracks.length||list.current!==shared.current||now?.setId!==before?.setId||now?.mapId!==before?.mapId)browsing=undefined
+      shared=list
+      if(dialog.open)drawQueue(sharedPage(browsing))
       notify()
     }else if(following()){
       indexed=undefined
@@ -152,6 +185,7 @@ roomSession=(()=>{
   function resetDeck(){
     ++sequence
     lookup=local=library=frame=undefined
+    hitPlayer.follow()
     if(!guest)return
     guest.pause()
     guest.removeAttribute('src')
@@ -193,6 +227,7 @@ roomSession=(()=>{
   function missing(){
     guest.pause()
     local=undefined
+    hitPlayer.follow(guest,undefined)
     message('Нет этой записи. Ждём следующий трек.')
     hide('roomMap',!frame?.song)
   }
@@ -229,15 +264,21 @@ roomSession=(()=>{
   function roomImage(song,large=false){
     return 'https://assets.ppy.sh/beatmaps/'+Number(song.setId)+'/covers/'+(large?'cover':'list@2x')+'.jpg'
   }
+  function mediaTrack(){
+    const song=frame?.song
+    if(!song)return null
+    return {title:song.title,artist:song.artist,cover:local?.cover||(song.setId?roomImage(song,true):null)}
+  }
   function display(s,cover){
     if(following())queueMicrotask(publishLocal)
+    if(mediaSleeve&&following())publishArtwork()
     const song=s?.song
     $('roomTitle').textContent=song?.title||tr('Ожидание локальной карты')
     if(live)badge(song)
     $('roomArtist').textContent=song?.artist||''
     const next=$('roomNext')
     next.textContent=s?.next&&!s.upcoming?tr('Следующий трек')+' · '+[s.next.artist,s.next.title].filter(Boolean).join(' — '):''
-    if(dialog.open)drawQueue(host?waveRoom.page(shared,page):s?.upcoming)
+    if(dialog.open)drawQueue(host?sharedPage(browsing):s?.upcoming)
     $('roomProgress').value=song?s.time/s.duration:0
     $('roomPosition').textContent=song?clock(s.time/s.rate)+' / '+clock(s.duration/s.rate):'—'
     $('roomSpeed').textContent=song?s.rate+'× · '+tr('Сдвиг тона')+' '+(s.tone>0?'+':'')+s.tone:''
@@ -255,9 +296,14 @@ roomSession=(()=>{
       }
     }
   }
-  async function follow(s,latency,allowed,selectable){
+  async function follow(s,latency,allowed,selectable,queue){
     if(!following())return
     canChoose=allowed&&selectable
+    if(queueEnabled!==queue){
+      queueEnabled=queue===true
+      hide('guestQueueHint',!queueEnabled)
+      if(!queueEnabled)hide('queueRoom',true)
+    }
     hide('roomSkip',!allowed)
     if(!s.song){
       if(frame||local)resetDeck()
@@ -266,6 +312,8 @@ roomSession=(()=>{
       display()
       return message('Ожидание локальной карты')
     }
+    if(browsing!==undefined&&(!s.upcoming||s.upcoming.current!==frame?.upcoming?.current||
+      s.upcoming.current>=0&&(s.song.setId!==frame?.song?.setId||s.song.mapId!==frame?.song?.mapId)))browse()
     frame=s
     received=performance.now()-latency
     const key=s.hash+'/'+s.song.setId
@@ -277,6 +325,7 @@ roomSession=(()=>{
       return message(!receiver?'Подключаем прямой звук…':held?'Вы на паузе':s.playing?'Слушаете вместе':'Ведущий на паузе')
     }
     if(lookup===key&&library===tracks){
+      if(local)hitPlayer.follow(guest,local,s.hitMapId)
       display(s,local?.cover)
       return align()
     }
@@ -286,6 +335,7 @@ roomSession=(()=>{
     library=tracks
     const id=++sequence
     local=undefined
+    hitPlayer.follow(guest,undefined)
     display(s)
     message('Сверяем запись…')
     hide('roomMap',true)
@@ -306,6 +356,7 @@ roomSession=(()=>{
       local=t
       display(frame,t.cover)
       guest.src=t.audio
+      hitPlayer.follow(guest,t,frame.hitMapId)
     }
     for(const t of waveRoom.candidates(tracks||[],s.song)){
       if(journal.hidden(t))continue
@@ -320,12 +371,29 @@ roomSession=(()=>{
     }
     missing()
   }
+  function queueHost(setId,mapId){
+    if(!hosting()||!$('roomAllowQueue').checked||!current)return 'denied'
+    const track=waveRoom.pickTrack(lastResult?.tracks||[],{setId,mapId})
+    if(!track||!localSong(track)||journal.hidden(track))return 'missing'
+    if(lineup.requested().some(t=>t.audio===track.audio))return 'duplicate'
+    lineup.enqueue(track,false,true)
+    saveOrder()
+    queuePanel.draw()
+    toast(tr('Добавлено в очередь комнаты')+' · '+music.title(track))
+    return 'added'
+  }
   async function chooseHost(setId,mapId,manual=false){
     if(!hosting()||!manual&&!$('roomAllowSkip').checked)return false
     const ref={setId,mapId}
     const match=list=>waveRoom.pickTrack(list.filter(t=>!journal.hidden(t)),ref)
     const track=match(lineup.roomTracks(true))||match(lastResult?.tracks||[])
-    if(!track){message('Трек недоступен у ведущего');return false}
+    if(!track){
+      if(dialog.open){
+        message('Трек недоступен у ведущего')
+        noticeTimer=setTimeout(()=>message('Слушаете вместе'),3000)
+      }else toast(tr('Трек недоступен у ведущего'))
+      return false
+    }
     message('Слушаете вместе')
     select(lineup.choose(track),true)
     return true
@@ -337,7 +405,7 @@ roomSession=(()=>{
   }
   function applyMod(rate,preserve,all){
     if(!hosting()||!current)return
-    beforeMod??={id:speed,custom:speeds.custom,pitch:audio.preservesPitch}
+    beforeMod=true
     singleSong=all?null:current.audio
     const id=rate===1?'nm':rate===1.5?(preserve?'dt':'nc'):rate===.75?(preserve?'ht':'dc'):'custom'
     if(id==='custom')speeds.custom=rate
@@ -352,8 +420,13 @@ roomSession=(()=>{
         toast(tr('Выбор трека недоступен. Проверьте разрешение ведущего и версию плеера.'))
     },135)
   }
-  function snapshot(guestPage){
-    if(singleSong&&current&&singleSong!==current.audio)applyMod(1,true,true)
+  function snapshot(guestPage,pageAt){
+    // A guest's manual page only belongs to the position they were browsing.
+    if(pageAt!==undefined&&pageAt!==shared.current)guestPage=undefined
+    if(singleSong&&current&&singleSong!==current.audio){
+      clearRate()
+      applySpeed(trackPrefs.current())
+    }
     const t=current,song=localSong(t)
     if(!song||!audio.readyState||audio.error||!Number.isFinite(audio.duration)){
       if(dialog.open)display()
@@ -375,10 +448,10 @@ roomSession=(()=>{
     }
     if(!cache.hash)return {song:null}
     badge(song)
-    const data={song,hash:cache.hash,time:audio.currentTime,duration:audio.duration,
+    const data={song,hitMapId:hitPlayer.selection(t),hash:cache.hash,time:audio.currentTime,duration:audio.duration,
       playing:!audio.paused&&!audio.ended&&!audio.seeking&&audio.readyState>=2,
       tone:tonePrefs.value(t),preserve:audio.preservesPitch,rate:audio.playbackRate,
-      upcoming:waveRoom.page(shared,guestPage)}
+      upcoming:sharedPage(guestPage)}
     if(dialog.open)display(data,t.cover)
     return data
   }
@@ -389,6 +462,7 @@ roomSession=(()=>{
     timer=setTimeout(()=>session?.pulse(),55)
   }
   for(const name of ['playing','pause','waiting','seeked','ratechange','ended','error','emptied'])audio.addEventListener(name,notify)
+  for(const id of ['hits','hitChart','hitTop'])$(id).addEventListener('change',notify)
   function discordChanged(){
     $('roomDiscord').disabled=!discordToggle.checked
     if(!discordToggle.checked)$('roomDiscord').checked=false
@@ -396,14 +470,40 @@ roomSession=(()=>{
       'Любой, кто видит активность, сможет запросить вход. Вы подтверждаете его вручную.':
       'Сначала включите показ трека в Discord в настройках.')
   }
-  const labels={connecting:'Соединяемся…',waiting:'Вы ведущий. Отправьте код другу.',request:'Слушатель просит войти',
+  const labels={connecting:'Соединяемся…',waiting:player.friendInvites?'Пригласите друга из списка или отправьте код комнаты.':'Вы ведущий. Отправьте код другу.',request:'Слушатель просит войти',
     pending:'Ждём подтверждения ведущего',reconnecting:'Повторное подключение…',expired:'Срок приглашения истёк',
     ended:'Комната закрыта',failed:'Нет соединения. Проверьте код и сеть.',left:''}
+  let friendsUI,loadingFriends
+  const friendMode=()=>host&&mode==='waiting'?'hosting':session?'busy':'idle'
+  function friends(event){
+    if(!player.friendInvites||(!friendsUI&&!account.owner()))return
+    if(friendsUI)return friendsUI.update(event)
+    if(loadingFriends)return
+    loadingFriends=true
+    const script=document.createElement('script')
+    script.src='room-friends.js'
+    script.onload=()=>{
+      friendsUI=createRoomFriends({mode:friendMode,code:()=>code,join:value=>{
+        if(session||!waveRoom.validCode(value))return
+        if(innerWidth<600)player.window('full')
+        show()
+        begin(false,value)
+      }})
+      friendsUI.update()
+    }
+    script.onerror=()=>{loadingFriends=false;script.remove()}
+    document.head.append(script)
+  }
   function show(){
     const signed=!!waveRoom.member(account.owner())
+    if(signed)friends()
+    else hide('roomFriends',true)
     hide('roomLogin',signed)
     hide('roomEntry',!signed||!!session)
-    if(!dialog.open&&innerWidth>=600)dialog.showModal()
+    if(!dialog.open&&innerWidth>=600){
+      dialog.showModal()
+      if(live&&browsing!==undefined)browse()
+    }
     if(live){
       if(host)snapshot()
       else drawQueue(frame?.upcoming)
@@ -416,7 +516,11 @@ roomSession=(()=>{
     mode=next
     live=next==='live'
     partner=member?.username||''
-    if(!live){canChoose=false}
+    if(!live){
+      canChoose=queueEnabled=false
+      hide('guestQueueHint',true)
+      hide('queueRoom',true)
+    }
     badge()
     const done=['failed','expired','ended','left'].includes(next)
     if(done){
@@ -424,7 +528,7 @@ roomSession=(()=>{
       session=cache=null
       const restore=beforeMod
       clearRate()
-      if(restore){speeds.custom=restore.custom;setSpeed(restore.id,restore.pitch)}
+      if(restore)applySpeed(trackPrefs.current())
       host=false
       code=$('roomCode').value=$('roomInput').value=''
       $('roomDiscord').checked=false
@@ -436,11 +540,14 @@ roomSession=(()=>{
     hide('roomBadge',done)
     $('roomBadge').classList.toggle('waiting',mode==='request')
     if(!live){
-      shared=[]
+      shared={tracks:[],current:-1}
+      browsing=undefined
       drawQueue()
     }
     $('roomBadge').title='Listen Together · '+tr(live?'Слушаете вместе':labels[next]||'В комнате')
     hide('roomInvite',!host||mode!=='waiting')
+    if(mediaSleeve&&(done||following()))publishArtwork()
+    friendsUI?.sync()
     hide('roomVerify',!['request','pending'].includes(mode))
     const visible=member&&(live||mode==='request'||mode==='pending')
     hide('roomMember',!visible)
@@ -448,6 +555,8 @@ roomSession=(()=>{
     hide('roomDecision',!host)
     hide('roomShareControl',!host||!live)
     hide('roomListControl',!host||!live)
+    hide('roomQueueControl',!host||!live)
+    if(done)$('roomAllowQueue').checked=false
     hide('roomGuide',live)
     if(done)$('roomShareList').checked=false
     if(!live||host)hide('roomSkip',true)
@@ -509,8 +618,9 @@ roomSession=(()=>{
     code=value
     $('roomInput').value=''
     directState='off'
-    const factory=relay?(_,route)=>createRelayPeer(isHost,value,route):id=>peerFactory(id,network)
+    const factory=relay?(_,route)=>createRelayPeer(isHost,value,route,WebSocket,true):id=>peerFactory(id,network)
     session=createRoomLink({host,code,profile,direct:relay?{source:()=>audio.roomSource(),change:directChange}:null,peerFactory:factory,change,onFrame:follow,snapshot,
+      canQueue:()=>hosting()&&$('roomAllowQueue').checked,onQueue:queueHost,onQueueResult:queueResult,
       canSkip:()=>hosting()&&$('roomAllowSkip').checked,
       onRate:applyMod,onPick:chooseHost,onPickFailed:()=>toast(tr('Трек недоступен у ведущего')),
       onSkip:delta=>$(delta===1?'next':'prev').click()})
@@ -555,15 +665,17 @@ roomSession=(()=>{
   $('roomHide').onclick=()=>dialog.close()
   $('roomMap').onclick=()=>{if(following()&&frame?.song)player.map('set',frame.song.setId)}
   $('roomHold').onclick=()=>control()
+  $('roomAllowQueue').onchange=()=>session?.pulse()
   $('roomAllowSkip').onchange=()=>{
     session?.pulse()
   }
-  $('roomShareList').onchange=()=>{page=0;queueChanged()}
+  $('roomShareList').onchange=()=>{browsing=undefined;queueChanged()}
   $('roomPreviousTrack').onclick=()=>session?.skip(-1)
   $('roomNextTrack').onclick=()=>session?.skip(1)
   $('roomDiscord').onchange=shareTrack
   // A queued close event can arrive after a Discord invitation reopens the dialog.
   function dismiss(){
+    friendsUI?.collapse()
     $('roomPassword').value=''
     $('roomInput').value=''
     if(!session)message('')
@@ -579,5 +691,5 @@ roomSession=(()=>{
     $('roomDiscordHint').textContent=hint
     if(!dialog.open)toast(hint)
   }
-  return {localState,requestRate,clearRate,following,guestPlaying,hosting,control,pick,skip,discordChanged,invitation,invite,stop,unsupported,queueChanged}
+  return {active:()=>!!session,localState,mediaTrack,requestRate,clearRate,overridesRate:()=>!!beforeMod,following,guestPlaying,hosting,control,pick,skip,canQueue,enqueue,discordChanged,invitation,invite,friends,stop,unsupported,queueChanged}
 })()

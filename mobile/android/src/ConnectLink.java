@@ -27,6 +27,7 @@ final class ConnectLink {
     volatile String token;
     volatile boolean closed;
     volatile int snapshot;
+    volatile boolean originals;
     interface Direct {
         byte[] read(String route,String token,int limit)throws IOException;
         void close();
@@ -115,18 +116,46 @@ final class ConnectLink {
         c.setReadTimeout(quick&&path.equals("/resume")?3000:path.startsWith("/control/")?2200:path.startsWith("/prepare/")?185000:path.startsWith("/pair/")?65000:12000);
         c.setRequestProperty("Authorization","Bearer "+token);
         c.setRequestProperty("Accept-Encoding","identity");
+        if(path.equals("/inbox"))c.setRequestProperty("X-Wave-Inbox","android-1");
+        if(path.startsWith("/inbox/")&&limit>1048576)c.setRequestProperty("X-Wave-Block","8");
         try {
-            if(c.getResponseCode()!=200||c.getContentLengthLong()>limit)throw new IOException();
+            int code=c.getResponseCode();
+            boolean original=path.startsWith("/import/");
+            if(original&&code==204)return 0;
+            long expected=c.getContentLengthLong();
+            if(code!=200||expected>limit||original&&expected<=0)throw new IOException();
             try(InputStream in=c.getInputStream()){
                 int size=0,n;
                 byte[] buf=new byte[32768];
                 while((n=in.read(buf))!=-1){
-                    if(closed||(size+=n)>limit)throw new IOException();
+                    if(closed||Thread.currentThread().isInterrupted()||(size+=n)>limit)throw new IOException();
                     out.write(buf,0,n);
                 }
+                if(original&&size!=expected)throw new EOFException();
                 return size;
             }
         } finally {c.disconnect();}
+    }
+    // Older PC versions and peer connections return 1 MiB. New local
+    // sessions allow 8 MiB per request without holding the block in memory.
+    void downloadPart(String route,File zip,int bytes,java.util.function.IntConsumer progress)throws IOException,InterruptedException{
+        try(FileOutputStream file=new FileOutputStream(zip)){
+            int offset=0,attempt=0;
+            while(offset<bytes){
+                int limit=Math.min(peer==null?8*1048576:1048576,bytes-offset);
+                try{
+                    int received=fetch(route+"/"+offset,file,limit);
+                    if(received!=limit&&received!=Math.min(1048576,limit))throw new IOException("Short transfer");
+                    offset+=received;
+                    attempt=0;
+                    progress.accept(offset);
+                }catch(IOException e){
+                    if(closed||++attempt>2)throw e;
+                    file.getChannel().truncate(offset).position(offset);
+                    Thread.sleep(400L*attempt);
+                }
+            }
+        }
     }
     byte[] read(String path,int limit)throws IOException{
         ByteArrayOutputStream data=new ByteArrayOutputStream();

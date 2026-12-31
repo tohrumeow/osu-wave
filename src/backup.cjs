@@ -38,10 +38,10 @@ module.exports={saveBackup,readBackup}
 
 // Windows portable builds share userData. Keep an independent recovery copy
 // of UI preferences and playlists, never tokens or arbitrary storage keys.
-const recoverable=new Set([...fields,'capsuleDisplay','customRate','keepPitch','mediaKeys',
+const recoverable=new Set([...fields,'waveLibraryOwner','waveCollections','communityDisplay','capsuleDisplay','trackCovers','customRate','keepPitch','mediaKeys',
   'modeMotion','originalArtists','originalTitles','playerLook','roomAuto','updateAlerts',
   'waveCursor','waveHitOffset','waveHitSkin','waveHitSkinOnly','waveHitSync','waveHitVolume',
-  'waveHits','waveLevels','waveLyricMode','waveMusicVolume','wavePitch','waveRecordLabel','waveSound'])
+  'waveHits','waveHitTop','waveLevels','waveLyricMode','waveMusicVolume','wavePitch','waveRecordLabel','waveSound'])
 recoverable.delete('listening')
 recoverable.delete('last')
 function validLists(text){

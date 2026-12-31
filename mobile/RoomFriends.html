@@ -1,0 +1,147 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src wss://rooms.osuwave.app;base-uri 'none';form-action 'none'">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:16px;background:#19191d;color:#faf8fa;font:16px system-ui;color-scheme:dark}input,button{font:inherit;min-height:44px;background:#27262c;border:0;border-radius:10px;padding:8px 13px;color:#ff91b6}input{width:100%;color:white}#rows>div,footer{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #ffffff17}span{flex:1;overflow-wrap:anywhere}button:disabled,small,p{color:#aaa7b0}small{display:block;font-size:12px}p{font-size:14px;line-height:1.45}#accept{background:#ff91b6;color:#22171d}footer{justify-content:space-between}footer[hidden]{display:none}
+</style></head><body>
+<p id="status" role="status"></p><button hidden id="login"></button>
+<div hidden id="picker"><input type="search" maxlength="32" id="search"><div id="rows"></div><footer hidden id="pages"><button id="prev">‹</button><b id="page"></b><button id="next">›</button></footer></div>
+<div hidden id="offer"><h3 id="name"></h3><button id="decline"></button> <button id="accept"></button></div>
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+let owner,room,origin,socket,state,verifier,authCode,pair,people=[],page=0,ru,ready=false
+const tr=(a,b)=>ru?b:a
+const say=s=>el('status').textContent=s
+const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0))
+const base=a=>btoa(String.fromCharCode(...new Uint8Array(a)))
+const safe=a=>base(a).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'')
+const random=()=>safe(crypto.getRandomValues(new Uint8Array(32)))
+const encode=s=>new TextEncoder().encode(s)
+const send=m=>socket.send(JSON.stringify(m))
+function init(id,code,service,russian){
+ owner=id;origin=service;ru=russian
+ room=code?('ow2-'+Array.from(code.toUpperCase().replace(/-/g,''),v=>v.charCodeAt(0).toString(16)).join('')):''
+ if(code&&!/^[A-Z2-9]{16}$/.test(code.replace(/-/g,'')))return fail()
+ el('search').placeholder=tr('Search osu! friends','Поиск друзей osu!')
+ el('accept').textContent=tr('Accept','Принять')
+ el('decline').textContent=tr('Decline','Отклонить')
+ el('login').textContent=tr('Allow friends.read','Разрешить доступ к друзьям')
+ if(!/^https:\/\/[a-z0-9.-]+$/.test(origin)||!crypto.subtle)return fail(false)
+ say(tr('Enable invites from mutual osu! friends while this panel is open.','Приглашения от взаимных друзей доступны, пока открыта эта панель.'))
+ el('login').hidden=false
+}
+function fail(retry=true){
+ if(socket){socket.onclose=null;socket.close();socket=null}
+ people=[];pair=state=verifier=authCode=null;ready=false
+ el('picker').hidden=el('offer').hidden=true
+ el('rows').textContent=''
+ el('login').hidden=!retry
+ say(tr('Invites unavailable. Use the room code.','Приглашения недоступны. Используйте код комнаты.'))
+}
+function connect(){
+ el('login').hidden=true
+ say(tr('Connecting…','Подключение…'))
+ try{
+ const ws=socket=new WebSocket(origin.replace('https:','wss:')+'/api/friends/mobile')
+ ws.onclose=()=>{if(ws===socket)fail()}
+ ws.onmessage=e=>{if(ws===socket)receive(JSON.parse(e.data),ws).catch(()=>{if(ws===socket)fail()})}
+ }catch{fail()}
+}
+el('login').onclick=connect
+function callback(url){
+ if(!state||!url)return fail()
+ const u=new URL(url)
+ if(u.protocol!=='osuwave:'||u.host!=='oauth'||u.pathname!=='/callback'||u.searchParams.get('state')!==state||u.searchParams.has('error')||u.searchParams.getAll('code').length!==1)return fail()
+ authCode=u.searchParams.get('code');state=null;connect()
+}
+function draw(){
+ const list=people.filter(p=>p.username.toLowerCase().includes(el('search').value.toLowerCase().trim())).sort((a,b)=>Number(b.available)-Number(a.available)||a.username.localeCompare(b.username))
+ const count=Math.ceil(list.length/8)
+ page=Math.max(0,Math.min(count-1,page))
+ const rows=el('rows');rows.textContent=''
+ if(!list.length)rows.textContent=tr('No friends found','Друзья не найдены')
+ for(const p of list.slice(page*8,page*8+8)){
+  const row=document.createElement('div'),label=document.createElement('span'),sub=document.createElement('small'),button=document.createElement('button')
+  label.textContent=p.username
+  sub.textContent=p.available?tr('In osu!wave','В osu!wave'):tr('Unavailable','Недоступен')
+  label.append(sub)
+  const pending=pair&&pair.id===p.id
+  button.textContent=pending?tr('Cancel','Отмена'):tr('Invite','Пригласить')
+  button.disabled=pending?!pair.key:!p.available||!!pair
+  button.onclick=()=>{
+   if(pending)send({type:'cancel',key:pair.key})
+   else if(!pair&&p.available){pair={id:p.id};send({type:'offer',id:p.id});say(tr('Waiting for reply…','Ждём ответа…'));draw()}
+  }
+  row.append(label,button);rows.append(row)
+ }
+ el('pages').hidden=count<2;el('page').textContent=(page+1)+' / '+count
+ el('prev').disabled=!page;el('next').disabled=page>=count-1
+}
+el('prev').onclick=()=>{page--;draw()}
+el('next').onclick=()=>{page++;draw()}
+el('search').oninput=()=>{page=0;draw()}
+const rsa={name:'RSA-OAEP',hash:'SHA-256'}
+async function receive(m,ws){
+ if(m.type==='error')return fail()
+ if(m.type==='hello'&&!ready){
+  if(authCode){
+   send({type:'auth',owner,mode:room?'hosting':'idle',verifier,code:authCode})
+   verifier=authCode=null;return
+  }
+  if(!/^[1-9]\d{0,9}$/.test(m.id))return fail()
+  verifier=random();state='f5_'+random()
+  const challenge=safe(await crypto.subtle.digest('SHA-256',encode(verifier)))
+  if(ws!==socket)return
+  socket=null;ws.close()
+  const url=new URL('https://osu.ppy.sh/oauth/authorize')
+  url.search=new URLSearchParams({client_id:m.id,redirect_uri:origin+'/api/friends/callback',response_type:'code',scope:'identify friends.read',state,code_challenge_method:'S256',code_challenge:challenge})
+  say(tr('Complete authorization in your browser.','Завершите вход в браузере.'))
+  location.href=url.href;return
+ }
+ if(m.type==='ready'&&m.id===owner&&m.friends.length<=2000){
+  ready=true;people=m.friends;el('picker').hidden=!room
+  say(room?tr('Invite a mutual friend available in osu!wave.','Выберите взаимного друга в osu!wave.'):tr('Waiting for an invitation. Keep this panel open.','Ждём приглашения. Оставьте панель открытой.'))
+  if(room)draw();return
+ }
+ if(!ready)return
+ const p=people.find(f=>f.id===m.id)
+ if(m.type==='presence'&&p){p.available=m.available;if(room)draw();return}
+ if(m.type==='failed'||(m.type==='end'&&pair&&pair.key===m.key)){
+  pair=null;el('offer').hidden=true
+  say(m.result==='accepted'?tr('Accepted. Return to the room.','Принято. Вернитесь в комнату.'):m.result==='declined'?tr('Declined','Отклонено'):tr('Invitation closed. Try again.','Приглашение закрыто. Попробуйте ещё раз.'))
+  if(room)draw();return
+ }
+ if(m.type==='sent'&&room&&pair&&pair.id===m.id){pair.key=m.key;draw();return}
+ if(m.type==='offer'&&!room&&p&&!pair){
+  pair={key:m.key,id:m.id};el('name').textContent=p.username
+  say(tr('Listen together? The host will see your osu! name and ID.','Слушать вместе? Ведущий увидит ваш ник и ID osu!'))
+  el('accept').disabled=false;el('offer').hidden=false;return
+ }
+ if(!pair||pair.key!==m.key)return
+ const current=pair
+ if(m.type==='accept'&&room){
+  const key=await crypto.subtle.importKey('spki',bytes(m.pub),rsa,false,['encrypt'])
+  const box=await crypto.subtle.encrypt(rsa,key,encode(JSON.stringify([m.key,owner,current.id,room])))
+  if(pair===current)send({type:'deliver',key:m.key,box:base(box)})
+ }
+ if(m.type==='deliver'&&!room&&current.privateKey){
+  const raw=await crypto.subtle.decrypt(rsa,current.privateKey,bytes(m.box))
+  const [key,from,to,code]=JSON.parse(new TextDecoder().decode(raw))
+  if(ws!==socket||key!==m.key||from!==current.id||to!==owner||!/^ow2-[a-f0-9]{32}$/.test(code))return fail()
+  location.href='wavejoin://room/'+code
+ }
+}
+el('decline').onclick=()=>{if(pair)send({type:'decline',key:pair.key})}
+el('accept').onclick=async()=>{
+ const p=pair
+ if(!p||room)return
+ el('accept').disabled=true
+ try{
+  const keys=await crypto.subtle.generateKey({...rsa,modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},false,['decrypt','encrypt'])
+  const pub=base(await crypto.subtle.exportKey('spki',keys.publicKey))
+  if(p!==pair)return
+  p.privateKey=keys.privateKey;send({type:'accept',key:p.key,pub})
+ }catch{if(p===pair)fail()}
+}
+</script></body></html>

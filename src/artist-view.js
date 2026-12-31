@@ -4,6 +4,7 @@ function createArtistView({playlists,open}){
   const id=name=>artists.norm(artists.canonical(name))
   const directory=player.artistData('directory').then(entries=>{
     artists.install(entries)
+    if(active)active.selection=null
     if(filter==='Все'&&$('query').value)render(true)
     return true
   }).catch(()=>false)
@@ -213,15 +214,15 @@ function createArtistView({playlists,open}){
   function drawTabs(p,options){
     const x=active===p?tabs.scrollLeft:0
     tabs.replaceChildren()
-    for(const item of options){
+    for(const {key,title,name,disabled,shape} of options){
       const b=tag('button')
-      b.dataset.section=item.key
-      b.title=item.title||item.name
-      b.disabled=!!item.disabled
-      b.setAttribute('aria-pressed',String(p.tab===item.key))
-      if(item.shape)b.innerHTML=icon(item.shape)
-      b.append(tag('span',item.name))
-      b.onclick=()=>pick(p,item)
+      b.dataset.section=key
+      b.title=title||name
+      b.disabled=!!disabled
+      b.setAttribute('aria-pressed',String(p.tab===key))
+      if(shape)b.innerHTML=icon(shape)
+      b.append(tag('span',name))
+      b.onclick=()=>pick(p,{key})
       tabs.append(b)
     }
     tabs.hidden=options.length<2
@@ -259,7 +260,9 @@ function createArtistView({playlists,open}){
   }
   async function prepare(p){
     ranking??=player.artistData('popular').catch(()=>null)
-    const [catalogue,snapshot]=await Promise.all([tournaments.prepare().catch(()=>[]),ranking,directory])
+    const [catalogue,snapshot,maps]=await Promise.all([tournaments.prepare().catch(()=>[]),ranking,
+      player.artistData('maps',p.name).catch(()=>null),directory])
+    p.maps=Array.isArray(maps)?maps:[]
     p.catalogue=catalogue||[]
     p.ranking=snapshot?.artists?.[p.name]
     p.date=snapshot?.dates?.[p.name]||snapshot?.date
@@ -368,12 +371,17 @@ function createArtistView({playlists,open}){
   function songs(p,localOnly){
     const counts=account.counts()
     const ranking=Array.isArray(p.ranking)?p.ranking:[]
-    const data=artists.page(p.info,all,p.catalogue,counts,music,journal.hidden,p.preview,ranking)
+    if(p.selection?.library!==all||p.selection.order!==order||p.selection.length!==all.length)
+      p.selection={library:all,order,length:all.length}
+    const data=artists.page(p.info,all,p.catalogue,counts,music,journal.hidden,p.preview,ranking,p.maps,p.selection)
     if(p.albums){
       const urls=new Set(data.songs.map(t=>t.audio))
-      const titles=new Set(data.songs.map(t=>artists.norm(t.title)))
+      const titles=new Set(data.songs.map(artists.songKey))
       for(const t of resolveOfficial(p,p.albums.flatMap(a=>a.songs))){
-        if(urls.has(t.audio)||t.source==='превью'&&titles.has(artists.norm(t.title)))continue
+        const key=artists.songKey(t)
+        if(urls.has(t.audio)||t.source==='превью'&&titles.has(key))continue
+        titles.add(key)
+        urls.add(t.audio)
         data.songs.push(t)
       }
     }
@@ -464,5 +472,12 @@ function createArtistView({playlists,open}){
     }
   }
   $('artistLinks').onclick=()=>links(active.name)
-  return {gallery,songs,prepare,summary,showDirectory}
+  function leave(){
+    if(!active)return
+    active=null
+    tabs.replaceChildren()
+    albumSelect.replaceChildren()
+    $('artistImage').removeAttribute('src')
+  }
+  return {gallery,songs,prepare,summary,showDirectory,leave}
 }

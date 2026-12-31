@@ -40,11 +40,14 @@ const waveRoom=(()=>{
   // Four short, validated references leave room for the current song inside
   // the existing link limit, including CJK titles and the relay envelope.
   const pageSize=4
-  function page(tracks,index){
+  function page(tracks,index,current){
     const total=tracks.length
     if(!total)return
-    const start=Math.min(id(index),Math.floor((total-1)/pageSize))*pageSize
-    return {start,total,items:tracks.slice(start,start+pageSize)}
+    const selected=index==null?Math.floor((current==null?0:current)/pageSize):index
+    const start=Math.min(id(selected),Math.floor((total-1)/pageSize))*pageSize
+    const list={start,total,items:tracks.slice(start,start+pageSize)}
+    if(current!==undefined)list.current=current
+    return list
   }
   function upcoming(value){
     if(!value||!id(value.total)||value.start!==id(value.start)||value.start%pageSize||
@@ -52,7 +55,10 @@ const waveRoom=(()=>{
     const items=value.items.map(ref)
     if(!items.every(Boolean))return
     for(const item of items)for(const k of ['artist','title'])item[k]=Array.from(item[k]).slice(0,64).join('')
-    return {start:value.start,total:value.total,items}
+    const list={start:value.start,total:value.total,items}
+    // Older hosts send no cursor. A requests-only queue has no playing row.
+    if(Number.isInteger(value.current)&&value.current>=-1&&value.current<value.total)list.current=value.current
+    return list
   }
   function frame(s){
     if(!s||!Number.isSafeInteger(s.seq)||s.seq<0)return
@@ -62,7 +68,7 @@ const waveRoom=(()=>{
       !Number.isFinite(s.time)||s.time<0||s.time>s.duration||!Number.isFinite(s.rate)||s.rate<.25||s.rate>2||
       !Number.isInteger(s.tone)||Math.abs(s.tone)>12||typeof s.preserve!=='boolean'||typeof s.playing!=='boolean')return
     const list=upcoming(s.upcoming)
-    return {seq:s.seq,song,next:ref(s.next),...(list?{upcoming:list}:{}),hash:s.hash,duration:s.duration,time:s.time,
+    return {seq:s.seq,song,...(id(s.hitMapId)?{hitMapId:s.hitMapId}:{}),next:ref(s.next),...(list?{upcoming:list}:{}),hash:s.hash,duration:s.duration,time:s.time,
       playing:s.playing,rate:s.rate,preserve:s.preserve,tone:s.tone}
   }
   function position(s,elapsed){

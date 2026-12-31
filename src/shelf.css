@@ -122,7 +122,7 @@ nav svg{width:17px}
 #coverFallback .thumb:only-child{width:136px;height:136px}
 #coverCrop{cursor:grab;touch-action:none}
 #coverCrop:active{cursor:grabbing}
-#coverCrop:focus-visible{outline:2px solid var(--pink)}
+#coverCrop:focus-visible{outline:1px solid #ffffffb3}
 .artEditor button{font-size:13px;padding:0 6px;margin-left:-6px}
 .artEditor small{color:var(--muted);font-size:12px;line-height:1.45;display:block}
 #pickArt,#artError{color:var(--pink)}
@@ -175,7 +175,8 @@ button.versionSwitch:hover,.row button.versionSwitch:hover{color:#ffe8f0;backgro
 .avatar img{object-fit:cover;width:100%;height:100%}
 .avatar svg{color:var(--pink);width:32px;height:32px}
 .identity{flex:1;min-width:0}
-#landing .identity h2{margin:0 0 3px;font-size:23px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.identity .identityLine{margin-bottom:3px}
+#landing .identity h2{margin:0;font-size:23px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .identity small{font-size:11px}
 .profileHero button:not(.linkProfile){color:white;background:#100e14a3;border-radius:50%}
 .profileHero button:hover{background:#ff80ab27}
@@ -184,20 +185,26 @@ button.versionSwitch:hover,.row button.versionSwitch:hover{color:#ffe8f0;backgro
 .osuLists button{flex:1;height:52px;font-size:13px;color:white;justify-content:flex-start;padding:0 5px}
 .osuLists svg{color:var(--pink);width:16px}
 .osuLists span{font-size:12px;color:var(--muted)}
-#wrappedButton{width:100%;margin:12px 0 2px;background:linear-gradient(105deg,#ff80a921,#ff80a907);color:var(--pink);border:1px solid #ff80a92b;border-radius:6px;justify-content:space-between;font-size:15px;letter-spacing:-.3px;font-weight:800;padding:0 12px;height:40px}
+#wrappedButton{width:100%;margin:12px 0 2px;background:linear-gradient(103deg,#ff80a91f,transparent 58%,#b789ff0e);color:var(--pink);border:1px solid #ff80a939;border-radius:6px;justify-content:flex-start;gap:12px;font-size:15px;letter-spacing:-.3px;font-weight:800;padding:0 12px;height:46px}
+#wrappedButton svg:first-child{width:31px;height:25px}
+#wrappedButton svg:last-child{margin-left:auto}
 #wrappedButton:hover{border-color:var(--pink)}
 #wrappedView{width:min(528px,calc(80vh - 116px));padding:18px 20px;min-width:355px}
-#wrappedView h2{margin:0 0 14px;font-size:20px}
+.wrappedHead{display:flex;align-items:center;justify-content:space-between;margin:0 34px 12px 0;gap:6px}
+#wrappedView h2{margin:0;font-size:clamp(16px,2.4vh,20px)}
+#wrappedSleeve{height:30px;font-weight:650;color:var(--pink);font-size:13px;width:89px}
 #wrappedView .exit{top:15px;right:14px}
 #wrappedArt{display:block;width:min(100%,calc(80vh - 156px));margin:auto;height:auto;border-radius:6px;outline:1px solid var(--line)}
-.wrappedTools{display:flex;align-items:center;gap:12px;margin:12px 0 0}
+.wrappedTools{display:flex;align-items:center;gap:7px;margin:12px 0 0;container-type:inline-size}
 .wrappedTools select{flex:1;min-width:0}
+#wrappedCopy{height:34px;min-width:34px;gap:5px;padding:0 8px}
+@container (max-width:415px){#wrappedCopy span{display:none}}
 #wrappedExport{height:34px;background:var(--pink);color:#17151b;font-weight:800;padding:0 11px;gap:5px}
 #wrappedInfo{font-size:12px;color:#c4bec7;text-align:center;margin:8px 0 0;min-height:16px}
 @media(max-height:610px){
   #wrappedView{padding:10px 14px}
   #wrappedView .exit{top:7px;right:9px}
-  #wrappedView h2{margin-bottom:8px;font-size:17px}
+  .wrappedHead{margin-bottom:6px}
   #wrappedArt{width:min(100%,calc(80vh - 130px))}
 }
 .totals,.facts{display:flex;gap:12px;border-bottom:1px solid var(--line);padding:17px 0}

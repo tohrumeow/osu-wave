@@ -107,6 +107,7 @@ enum PCText {
     private var indexing: Task<Void,Never>?
     @Published var library: PCList? {
         didSet {
+            if let version=library?.version,oldValue?.version == version { return }
             indexing?.cancel()
             restoreStatus = ""
             guard let client = link, let version = library?.version, version > 0 else { return }
@@ -123,6 +124,42 @@ enum PCText {
         }
     }
     @Published var message = ""
+    @Published var pairingCode = ""
+    @Published var pcFingerprint = ""
+    private var heartWrites:Task<Void,Never>?
+    private var changes=[String:Bool]()
+    var pendingFavorites: Set<String> { Set(changes.keys) }
+    func setFavorite(_ ref:Song,liked:Bool){
+        guard let link,link.localBackgrounds,let list=library,list.favoriteSync==true else {return}
+        let key=ref.pcKey
+        guard list.songs.contains(where:{$0.reference.pcKey==key}) else {return}
+        changes[key]=liked
+        guard heartWrites==nil else {return}
+        heartWrites=Task { [weak self] in
+            guard let self else {return}
+            defer {if link===self.link {self.heartWrites=nil}}
+            while !Task.isCancelled,link===self.link,let (key,on)=self.changes.first {
+                var sent=false
+                for attempt in 0..<3 {
+                    guard !Task.isCancelled,link===self.link,let version=self.library?.version,
+                          let item=self.library?.songs.first(where:{$0.reference.pcKey==key}) else {break}
+                    do {
+                        try await link.updateHeart(item.id,liked:on,version:version)
+                        sent=true;break
+                    } catch {
+                        if attempt<2 {
+                            try? await Task.sleep(nanoseconds:750_000_000)
+                            if link===self.link {try? await self.refresh(link)}
+                        }
+                    }
+                }
+                guard link===self.link else {return}
+                if sent { Favorites.acknowledge(key, liked: on, peer: link.invite.fingerprint) }
+                if self.changes[key]==on {self.changes.removeValue(forKey:key)}
+                if !sent { self.message=L("Изменение сохранено локально. ПК не ответил.","Saved locally. PC sync failed.") }
+            }
+        }
+    }
     @Published var working = false
     @Published var refreshingCatalog = false
     @Published var control = false
@@ -146,7 +183,7 @@ enum PCText {
     private var pendingAudio: Task<Void,Never>?
     private var remoteVolume: Float = 1
     private var wanted = false
-    private func refresh(_ client: PCTransport) async throws {
+    func refresh(_ client: PCTransport) async throws {
         refreshingCatalog = true
         defer { refreshingCatalog = false }
         let list = try await client.catalog()
@@ -167,6 +204,8 @@ enum PCText {
         }
     }
     func disconnect() {
+        heartWrites?.cancel();heartWrites=nil;changes.removeAll()
+        pairingCode = ""; pcFingerprint = ""
         offer = nil
         discovery?.cancel()
         discovery = nil
@@ -200,11 +239,14 @@ enum PCText {
         let client = PCTransport(invite, direct: direct ? DirectPC() : nil)
         link = client
         let code = String(Int.random(in: 100000...999999))
-        message = resume ? PCText.music+"…" : "\(code)\n\(invite.fingerprint.prefix(12))\n"+PCText.confirm
+        message = resume ? PCText.music+"…" : ""
+        pairingCode = resume ? "" : code
+        pcFingerprint = resume ? "" : String(invite.fingerprint.prefix(12))
         working = true
         operation = Task {
             do {
                 let value = try await client.pair(resume ? nil : code)
+                if client === link { pairingCode=""; pcFingerprint="" }
                 if !resume, client === link {
                     let binding = try await client.read("/binding", limit: 1024)
                     guard client === link else { return }
@@ -274,6 +316,16 @@ enum PCText {
         if device == nil {
             local.pause()
             device = local
+            local.interruptConnect = { [weak self] resume in
+                guard let self, let player = self.player else { return }
+                if resume {
+                    guard !self.playing else { return }
+                    do { try AVAudioSession.sharedInstance().setActive(true) } catch { return }
+                    player.play()
+                } else { player.pause() }
+                self.playing = resume
+                if let song = self.current { self.device?.connectInfo(song, self.playhead, self.duration, resume) }
+            }
             local.connectCommand = { [weak self] value in
                 guard let self else { return }
                 if self.control || self.pendingAudio != nil {
@@ -320,6 +372,7 @@ enum PCText {
         startStream(song, ms: ms, on: on, local: local)
     }
     private func startStream(_ song: PCSong, ms: Int, on: Bool, local: Player) {
+        local.cancelResume()
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
         output?.remoteVolume = remoteVolume
@@ -334,6 +387,7 @@ enum PCText {
         return max(0, min(value, duration))
     }
     func toggle() {
+        device?.cancelResume()
         guard !control, let player else { return }
         if playing { player.pause() }
         else { if seconds >= duration && duration > 0 { seek(0) }; player.play() }
@@ -409,12 +463,40 @@ enum PCText {
     }
 }
 
+struct PCHeart: View {
+    @Binding var favorites: Favorites
+    let key: String
+    var changed: (Bool) -> Void
+    var body: some View {
+        let on = favorites.files.contains(key)
+        Button { favorites.toggle(key); changed(!on) } label: {
+            WaveGlyph(on ? "liked" : "heart",19).frame(width:40,height:44)
+                .foregroundStyle(on ? WaveDesign.accent : WaveDesign.muted)
+        }.buttonStyle(.borderless).accessibilityLabel(on ? L("Убрать из избранного","Remove from favorites") : L("В избранное","Add to favorites"))
+    }
+}
+
+private struct PairIllustration: View {
+    var body: some View {
+        HStack(spacing:18) {
+            Image("library.png").resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius:7))
+                .overlay(RoundedRectangle(cornerRadius:7).stroke(.white.opacity(0.32)))
+            Image("phone-player.png").resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius:9))
+                .overlay(RoundedRectangle(cornerRadius:9).stroke(.white.opacity(0.4)))
+        }.aspectRatio(2.15,contentMode:.fit).frame(maxHeight:196).overlay {
+            HStack(spacing:2) {
+                ForEach(0..<11,id:\.self) { i in Capsule().fill(.white).frame(width:2,height:CGFloat(5+((i*7)%13))) }
+            }.padding(7).background(WaveGraphite(radius:14)).alignmentGuide(.leading){ _ in 0 }.offset(x:60)
+        }.accessibilityHidden(true)
+    }
+}
+
 struct ConnectView: View {
     @AppStorage("vinylStyle") private var vinyl = false
     @ObservedObject var model: PCModel
     @ObservedObject var room: ListeningRoom
-    @Environment(\.openURL) private var browser
     let player: Player
+    @Binding var favorites: Favorites
     let index: Catalog.Index
     let receive: ([URL]) -> Void
     @State private var showQR = false
@@ -433,7 +515,7 @@ struct ConnectView: View {
     }
 
     private var pairing: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 6) {
             if model.saved?.allowed != true {
                 Text(PCText.guide).font(WaveDesign.font(14)).foregroundStyle(WaveDesign.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -468,8 +550,10 @@ struct ConnectView: View {
     }
     private func visible(_ list: PCList) -> [PCSong] {
         let keys = list.groups.indices.contains(group) ? Set(list.groups[group].ids) : nil
+        var seen=Set<String>()
         return list.songs.filter { song in
-            (keys?.contains(song.id) ?? true) && (query.isEmpty || (song.artist+" "+song.title).localizedCaseInsensitiveContains(query))
+            guard (keys?.contains(song.id) ?? true) && (query.isEmpty || (song.artist+" "+song.title).localizedCaseInsensitiveContains(query)) else {return false}
+            return seen.insert(index.resolve(song.reference).file ?? song.reference.pcKey).inserted
         }
     }
     @ViewBuilder private var playback: some View {
@@ -519,6 +603,9 @@ struct ConnectView: View {
                     }.lineLimit(1)
                 }
                 Spacer()
+                PCHeart(favorites:$favorites,key:index.resolve(song.reference).file ?? song.reference.pcKey) { on in
+                    model.setFavorite(song.reference,liked:on)
+                }
                 if local(song) { Image(systemName: "checkmark") }
                 else {
                     Button { choose([song]) } label: { Image(systemName: "arrow.down.circle").font(.title2) }
@@ -530,18 +617,31 @@ struct ConnectView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
+                if !model.pairingCode.isEmpty {
+                    VStack(spacing:12) {
+                        Text(L("Код для подключения","Pairing code")).font(.headline)
+                        Text(String(model.pairingCode.prefix(3))+"  "+String(model.pairingCode.suffix(3)))
+                            .font(.system(size:36,weight:.bold,design:.monospaced)).textSelection(.enabled)
+                        Text(L("На ПК открой osu!wave Connect. Введи эти шесть цифр в поле «Код с телефона» и нажми «Разрешить».","On your PC, open osu!wave Connect. Enter these six digits in the phone code field, then click Allow."))
+                        Text(L("Отпечаток ПК","PC fingerprint")+" · "+model.pcFingerprint).font(.footnote).foregroundStyle(.secondary)
+                    }.padding().background(WaveGraphite())
+                }
                 if !model.message.isEmpty { Text(model.message).font(.headline).textSelection(.enabled) }
                 if let list = model.library { catalog(list) }
                 else if model.working { ProgressView() }
                 else {
-                    ScrollView {
-                        VStack(spacing: 12) {
+                    GeometryReader { area in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            PairIllustration().padding(.vertical,16)
                             if model.saved?.allowed == true, let saved = model.saved {
                                 Button { model.autoConnect(saved) } label: {
                                     ConnectRow(title: PCText.music, icon: "desktopcomputer", primary: true)
                                 }.buttonStyle(.plain)
+                                Spacer(minLength: 6)
                             }
                             pairing
+                            Spacer(minLength: 6)
                             if let member = room.profile {
                                 HStack(spacing: 14) {
                                     TrackTile(title: member.username)
@@ -550,40 +650,48 @@ struct ConnectView: View {
                                         Text("osu!  ·  #"+String(member.id)).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                }.padding(.vertical, 12)
+                                }.padding(.vertical, 5)
+                                Spacer(minLength: 6)
                                 if model.saved?.allowed != true {
                                     Button { model.findPC(member.id) } label: {
                                         ConnectRow(title: PCText.find, icon: "desktopcomputer")
                                     }.buttonStyle(.plain)
                                 }
+                                Spacer(minLength: 6)
                                 NavigationLink {
                                     RestoreView(index: index, receive: receive, cloud: true)
                                 } label: { ConnectRow(title: PCText.cloud_music, icon: "icloud.and.arrow.down") }
                             }
+                            Spacer(minLength: 6)
                             if model.saved?.allowed == true && RestoreList.exists {
+                                Spacer(minLength: 6)
                                 NavigationLink {
                                     RestoreView(index: index, receive: receive)
                                 } label: { ConnectRow(title: PCText.restore, icon: "arrow.down.circle") }
                             }
+                            Spacer(minLength: 6)
                             if let member = room.profile {
                                 NavigationLink {
                                     ProfileMusic(user: member.id, player: player)
                                 } label: { ConnectRow(title: PCText.profile, icon: "music.note.list") }
                             } else {
-                                Button(L("Войти через osu!", "Sign in with osu!")) { Task { await room.login(browser) } }.disabled(room.busy)
+                                Button(L("Войти через osu!", "Sign in with osu!")) { Task { await room.login() } }.disabled(room.busy)
                                 if !room.message.isEmpty { Text(room.message) }
                             }
+                            Spacer(minLength: 6)
                             Link(destination: ProfileMusic.site) { ConnectRow(title: PCText.discover, icon: "safari") }
+                            Spacer(minLength: 6)
                             Text(PCText.cloud_terms).font(.caption).foregroundStyle(.secondary)
                             if model.saved != nil {
                                 Menu(PCText.more) {
                                     Button(PCText.forget, role: .destructive) { PairedPC.forget(); model.saved = PairedPC.read() }
                                 }
                             }
-                        }.padding(.vertical).frame(maxWidth: 550).frame(maxWidth: .infinity)
+                        }.padding(.vertical,4).frame(maxWidth: .infinity,minHeight: area.size.height,alignment: .top)
+                    }
                     }
                 }
-            }.padding().background { if vinyl { VinylSurface() } else { LinearGradient(colors: [Color(red: 0.17, green: 0.115, blue: 0.21), WaveDesign.base], startPoint: .topLeading, endPoint: .bottom).ignoresSafeArea() } }.navigationTitle("osu!wave Connect").navigationBarTitleDisplayMode(.inline)
+            }.padding(.horizontal,16).padding(.vertical,4).background(VinylSurface(name: "pc_paper")).scrollIndicators(.hidden).toolbarBackground(.hidden,for:.navigationBar).navigationTitle("osu!wave Connect").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if model.working || model.link != nil { Button(PCText.end) { model.disconnect() } }

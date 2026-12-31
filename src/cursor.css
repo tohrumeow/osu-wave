@@ -1,5 +1,6 @@
 :root.custom:is(.skinCursor,.skinArrow){--arrow:var(--customShape),default}
 :root.custom.skinCursor{--aim:var(--customShape),pointer;--scrub:var(--customShape),ew-resize}
+:root.custom.skinCursor.wavePressed:not(.still){--arrow:var(--pressedShape),default;--aim:var(--pressedShape),pointer;--scrub:var(--pressedShape),ew-resize}
 :root.custom.skinCursor :is(input[type=checkbox],input[type=color],input[type=range],#preferences #bands input){cursor:var(--arrow)}
 :root.custom :is(textarea,input:not([type]),input[type=text],input[type=search],input[type=number],
   input[type=password],input[type=email],input[type=url],input[type=tel],[contenteditable]:not([contenteditable=false])){cursor:text}
@@ -11,7 +12,8 @@
 @starting-style{.wavePress i{scale:1}}
 .wavePress.pulse i{border-radius:50%;border:2px solid var(--pink);animation:cursorPulse .24s ease-out both}
 @keyframes cursorPulse{from{scale:.45;opacity:.9}to{scale:1.6;opacity:0}}
-.wavePressed,.wavePressed *{cursor:none!important}
+.wavePress:not(.pulse) i{opacity:.42}
+.wavePress.released:not(.pulse) i{opacity:0;transition:opacity .12s,scale .14s}
 .cursorRow{display:flex;align-items:center;gap:12px;justify-content:space-between;font-weight:600}
 #cursorOpen,#capsuleOpen,#cursorImport{font-size:13px;font-weight:650;flex:none;color:var(--pink);padding-inline:7px}
 #cursorOpen,#capsuleOpen{margin-left:auto}
@@ -27,7 +29,7 @@
   background-image:radial-gradient(#ffffff15 .9px,transparent 1px);background-size:8px 8px
 }
 #cursorPoint{position:relative;width:96px;padding:0;cursor:crosshair;transform:none}
-#cursorPoint:focus-visible{outline:2px solid var(--pink)}
+#cursorPoint:focus-visible{outline:1px solid #ffffffb3}
 #cursorPoint img{width:100%;height:100%;pointer-events:none}
 #cursorPoint i{
   position:absolute;transform:translate(-50%,-50%);pointer-events:none;border-radius:50%;

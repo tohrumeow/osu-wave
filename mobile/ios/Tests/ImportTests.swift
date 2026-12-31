@@ -6,6 +6,126 @@ import UIKit
 @testable import Wave
 
 final class ImportTests: XCTestCase {
+    func testLastPairedFavoriteRemovedAfterDownload() throws {
+        let name = "wave.test." + UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        var likes = Favorites(store: store)
+        likes.toggle("local-only")
+        let pc = PCSong(id: 1, bytes: 42, length: 42, title: "Test", artist: "A", setId: 7, mapId: 9)
+        var list = PCList(favoriteSync: true, songs: [pc], groups: [.init(name: "♥", ids: [1], kind: "favorites")], inbox: nil, rate: 96, version: 1)
+        var catalog = Catalog()
+        likes.applyPaired(list, catalog: catalog, peer: "pc")
+        XCTAssertTrue(likes.files.contains(pc.reference.pcKey))
+        var local = pc.reference
+        local.file = "download"
+        catalog.music.append(local)
+        likes.resolvePC(catalog.music, source: list)
+        XCTAssertEqual(likes.files, ["download", "local-only"])
+        list.groups = []
+        likes.applyPaired(list, catalog: catalog, peer: "pc", pending: [pc.reference.pcKey])
+        XCTAssertTrue(likes.files.contains("download"))
+        likes.applyPaired(list, catalog: catalog, peer: "pc")
+        XCTAssertEqual(Favorites(store: store).files, ["local-only"])
+    }
+
+    func testUnifiedAssets() throws {
+        let markerData = try Data(contentsOf:XCTUnwrap(Bundle.main.url(forResource:"markers",withExtension:"json")))
+        let groups = try XCTUnwrap(try JSONSerialization.jsonObject(with:markerData) as? [[String:Any]])
+        let ids = groups.flatMap { ($0["items"] as? [[String:Any]] ?? []).compactMap { $0["id"] as? String } }
+        XCTAssertEqual(ids.count,54)
+        XCTAssertEqual(Set(ids).count,54)
+        XCTAssertTrue(ids.contains("pekora") && ids.contains("line"))
+        XCTAssertNotNil(Bundle.main.url(forResource:"Community",withExtension:"html"))
+        XCTAssertNotNil(Bundle.main.url(forResource:"manifest",withExtension:"js"))
+        XCTAssertNotNil(Bundle.main.url(forResource:"seek-stickers",withExtension:"png"))
+    }
+    func testYearAndLyrics() throws {
+        let jan = Recap.begin(2027)
+        XCTAssertEqual(Recap.winter(jan-450,jan+450),900)
+        XCTAssertEqual(Recap.winter(jan+86400,jan+86420),0)
+        XCTAssertEqual(Recap.year(at:jan-1),2026)
+        XCTAssertEqual(Recap.year(at:jan),2027)
+        let data = Data(#"[{"trackName":"A","artistName":"Z","plainLyrics":"wrong"},{"trackName":"A","artistName":"Band","syncedLyrics":"[00:02.30] test"}]"#.utf8)
+        let matched = try XCTUnwrap(LyricsLookup.match(data,artist:"band",title:LyricsLookup.simplified("A (TV Size)")))
+        XCTAssertEqual(matched,"[00:02.30] test")
+        let plain = Data(#"[{"trackName":"A","artistName":"Band","plainLyrics":"plain"}]"#.utf8)
+        XCTAssertEqual(LyricsLookup.match(plain,artist:"Band",title:"A"),"plain")
+        XCTAssertNil(LyricsLookup.match(data,artist:"Band",title:"A (Remix)"))
+    }
+    func testPhoneMapDownloadPolicy() throws {
+        let link = "https://beatmaps.ppy.sh/d/123?cs=token&fs=123.osz"
+        XCTAssertTrue(OfficialMaps.allowed(try XCTUnwrap(URL(string: link)),download: true))
+        XCTAssertTrue(OfficialMaps.allowed(try XCTUnwrap(URL(string: "https://osu.ppy.sh/beatmapsets/123")),download: false))
+        for value in ["http://beatmaps.ppy.sh/d/123?cs=x&fs=a.osz",
+                      "https://beatmaps.ppy.sh.example.org/d/123?cs=x&fs=a.osz",
+                      "https://user@beatmaps.ppy.sh/d/123?cs=x&fs=a.osz",
+                      "https://beatmaps.ppy.sh/d/123?fs=a.osz",
+                      "https://beatmaps.ppy.sh/d/123?cs=x&fs=a.zip"] {
+            XCTAssertFalse(OfficialMaps.allowed(try XCTUnwrap(URL(string: value)),download: true))
+        }
+    }
+
+    func testPhoneCacheBoundaries() {
+        let hash = String(repeating: "a",count: 64)
+        let track = RestoreTrack(title:"Track",artist:"Artist",hash:hash,setId:42,mapId:11)
+        let entry = PhoneCache.Entry(track:track,name:hash + ".mp3",bytes:1000)
+        XCTAssertTrue(entry.valid)
+        XCTAssertTrue(entry.song.phonePreview)
+        XCTAssertNil(entry.song.fingerprint)
+        XCTAssertFalse(PhoneCache.Entry(track:track,name:"../song.mp3",bytes:100).valid)
+        XCTAssertFalse(PhoneCache.Entry(track:track,name:hash + ".wav",bytes:PhoneCache.limit + 1).valid)
+        XCTAssertFalse(Catalog.ImportReport().phoneVorbis)
+    }
+
+    @MainActor func testPhoneRoomRateRequiresPermissionAndRestoresLocalSpeed() {
+        let player = Player()
+        player.setRate(1.25,preserve: true)
+        player.beginFollowing()
+        player.followRate(nil,allowed:false)
+        XCTAssertFalse(player.canChangeRate)
+        let track = RoomTrack(setId:42,mapId:11,title:"Test",artist:"Wave")
+        let frame = RoomFrame(song:track,hash:String(repeating:"a",count:64),duration:120,time:1,
+                              playing:true,rate:1.5,preserve:false)
+        player.followRate(frame,allowed:true)
+        XCTAssertEqual(player.canChangeRate,UIDevice.current.userInterfaceIdiom == .phone)
+        XCTAssertEqual(player.speed,player.phone ? 1.5 : 1.25)
+        player.followRate(frame,allowed:false)
+        XCTAssertFalse(player.canChangeRate)
+        player.endFollowing()
+        XCTAssertEqual(player.speed,1.25)
+        XCTAssertTrue(player.preserve)
+    }
+
+    @MainActor func testOriginalBackgroundQuality() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func picture(_ w: CGFloat, _ h: CGFloat) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { context in
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        XCTAssertEqual(Art.originalExtension(try XCTUnwrap(picture(1280,720).pngData())), "png")
+        XCTAssertEqual(Art.originalExtension(try XCTUnwrap(picture(720,1280).jpegData(compressionQuality: 1))), "jpg")
+        XCTAssertNil(Art.originalExtension(try XCTUnwrap(picture(320,180).pngData())))
+        XCTAssertNil(Art.originalExtension(Data()))
+        for image in [picture(1600,900), picture(720,1280)] {
+            let square = Art.systemCover(image)
+            XCTAssertEqual(square.size.width, square.size.height)
+            XCTAssertLessThanOrEqual(square.size.width, 800)
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audio = folder.appendingPathComponent("song.mp3")
+        try Data().write(to: audio)
+        let png = try XCTUnwrap(picture(1600,900).pngData())
+        XCTAssertTrue(try Art.installBackground(png, for: audio))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(Art.background(for: audio))), png)
+        XCTAssertFalse(try Art.installBackground(png, for: audio))
+    }
+
     @MainActor func testStreamMixerWithoutVisualizer() async throws {
         // Feed the same AVPlayerItem / tap as Connect, with no view or network.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
@@ -241,7 +361,7 @@ final class ImportTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = dir.appendingPathComponent("source.osz")
-        let chart = Data("[General]\nAudioFilename: test.mp3\n[Metadata]\nBeatmapSetID:42\nBeatmapID:11\nTitle:Test".utf8)
+        let chart = Data("[General]\nAudioFilename: test.mp3\n[Metadata]\nBeatmapSetID:42\nBeatmapID:11\nTitle:Test\n[HitObjects]\n0,0,100,1,2".utf8)
         let data = Data("abc".utf8)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         do {
@@ -262,6 +382,9 @@ final class ImportTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: result) }
         let zip = try Archive(url: result, accessMode: .read)
         XCTAssertEqual(Set(zip.map(\.path)),Set(["map.osu","audio.mp3"]))
+        let restored = try Catalog.maps(result,folder:dir)
+        let file = try XCTUnwrap(restored.first?.file)
+        XCTAssertEqual(try Data(contentsOf:dir.appendingPathComponent(file).appendingPathExtension("hits-11")), Data([0,0,6,66]))
     }
 
     func testLiveMirrorImport() async throws {
@@ -410,12 +533,30 @@ final class ImportTests: XCTestCase {
         XCTAssertFalse(frame.valid)
     }
 
+    func testRoomHitTimingArchive() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let hits = file.appendingPathExtension("hits-7")
+        defer { try? FileManager.default.removeItem(at: hits) }
+        let rows = "[HitObjects]\n1,2,100,1,2,0\nbad\n1,2,99,1,4,0\n1,2,200,1,12,0"
+        RoomHits.store(Data(rows.utf8), beside: file, map: 7)
+        let song = Song(title:"Test",artist:"Sample",setId:1,mapId:7,file:file.lastPathComponent,version:"Hard")
+        var sibling = song
+        sibling.mapId = 8
+        XCTAssertEqual(RoomHits.choices(song,in:[sibling,song],folder:file.deletingLastPathComponent()),[7:"Hard  #7"])
+        XCTAssertEqual(try Data(contentsOf: hits), Data([0, 0, 6, 66, 0, 0, 12, 140]))
+    }
+
     func testLoginBoundToInitiatingDevice() throws {
         let check = RoomLogin.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
         XCTAssertEqual(check, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
         let pending = RoomLogin.Pending(state: "expected", verifier: "local", expires: Date().addingTimeInterval(60))
         let url = URL(string: "osuwave://oauth/callback?state=expected&code=ok")!
         XCTAssertEqual(try RoomLogin.callback(url, pending: pending), "ok")
+        let longCode = String(repeating: "A", count: 1600) + "+/=%"
+        let returned = URL(string: "osuwave://oauth/callback?state=expected&code=" + String(repeating: "A", count: 1600) + "%2B%2F%3D%25")!
+        XCTAssertEqual(try RoomLogin.callback(returned, pending: pending), longCode)
+        let denied = URL(string: "osuwave://oauth/callback?state=expected&error=denied")!
+        XCTAssertThrowsError(try RoomLogin.callback(denied, pending: pending))
         for value in ["osuwave://oauth/callback?state=wrong&code=test", "osuwave://other/callback?state=expected&code=test",
                       "osuwave://oauth/callback?state=expected&state=expected&code=test"] {
             XCTAssertNil(try RoomLogin.callback(URL(string: value)!, pending: pending))

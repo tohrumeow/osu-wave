@@ -10,6 +10,23 @@ async function load(file,max){
   if(!info.isFile()||info.size>max)throw Error('Invalid size')
   return fs.readFile(file,'utf8')
 }
+// Read only a same-stem LRC alongside an indexed, local recording.
+// Never traverse folders, follow a symlink, or copy its contents to a provider.
+async function companion(audio,duration){
+  try{
+    if(!Number.isFinite(duration)||duration<1||duration>3600)return
+    const url=new URL(audio)
+    if(url.protocol!=='file:'||url.host)return
+    const file=require('node:url').fileURLToPath(url)
+    if(file.startsWith('\\\\'))return
+    const {dir,name,ext}=path.parse(file)
+    if(!name||!/^\.(?:mp3|wav|flac|ogg|opus|m4a|aac|mp4|webm|oga)$/i.test(ext))return
+    const raw=await load(path.join(dir,name+'.lrc'),limit)
+    if(/[\0\uFFFD]/.test(raw))return
+    const data=parse(raw)
+    if(data.synced&&data.lines.some(l=>l.text)&&data.lines.at(-1).at<=duration*1000+2500)return data
+  }catch{ /* absent or unreadable local lyrics do not block online search */ }
+}
 function settings(input){
   return {
     version:variants.includes(input?.version)?input.version:'original',
@@ -36,7 +53,7 @@ function create(dir,pick){
         data.files[key]=text
       }
       for(const [key,taps] of Object.entries(cached.marks||{})){
-        if(!variants.includes(key)&&!/^net-\d{1,16}$/.test(key))continue
+        if(!variants.includes(key)&&!/^net-(?:\d{1,16}|local)$/.test(key))continue
         if(Array.isArray(taps)&&taps.length<=4000&&
           taps.every((p,i)=>Array.isArray(p)&&p.length===2&&Number.isInteger(p[0])&&p[0]>=0&&p[0]<4000&&
             Number.isInteger(p[1])&&p[1]>=0&&p[1]<=86400000&&(!i||p[0]>taps[i-1][0]&&p[1]>taps[i-1][1])))data.marks[key]=taps
@@ -45,7 +62,7 @@ function create(dir,pick){
     if(action==='get')return data
     if(!variants.includes(options?.version))throw Error('Invalid option')
     const version=options.version
-    const online=Number.isSafeInteger(options.remote)&&options.remote>=0
+    const online=options.remote==='local'||Number.isSafeInteger(options.remote)&&options.remote>=0
     const slot=online?'net-'+options.remote:version
     if(action==='import'||action==='paste'){
       let raw=options.text
@@ -92,4 +109,4 @@ function create(dir,pick){
     return pending
   }
 }
-module.exports={create}
+module.exports={create,companion}

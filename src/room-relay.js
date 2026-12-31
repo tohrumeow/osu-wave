@@ -1,6 +1,6 @@
 // Same transport interface as the data-only PeerJS connection. Route by a
 // separate HMAC of the invitation. Never send the invitation or plaintext.
-async function createRelayPeer(host,code,route,Socket=WebSocket){
+async function createRelayPeer(host,code,route,Socket=WebSocket,dedicated=false){
   const text=new TextEncoder(),decode=new TextDecoder()
   const mac=await crypto.subtle.importKey('raw',text.encode(code),{name:'HMAC',hash:'SHA-256'},false,['sign'])
   async function direction(role){
@@ -15,16 +15,17 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
     return {on:(name,fn)=>map.set(name,fn),emit:(name,v)=>map.has(name)&&map.get(name)(v)}
   }
   let socket,channel,retry,closed=false,attempt=0,opened=false,last=0,read=Promise.resolve(),write=Promise.resolve()
-  // Guests repeat join every second. A new host waits continuously for the
-  // first 20 s, then opens short windows until the first authenticated frame.
+  // Dedicated hosts keep a single connection. On serverless routes wait for the
+  // first 5 s, then opens short windows until the first authenticated frame.
   // Never park an established room, including during a network reconnect.
   let waitSince=0,probe,paired=false
-  function park(ws){
+  function park(ws,delay=3000){
     if(closed||!host||paired||channel||ws!==socket||!peer.open)return
     peer.open=false
     socket=null
     ws.close()
-    retry=setTimeout(start,3000)
+    clearTimeout(probe)
+    retry=setTimeout(start,delay)
   }
   const peer={...events(),open:false,connect:()=>connect(''),destroy(){
     closed=true
@@ -36,7 +37,7 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
   }}
   // Signal only inside an approved, encrypted room. No microphone, media
   // tracks or TURN server. Retain the relay until a round trip succeeds.
-  let direct=null,attempted=false
+  let direct=null,attempted=false,rejoinAt=0,retried=false
   function transport(){
     if(direct&&direct.live)return direct.dc
     return socket&&socket.readyState===1?socket:null
@@ -50,19 +51,42 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
     if(d.dc)d.dc.close()
     if(d.pc)d.pc.close()
     if(d.live&&resume&&!closed){
+      // Only retry a route that actually carried traffic. A guest initiates
+      // once, after fallback has settled. Older peers ignore pipe2.
+      if(!retried&&d.conn.open&&channel===d.conn)rejoinAt=performance.now()+12000
       peer.emit('route','retry')
       peer.open=false
       clearTimeout(retry)
       start()
     }
   }
+  // A socket can still answer keepalives while the other endpoint is unreachable.
+  // Refresh only the transport, keeping the approved pair and playback intact.
+  function recover(){
+    if(closed||!paired||!peer.open)return
+    if(direct&&direct.live)return stopDirect(direct)
+    stopDirect(direct,false)
+    // A blackholed connection may never complete the close handshake.
+    // Detach it first so delayed events cannot tear down its replacement.
+    const stale=socket
+    if(!stale)return
+    socket=null
+    peer.open=false
+    peer.emit('route','retry')
+    stale.close()
+    clearTimeout(retry)
+    retry=setTimeout(start,350)
+  }
   function enable(conn){
     if(attempted||!conn.open||channel!==conn||!code.startsWith('ow2-')||typeof RTCPeerConnection!=='function')return
     attempted=true
-    const d=direct={conn,live:false}
+    negotiate(conn,'pipe')
+  }
+  function negotiate(conn,kind){
+    const d=direct={conn,live:false,kind}
     d.fail=()=>stopDirect(d)
     d.timer=setTimeout(d.fail,12000)
-    if(!host)post(conn,'pipe','ready')
+    if(!host)post(conn,kind,'ready')
   }
   function bind(d,dc){
     if(d!==direct||d.dc||dc.label!=='wave-control-v1')return dc.close()
@@ -74,7 +98,7 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
       if(data==='hello'){dc.send('ack');return}
       if(data==='ack'&&!d.live){
         d.live=true
-        last=Date.now()
+        last=performance.now()
         clearTimeout(d.timer)
         clearTimeout(retry)
         peer.open=true
@@ -85,7 +109,7 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
         return
       }
       if(d.live){
-        last=Date.now()
+        last=performance.now()
         read=read.then(()=>incoming(data)).catch(()=>{})
       }
     }
@@ -120,28 +144,45 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
     if(d!==direct)return
     const {type,sdp}=pc.localDescription
     if(text.encode(JSON.stringify(sdp)).length>4800)return d.fail()
-    post(d.conn,'pipe',{type,sdp})
+    post(d.conn,d.kind,{type,sdp})
+  }
+  // The relay accepts 15 packets/s including registration and keepalives.
+  // Reserve headroom and skip superseded playback snapshots while queued.
+  const sent=[]
+  async function pace(){
+    while(!closed&&socket&&transport()===socket){
+      const now=performance.now()
+      while(sent.length&&now-sent[0]>=1050)sent.shift()
+      if(sent.length<11)break
+      await new Promise(resolve=>setTimeout(resolve,Math.ceil(1050-now+sent[0])))
+    }
   }
   function post(conn,kind,data=null){
     if(closed||!peer.open||!transport())return
     const bytes=text.encode(JSON.stringify([conn.local,conn.remote,++conn.out,kind,data]))
+    const update=kind==='data'&&data.type==='sync'&&!!data.frame&&data.frame.seq===0
+    if(update)conn.latest=bytes
     write=write.then(async()=>{
-      if(closed)return
+      if(closed||update&&conn.latest!==bytes)return
       const iv=crypto.getRandomValues(new Uint8Array(12))
       const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv},sendKey,bytes)
+      await pace()
+      if(update&&conn.latest!==bytes)return
       const target=transport()
       if(!target||closed)return
+      if(target===socket)sent.push(performance.now())
       target.send(btoa(String.fromCharCode(...iv,...new Uint8Array(packet))))
     }).catch(()=>{if(direct&&direct.live)stopDirect(direct);else if(socket)socket.close()})
   }
   function connect(remote){
     const conn={...events(),open:true,local:nonce(),remote,in:0,out:0,label:'osu-wave-v1',serialization:'json',
-      enableDirect:()=>enable(conn),
+      enableDirect:()=>enable(conn),recover,
       send:data=>{if(conn.open&&conn.remote)post(conn,'data',data)},
       close(){
         if(!conn.open)return
         if(conn.remote)post(conn,'close')
         conn.open=false
+        rejoinAt=0
         stopDirect(direct)
         if(channel===conn)channel=null
         conn.emit('close')
@@ -171,7 +212,12 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
       c.remote=src
     }
     c.in=n
-    if(kind==='pipe'&&direct&&direct.conn===c&&!direct.live){
+    if(kind==='pipe2'&&host&&data==='ready'&&rejoinAt&&!direct&&!retried){
+      retried=true
+      rejoinAt=0
+      negotiate(c,kind)
+    }
+    if(direct&&kind===direct.kind&&direct.conn===c&&!direct.live){
       const d=direct
       signal(d,data).catch(d.fail)
     }else if(kind==='close')c.close()
@@ -179,23 +225,29 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
   }
   function start(){
     if(closed)return
-    const ws=socket=new Socket('wss://connect.osuwave.app/api/room')
+    const checking=host&&!paired&&!!waitSince
+    const base=dedicated?'wss://rooms.osuwave.app/api/room':'wss://connect.osuwave.app/api/room'
+    const ws=socket=new Socket(base+(checking?'?wait=1':''))
+    let readyAt
     const timeout=setTimeout(()=>{if(ws===socket&&!peer.open)ws.close()},9000)
     ws.onopen=()=>ws.send((host?'h:':'g:')+route)
     ws.onmessage=e=>{
       if(closed||ws!==socket||typeof e.data!=='string'||e.data.length>8192)return
-      last=Date.now()
+      last=performance.now()
       if(e.data==='ready'&&!peer.open){
         clearTimeout(timeout)
         peer.open=true
         attempt=0
         opened=true
-        if(host&&!paired&&code.startsWith('ow2-')){
+        if(!dedicated&&host&&!paired&&code.startsWith('ow2-')){
           if(!waitSince)waitSince=last
-          probe=setTimeout(()=>park(ws),Math.max(1500,20000-(last-waitSince)))
+          readyAt=last
+          probe=setTimeout(()=>park(ws),Math.max(1500,5000-(last-waitSince)))
         }
         peer.emit('route','relay')
         peer.emit('open')
+      }else if(e.data==='idle'&&checking&&peer.open){
+        park(ws,Math.max(3000,4500-(last-readyAt)))
       }else if(e.data!=='ok'&&peer.open){
         read=read.then(()=>incoming(e.data)).catch(()=>{})
       }
@@ -213,13 +265,18 @@ async function createRelayPeer(host,code,route,Socket=WebSocket){
   }
   const beat=setInterval(()=>{
     if(direct&&direct.live){
-      if(Date.now()-last>6500)stopDirect(direct)
+      if(performance.now()-last>6500)stopDirect(direct)
       return
     }
     if(!peer.open||!socket||socket.readyState!==1)return
-    if(Date.now()-last>14000)return socket.close()
+    if(performance.now()-last>14000)return paired?recover():socket.close()
+    if(!host&&rejoinAt&&performance.now()>=rejoinAt&&!retried&&!direct&&channel&&channel.open){
+      retried=true
+      rejoinAt=0
+      negotiate(channel,'pipe2')
+    }
     if(!host&&channel&&channel.open&&!channel.remote)post(channel,'join')
-    else if(Date.now()-last>4500)socket.send('keep')
+    else if(performance.now()-last>4500)socket.send('keep')
   },1000)
   start()
   return peer

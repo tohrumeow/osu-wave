@@ -174,6 +174,7 @@
     <string name="pc_offline">"PCでosu!waveを開いてください。保存済みの曲は再生できます。"</string>
     <string name="pc_guide">"PCでConnect → スマホを接続。初回は同じWi-Fiを使ってください。"</string>
     <string name="pc_qr">"QRコードで接続"</string>
+    <string name="pc_original_audio">可能な場合は元の音源を使う（高速、容量が増える場合あり）</string>
     <string name="pc_saveone">"ダウンロード"</string>
     <string name="pc_empty">"ConnectからPCの音楽やosu!マップを探せます。"</string>
     <string name="pc_failed">"読み込めません。再試行するかosu!を開いてください。"</string>
@@ -334,4 +335,7 @@
     <string name="part_text">テキスト</string>
     <string name="part_mono">モノクロ</string>
     <string name="part_restore">テーマの配置に戻す</string>
+    <string name="batch_result">追加 %1$d · 重複 %2$d · スキップ %3$d</string>
+    <string name="batch_cancelled">キャンセル済み</string>
+    <string name="batch_cancelling">現在のファイルを処理中…</string>
 </resources>

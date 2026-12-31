@@ -22,14 +22,20 @@ public final class Device extends Instrumentation {
     private void captureSettings(Dialog dialog,String name)throws IOException{
         captureWindow(dialog.getWindow(),name);
     }
-    private void captureWindow(android.view.Window window,String name)throws IOException{
+    private void captureWindow(android.view.Window window,String name)throws IOException{captureBoth(window,null,name);}
+    private void captureBoth(android.view.Window window,Dialog panel,String name)throws IOException{
         waitForIdleSync();
         SystemClock.sleep(500);
         android.graphics.Bitmap[] image=new android.graphics.Bitmap[1];
         runOnMainSync(()->{
             android.view.View v=window.getDecorView();
             image[0]=android.graphics.Bitmap.createBitmap(v.getWidth(),v.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
-            v.draw(new android.graphics.Canvas(image[0]));
+            android.graphics.Canvas c=new android.graphics.Canvas(image[0]);
+            v.draw(c);
+            if(panel!=null){
+                android.view.View side=panel.getWindow().getDecorView();
+                c.translate(v.getWidth()-side.getWidth(),0);side.draw(c);
+            }
         });
         try(FileOutputStream file=new FileOutputStream(new File(getTargetContext().getExternalFilesDir(null),name+".jpg"))){
             image[0].compress(android.graphics.Bitmap.CompressFormat.JPEG,96,file);
@@ -44,7 +50,7 @@ public final class Device extends Instrumentation {
         b.recycle();return java.util.Arrays.hashCode(pixels);
     }
     private void capture(String name) throws IOException {
-        if(!name.startsWith("visualizer"))waitForIdleSync();
+        if(!name.startsWith("visualizer")&&!name.equals("v3-winter")&&!name.equals("v3-mix"))waitForIdleSync();
         SystemClock.sleep(850);
         android.graphics.Bitmap image = getUiAutomation().takeScreenshot();
         File file = new File(getTargetContext().getExternalFilesDir(null),name+".jpg");
@@ -185,6 +191,21 @@ public final class Device extends Instrumentation {
 
     private void checkGraphite(Home h,Library app)throws IOException{
         captureWindow(h.getWindow(),"graphite-library");
+        if(outline&&h.tablet!=null){
+            runOnMainSync(()->{
+                android.view.View v=h.getWindow().getDecorView();
+                if(v.findViewWithTag("homeTab3").getWidth()<=0)throw new AssertionError("Profile tab");
+                for(String id:new String[]{"snowEffect","stringLights"}){
+                    android.view.View b=v.findViewWithTag(id);
+                    boolean old=b.isSelected();b.performClick();if(b.isSelected()==old)throw new AssertionError(id);
+                }
+            });
+            captureWindow(h.getWindow(),"winter-tablet");
+            runOnMainSync(()->{
+                android.view.View v=h.getWindow().getDecorView();
+                v.findViewWithTag("snowEffect").performClick();v.findViewWithTag("stringLights").performClick();
+            });
+        }
         Dialog[] dialogs=new Dialog[2];
         waitForIdleSync();
         runOnMainSync(()->{
@@ -218,13 +239,51 @@ public final class Device extends Instrumentation {
             if(scroll.isVerticalScrollBarEnabled()||scroll.canScrollVertically(1))throw new AssertionError("Connect does not fit");
             dialogs[0].dismiss();h.sleeve.expand();
         });
-        if(h.tablet==null)captureSettings(h.sleeve.dialog,"graphite-player");
+        if(h.tablet==null){
+            captureSettings(h.sleeve.dialog,"graphite-player");
+            if(outline){
+                android.widget.ListView[] choices={null};
+                Maps.Track current=app.player.track;
+                int set=MapArt.set(current);
+                java.util.Set<Integer> originals=new java.util.LinkedHashSet<>(current.ids.get(set));
+                File cache=new File(h.getCacheDir(),"osu-meta-"+set);
+                boolean online=h.getSharedPreferences("wave",0).getBoolean("onlineArt",true);
+                try{
+                    org.json.JSONArray variants=new org.json.JSONArray();
+                    String[] levels={"Hard","Insane","Expert","Extra"};
+                    int[] ids={MapArt.map(current),930001,930002,930003};
+                    for(int i=0;i<4;i++){
+                        variants.put(new org.json.JSONObject().put("id",ids[i]).put("version",levels[i]).put("difficulty_rating",3.42+i).put("bpm",150));
+                        current.add(set,ids[i]);
+                    }
+                    java.nio.file.Files.write(cache.toPath(),variants.toString().getBytes("UTF-8"));
+                }catch(org.json.JSONException impossible){throw new AssertionError(impossible);}
+                h.getSharedPreferences("wave",0).edit().putBoolean("onlineArt",true).apply();
+                runOnMainSync(()->{
+                    if(app.player.playing)app.player.toggle();
+                    choices[0]=h.sleeve.difficulties(app.player);
+                });
+                waitForIdleSync();
+                if(choices[0]==null||!choices[0].isShown()||choices[0].getCount()<2)throw new AssertionError("Missing chart dropdown");
+                until("4 difficulties",()->choices[0].getCount()>=5&&choices[0].getAdapter().getItem(1).toString().contains("Insane"));
+                capture("graphite-difficulty");
+                runOnMainSync(()->{
+                    choices[0].performItemClick(choices[0].getChildAt(1),1,1);
+                    if(current.chosenMap!=930001||!current.chartLabel.contains("Insane")||!h.sleeve.dialog.isShowing())throw new AssertionError("Chart choice left the player");
+                    h.getSharedPreferences("wave",0).edit().putBoolean("onlineArt",online).apply();
+                    current.ids.get(set).retainAll(originals);current.chartLabel=null;current.chosenMap=0;
+                });
+            }
+        }
         runOnMainSync(()->{
             if(h.tablet!=null){
                 if(h.sleeve.dialog!=null)throw new AssertionError("Unexpected phone player on tablet");
                 android.view.ViewGroup deck=h.tablet.findViewWithTag("tablet-deck");
                 android.view.View jacket=deck.getChildAt(1);
-                if(!deck.getChildAt(0).isShown()||jacket.getWidth()!=jacket.getHeight()||jacket.getRight()>=deck.getWidth())
+                if(deck.getChildAt(0).isShown()||jacket.getWidth()!=jacket.getHeight()||Math.abs(jacket.getLeft()*2+jacket.getWidth()-deck.getWidth())>2)
+                    throw new AssertionError("Default cover alignment");
+                jacket.performClick();
+                if(!deck.getChildAt(0).isShown())
                     throw new AssertionError("Expected separate square jacket and visible record");
             }else{
                 android.view.View root=h.sleeve.dialog.getWindow().getDecorView();
@@ -236,13 +295,38 @@ public final class Device extends Instrumentation {
                     y=pos[1];
                 }
             }
+            if(outline&&h.tablet==null){
+                android.view.ViewGroup deck=h.sleeve.dialog.getWindow().getDecorView().findViewWithTag("cover-column");
+                deck.getChildAt(1).performClick();
+            }
+        });
+        if(outline){
+            SystemClock.sleep(880);
+            captureWindow(h.tablet==null?h.sleeve.dialog.getWindow():h.getWindow(),"desktop-record");
+        }
+        runOnMainSync(()->{
+            if(outline&&app.player.playing)app.player.toggle();
             dialogs[1]=h.sleeve.speedSheet(app.player);
-            dialogs[1].getWindow().getDecorView().findViewWithTag("Nightcore").performClick();
+            dialogs[1].getWindow().getDecorView().findViewWithTag(outline?"Double Time":"Nightcore").performClick();
         });
         captureSettings(dialogs[1],"graphite-mods");
         runOnMainSync(()->{
-            if(!dialogs[1].getWindow().getDecorView().findViewWithTag("Nightcore").isSelected())throw new AssertionError("Preset selection");
+            if(!dialogs[1].getWindow().getDecorView().findViewWithTag(outline?"Double Time":"Nightcore").isSelected())throw new AssertionError("Preset selection");
+            if(outline){
+                android.view.View v=dialogs[1].getWindow().getDecorView();
+                android.widget.Switch remember=v.findViewWithTag("rememberRate");
+                int[] pos=new int[2];remember.getLocationInWindow(pos);
+                if(v.getHeight()>=Home.dp(h,h.tablet==null?860:650)
+                    &&(pos[1]+remember.getHeight()>v.getHeight()||v.getHeight()-pos[1]-remember.getHeight()>Home.dp(h,90)))
+                    throw new AssertionError("Mods footer outside usable area "+pos[1]+"+"+remember.getHeight()+" / "+v.getHeight());
+                remember.performClick();v.findViewWithTag("Half Time").performClick();
+                if(h.getSharedPreferences("trackOptions",0).getFloat("rate/"+app.player.track.file,0)!=.75f)
+                    throw new AssertionError("Per-track mod did not follow preset");
+                remember.performClick();
+            }
             dialogs[1].dismiss();app.player.rate(1);dialogs[1]=h.sleeve.mixerSheet(app.player);
+            android.view.View bass=dialogs[1].getWindow().getDecorView().findViewWithTag("eq1");
+            if(outline&&bass!=null)bass.performClick();
         });
         captureSettings(dialogs[1],"graphite-mixer");
         runOnMainSync(()->{
@@ -251,12 +335,161 @@ public final class Device extends Instrumentation {
     }
     private boolean catalogCheck,islandCheck;
     private boolean verifyUpgrade,screensOnly,absolute,showUpdate,roomOnly;
+    // Test APK only. The caller supplies a one-use localhost invitation over
+    // adb reverse. Use an empty disposable profile, never a user's library.
+    private String transfer;
+    private boolean pull;
+    private String pullMode;
+    private void pullCheck(Context context,Bundle result)throws Exception{
+        Home home=(Home)startActivitySync(new Intent(context,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Library app=(Library)home.getApplication();
+        until("open player",()->!app.busy&&app.visible);
+        if((!"verify".equals(pullMode)&&!app.tracks.isEmpty())||!transfer.startsWith("osuwave://connect/127.0.0.1/"))
+            throw new AssertionError("Expected disposable receiver");
+        ConnectLink link=new ConnectLink(transfer,true);
+        link.pair("123456");
+        org.json.JSONObject catalog=new org.json.JSONObject(new String(link.read("/list",32*1048576),"UTF-8"));
+        org.json.JSONArray songs=catalog.getJSONArray("songs");
+        java.util.ArrayList<WaveConnect.Item> rows=new java.util.ArrayList<>();
+        for(int i=0;i<songs.length();i++)rows.add(new WaveConnect.Item(songs.getJSONObject(i)));
+        int count=rows.size();
+        if("verify".equals(pullMode)){
+            if(app.tracks.size()!=count)throw new AssertionError("Persistent track count "+app.tracks.size());
+            File audio=context.getDir("music",Context.MODE_PRIVATE);
+            java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+            for(WaveConnect.Item song:rows){
+                Maps.Track saved=app.index.recording(song.stream);
+                if(saved==null||!saved.ids.containsKey(song.id)||!saved.ids.get(song.id).contains(song.id)
+                    ||!new File(audio,saved.file).isFile())throw new AssertionError("Missing song "+song.id);
+                digest.update(saved.file.getBytes("UTF-8"));
+            }
+            StringBuilder hash=new StringBuilder();
+            for(byte b:digest.digest())hash.append(Integer.toHexString((b&255)+256).substring(1));
+            android.media.MediaPlayer player=new android.media.MediaPlayer();
+            try{
+                player.setDataSource(new File(audio,app.index.recording(rows.get(0).stream).file).getAbsolutePath());
+                player.prepare();
+                if(player.getDuration()<2000)throw new AssertionError("Audio unavailable");
+            }finally{player.release();}
+            runOnMainSync(()->{
+                WaveConnect pc=new WaveConnect(home,app);
+                if(pc.download(rows)!=null||app.busy)throw new AssertionError("Repeat started a duplicate import");
+            });
+            result.putString("result","VERIFY_OK tracks="+count+" signature="+hash);
+            return;
+        }
+        long start=SystemClock.elapsedRealtime();
+        link.originals=catalog.optBoolean("originals");
+        if("ui".equals(pullMode)||"uiAAC".equals(pullMode)){
+            WaveDialog[] dialog=new WaveDialog[1];
+            runOnMainSync(()->{
+                WaveConnect pc=new WaveConnect(home,app);
+                try{
+                    java.lang.reflect.Field field=WaveConnect.class.getDeclaredField("link");
+                    field.setAccessible(true);
+                    field.set(pc,link);
+                }catch(Exception e){throw new AssertionError(e);}
+                dialog[0]=pc.download(rows);
+            });
+            if(dialog[0]==null)throw new AssertionError("Missing import confirmation");
+            captureWindow(dialog[0].getWindow(),"pull-dialog");
+            runOnMainSync(()->{
+                android.widget.Switch original=dialog[0].getWindow().getDecorView().findViewWithTag("original-audio");
+                if(original==null||!original.isShown()||!original.isChecked()||original.getWidth()<=0||
+                   original.getLayout().getEllipsisCount(original.getLineCount()-1)!=0)
+                    throw new AssertionError("Original audio option unavailable");
+                if("uiAAC".equals(pullMode))original.performClick();
+                dialog[0].getButton(WaveDialog.BUTTON_POSITIVE).performClick();
+            });
+            waitForIdleSync();
+        }else runOnMainSync(()->app.fromPC(link,rows,!"aac".equals(pullMode),!"serial".equals(pullMode)));
+        boolean[] busy={true};
+        long first=-1;
+        File musicDir=context.getDir("music",Context.MODE_PRIVATE);
+        for(int i=0;i<15000&&busy[0];i++){
+            SystemClock.sleep(100);
+            runOnMainSync(()->busy[0]=app.busy);
+            if(first<0&&musicDir.list().length>0)first=SystemClock.elapsedRealtime()-start;
+        }
+        long ms=SystemClock.elapsedRealtime()-start;
+        if(busy[0]||app.tracks.size()!=count)
+            throw new AssertionError("Expected "+count+" tracks, got "+app.tracks.size()+" "+app.status);
+        File audio=context.getDir("music",Context.MODE_PRIVATE);
+        long bytes=0;
+        for(WaveConnect.Item song:rows){
+            Maps.Track t=app.index.recording(song.stream);
+            if(t==null||t.ids.isEmpty())throw new AssertionError("Missing map "+song.id);
+            File f=new File(audio,t.file);
+            if(f.length()<44)throw new AssertionError("Missing audio");
+            bytes+=f.length();
+        }
+        String[] tmp=context.getCacheDir().list((dir,name)->name.matches("(inbox|wave)-[0-9]+[.]zip"));
+        if(tmp==null||tmp.length!=0)throw new AssertionError("Archive left behind");
+        result.putString("result","PULL_OK tracks="+count+" bytes="+bytes+" first="+first+" ms="+ms);
+    }
+    private void transferCheck(Context context,Bundle result)throws Exception{
+        Home home=(Home)startActivitySync(new Intent(context,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Library app=(Library)home.getApplication();
+        until("open player",()->!app.busy&&app.visible);
+        if(!app.tracks.isEmpty()||!transfer.startsWith("osuwave://connect/127.0.0.1/"))
+            throw new AssertionError("Expected disposable receiver");
+        ConnectLink link=new ConnectLink(transfer,true);
+        link.pair("123456");
+        org.json.JSONObject offer=null;
+        for(int i=0;i<240;i++){
+            offer=new org.json.JSONObject(new String(link.read("/inbox",512*1024),"UTF-8"));
+            if(offer.has("sizes"))break;
+            SystemClock.sleep(250);
+        }
+        org.json.JSONArray parts=offer.getJSONArray("sizes");
+        int count=offer.getInt("tracks");
+        int[] sizes=new int[parts.length()];
+        long total=0;
+        for(int i=0;i<sizes.length;i++){
+            sizes[i]=parts.getInt(i);
+            if(sizes[i]<=0||sizes[i]>200*1048576)throw new AssertionError("Part size");
+            total+=sizes[i];
+        }
+        String id=offer.getString("id");
+        if(!id.matches("[0-9a-f]{24}"))throw new AssertionError("ID");
+        long start=SystemClock.elapsedRealtime();
+        runOnMainSync(()->app.receiveTransfer(link,"/inbox/"+id,sizes));
+        boolean[] busy={true};
+        for(int i=0;i<2400&&busy[0];i++){
+            SystemClock.sleep(125);
+            runOnMainSync(()->busy[0]=app.busy);
+        }
+        if(busy[0]||app.tracks.size()!=count)
+            throw new AssertionError("Expected "+count+" tracks, got "+app.tracks.size()+" "+app.status);
+        File audio=context.getDir("music",Context.MODE_PRIVATE);
+        long bytes=0;
+        for(Maps.Track t:app.tracks.values()){
+            File f=new File(audio,t.file);
+            if(f.length()<44||t.ids.isEmpty())throw new AssertionError("Missing audio or map");
+            bytes+=f.length();
+        }
+        String[] tmp=context.getCacheDir().list((dir,name)->name.matches("(inbox|wave)-[0-9]+[.]zip"));
+        if(tmp==null||tmp.length!=0)throw new AssertionError("Archive left behind");
+        result.putString("result","TRANSFER_OK tracks="+count+" bytes="+bytes+" parts="+sizes.length+
+            " wire="+total+" ms="+(SystemClock.elapsedRealtime()-start));
+    }
+    private String playlistLink;
+    private boolean outline,fix4,fix5,seasonCheck,seedUpgrade;
     @Override public void onCreate(Bundle b) {
+        transfer=b==null?null:b.getString("transfer");
+        pull=b!=null&&"yes".equals(b.getString("pull"));
+        pullMode=b==null?null:b.getString("pullMode");
+        fix4=b!=null&&"yes".equals(b.getString("fix4"));
+        seasonCheck=b!=null&&"yes".equals(b.getString("season"));
+        outline=b!=null&&"yes".equals(b.getString("outline"));
+        fix5=outline||seasonCheck||b!=null&&"yes".equals(b.getString("fix5"));
         super.onCreate(b);
         catalogCheck=b!=null&&"yes".equals(b.getString("catalog"));
         islandCheck=b!=null&&"yes".equals(b.getString("island"));
         fastArt=b!=null&&"yes".equals(b.getString("fastArt"));
         coverCheck=b!=null&&"yes".equals(b.getString("cover"));
+        playlistLink=b==null?null:b.getString("linked");
+        gridCheck=b!=null&&"yes".equals(b.getString("grid"));
         playlistCheck=b!=null&&"yes".equals(b.getString("playlist"));
         roomOnly=b!=null&&"only".equals(b.getString("room"));
         screensOnly=b!=null&&"yes".equals(b.getString("screens"));
@@ -269,6 +502,7 @@ public final class Device extends Instrumentation {
             absolute="yes".equals(b.getString("absolute"));
             if(absolute){titles[0]="absolute";artists[0]="nuphory";}
         }
+        seedUpgrade=b!=null&&"yes".equals(b.getString("seedUpgrade"));
         verifyUpgrade=b!=null && "yes".equals(b.getString("verifyUpgrade"));
         start();
     }
@@ -280,8 +514,21 @@ public final class Device extends Instrumentation {
         if(!"Night Drive".equals(app.lists.get(app.selected)) || app.rows.size()!=titles.length ||
            app.tracks.size()!=titles.length-1)throw new AssertionError("Lost playlist or library");
         Maps.Track first=app.index.match(app.rows.get(0));
-        if(!app.liked(first)||app.liked(app.index.match(app.rows.get(1))))throw new AssertionError("Lost favorites");
+        Maps.Track second=app.index.match(app.rows.get(1));
+        if(first==null||second==null)throw new AssertionError("Playlist references did not resolve");
+        if(!app.liked(first)||app.liked(second)){
+            SharedPreferences likes=app.getSharedPreferences("favorites",0);
+            throw new AssertionError("Lost favorites, first="+app.liked(first)+", second="+app.liked(second)+
+                ", saved count="+likes.getStringSet("files",java.util.Collections.emptySet()).size()+
+                ", first has loop="+app.getSharedPreferences("trackOptions",0).contains("a/"+first.file));
+        }
         if(!"ru".equals(app.getSharedPreferences("wave",0).getString("language","")))throw new AssertionError("Lost language");
+        if(context.getPackageName().endsWith(".migratev")){
+            SharedPreferences mods=app.getSharedPreferences("trackOptions",0);
+            if(!"pekora".equals(app.getSharedPreferences("wave",0).getString("seekMarker",""))||
+               mods.getInt("a/"+first.file,0)!=2000||mods.getInt("b/"+first.file,0)!=5000||
+               mods.getFloat("rate/"+first.file,0)!=1.5f)throw new AssertionError("Lost saved loop, speed or marker");
+        }
         for(Maps.Track track:app.tracks.values()){
             if(new File(app.getDir("music",0),track.file).length()==0)throw new AssertionError("Lost audio");
         }
@@ -324,15 +571,42 @@ public final class Device extends Instrumentation {
 
     // Sample only this app process, not the emulator, OS media stack or WebView renderer.
     // The smoke APK uses the same WAV files for both displays and both overlay states.
+    // Count actual redraws of the overlay. A busy player can draw while snow is frozen.
+    private static final class SnowFrames extends android.graphics.drawable.ColorDrawable {
+        long last, gap;
+        int frames;
+        SnowFrames(){super(android.graphics.Color.TRANSPARENT);last=SystemClock.elapsedRealtime();}
+        void mark(){
+            long now=SystemClock.elapsedRealtime();
+            gap=Math.max(gap,now-last);last=now;
+        }
+        @Override public void draw(android.graphics.Canvas canvas){mark();frames++;}
+    }
+
     private void sample(Library app, String name, Bundle result) {
         SystemClock.sleep(1200);
         int[] positions=new int[2];
-        runOnMainSync(()->positions[0]=app.player.position());
+        SnowFrames[] snow=new SnowFrames[1];
+        runOnMainSync(()->{
+            positions[0]=app.player.position();
+            if(seasonCheck&&name.equals("snow")){
+                android.view.View layer=app.home.getWindow().getDecorView().findViewWithTag("season");
+                snow[0]=new SnowFrames();layer.setForeground(snow[0]);
+            }
+        });
         long start=SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
         SystemClock.sleep(8000);
         long used=android.os.Process.getElapsedCpuTime()-cpu, elapsed=SystemClock.elapsedRealtime()-start;
         long pss=Debug.getPss();
-        runOnMainSync(()->positions[1]=app.player.position());
+        runOnMainSync(()->{
+            positions[1]=app.player.position();
+            if(snow[0]!=null){
+                snow[0].mark();
+                result.putString("wave_frames","draws="+snow[0].frames+" maxGapMs="+snow[0].gap);
+            }
+        });
+        if(snow[0]!=null&&(snow[0].frames<60||snow[0].gap>600))
+            throw new AssertionError("Snow stopped "+result.getString("wave_frames"));
         int advanced=positions[1]-positions[0];
         if(advanced<elapsed-1000 || advanced>elapsed+1000)throw new AssertionError(name+" clock "+advanced);
         result.putString("wave_"+name,"cpuMs="+used+" wallMs="+elapsed+" pssKiB="+pss+" playedMs="+advanced);
@@ -381,6 +655,11 @@ public final class Device extends Instrumentation {
                 zip.putNextEntry(new ZipEntry(i+".osu"));
                 zip.write(("[General]\nMode: "+(i%4)+"\nAudioFilename: "+i+".wav\n[Metadata]\nTitle: "+titles[i]+
                     "\nArtist: "+artists[i]+"\nBeatmapSetID: "+(73+i)+"\nBeatmapID: "+(74+i)+"\nVersion: Hard\n[TimingPoints]\n0,400,4,0,0,100,1,0\n[Events]\n0,0,\""+image+"\",0,0").getBytes("UTF-8"));
+                if(fix5&&!seasonCheck){
+                    StringBuilder events=new StringBuilder("\n[HitObjects]\n");
+                    for(int t=0;t<30000;t+=120)events.append("0,0,").append(t).append(",1,2\n");
+                    zip.write(events.toString().getBytes("UTF-8"));
+                }
                 zip.putNextEntry(new ZipEntry(i+".wav"));
                 if(gallery){
                     wav.position(44);
@@ -488,6 +767,23 @@ public final class Device extends Instrumentation {
             web[0].loadUrl("file:///android_asset/room.html");
         });
         until("Android transport loaded",()->result[0]!=null);
+        if(roomOnly){
+            java.lang.reflect.Field profile=Room.class.getDeclaredField("account"),panel=Room.class.getDeclaredField("friends");
+            profile.setAccessible(true);panel.setAccessible(true);
+            java.lang.reflect.Method open=Room.class.getDeclaredMethod("openFriends"),close=Room.class.getDeclaredMethod("closeFriends");
+            open.setAccessible(true);close.setAccessible(true);
+            String[] friends={null};
+            runOnMainSync(()->{try{
+                profile.set(room[0],new org.json.JSONObject().put("id",21).put("username","HostTest"));
+                open.invoke(room[0]);
+            }catch(Exception e){throw new AssertionError(e);}});
+            until("mobile friend picker loaded",()->{
+                try{((android.webkit.WebView)panel.get(room[0])).evaluateJavascript("typeof init==='function'&&owner===21&&!el('login').hidden&&!!crypto.subtle&&document.documentElement.scrollWidth<=innerWidth",s->friends[0]=s);}
+                catch(Exception e){throw new AssertionError(e);}
+                return "true".equals(friends[0]);
+            });
+            runOnMainSync(()->{try{close.invoke(room[0]);}catch(Exception e){throw new AssertionError(e);}});
+        }
         if(!"true".equals(result[0]))throw new AssertionError("Android WebView / Web Crypto: "+result[0]);
         Maps.Track track=app.index.match(app.rows.get(0));
         org.json.JSONObject song=new org.json.JSONObject().put("title",track.title).put("artist",track.artist).put("setId",73);
@@ -524,6 +820,21 @@ public final class Device extends Instrumentation {
         until("room decoder",()->room[0].position()>=0);
         runOnMainSync(event);
         until("room playback position",()->room[0].playing()&&room[0].position()>=5000);
+        if(roomOnly){
+            java.io.File file=new java.io.File(app.getDir("music",0),track.file+".hits-704");
+            try(java.io.DataOutputStream out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+                for(int ms=0;ms<30000;ms+=120)out.writeInt(ms<<4|2);
+            }
+            java.lang.reflect.Field enabled=Room.class.getDeclaredField("hitsEnabled"),hits=Room.class.getDeclaredField("hits"),stream=RoomHits.class.getDeclaredField("lastStream");
+            enabled.setAccessible(true);hits.setAccessible(true);stream.setAccessible(true);
+            value.getJSONObject("now").put("hitMapId",704);
+            enabled.setBoolean(room[0],true);
+            runOnMainSync(event);
+            until("room hitsound stream",()->{
+                try{return stream.getInt(hits.get(room[0]))>0;}catch(Exception e){throw new AssertionError(e);}
+            });
+            android.util.Log.i("WaveRoom","PASS Fix 5 · friend picker and hitsound stream");
+        }
         value.getJSONObject("now").put("playing",false).put("time",10);
         runOnMainSync(event);
         until("room pause and seek",()->!room[0].playing()&&Math.abs(room[0].position()-10000)<250);
@@ -551,6 +862,30 @@ public final class Device extends Instrumentation {
         until("live guest",()->app.player.playing&&room[0].playing());
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
         until("back keeps room",()->app.visible&&app.home.hasWindowFocus()&&app.activeRoom==room[0]);
+        if(roomOnly){
+            if(app.home.tablet==null){
+                runOnMainSync(()->((android.view.View)field(app.home,"top")).performClick());
+                until("mini opens player inside the room",()->app.home.sleeve.dialog!=null&&app.home.sleeve.dialog.isShowing()&&app.activeRoom==room[0]);
+                runOnMainSync(()->app.home.sleeve.dialog.dismiss());
+                until("back from player",()->app.home.hasWindowFocus()&&app.activeRoom==room[0]);
+            }
+            int set=MapArt.set(second),map=MapArt.map(second);
+            runOnMainSync(()->{
+                android.widget.ListView list=app.home.findViewById(android.R.id.list);
+                android.view.View button=((android.view.ViewGroup)list.getChildAt(1)).getChildAt(7);
+                if(!button.isShown())throw new AssertionError("Room queue button hidden");
+                button.performClick();
+            });
+            until("guest queue",()->{
+                web[0].evaluateJavascript("window.queued",v->result[0]=v);
+                return ("["+set+","+map+"]").equals(result[0]);
+            });
+            if(!app.player.track.file.equals(track.file))throw new AssertionError("enqueue interrupted current track");
+            runOnMainSync(()->web[0].evaluateJavascript("window.disableQueue()",null));
+            java.lang.reflect.Field field=Room.class.getDeclaredField("guestQueue");
+            field.setAccessible(true);
+            until("queue revoked",()->{try{return !field.getBoolean(room[0]);}catch(Exception e){throw new AssertionError(e);}});
+        }
         runOnMainSync(()->{
             android.widget.ListView list=app.home.findViewById(android.R.id.list);
             list.performItemClick(list.getChildAt(1),1,1);
@@ -590,11 +925,262 @@ public final class Device extends Instrumentation {
         runOnMainSync(()->{room[0].destroy();app.home.room=null;});
         until("guest service stopped",()->app.player==null&&app.activeRoom==null);
     }
-    private boolean playlistCheck,coverCheck,fastArt;
+    private boolean playlistCheck,coverCheck,fastArt,gridCheck;
+    private static Object field(Object o,String name){
+        try{
+            java.lang.reflect.Field f=o.getClass().getDeclaredField(name);f.setAccessible(true);
+            return f.get(o);
+        }catch(Exception e){throw new AssertionError(e);}
+    }
+    private boolean hasWave(Object lane){
+        byte[] bins=(byte[])field(lane,"bins");
+        if(bins!=null&&bins.length==Peaks.COUNT)for(byte b:bins)if(b!=0)return true;
+        return false;
+    }
+    private void checkLinked(Home h,Library app)throws Exception{
+        int owner=987654321;
+        h.getSharedPreferences("osu-login",0).edit().putInt("id",owner).putString("name","Aster").apply();
+        File art=new File(h.getCacheDir(),"avatar-"+owner+".jpg");
+        try(InputStream image=h.getAssets().open("art.jpg");OutputStream output=new FileOutputStream(art)){Maps.copy(image,output,Maps.MB);}
+        ConnectLink client=new ConnectLink(playlistLink,true);
+        client.token=new String(client.read("/pair/123456",64),"UTF-8");
+        PairedPC.remember(h,client,new org.json.JSONObject(new String(client.read("/binding",1024),"UTF-8")),owner);
+        WaveConnect[] connections={null};
+        runOnMainSync(()->connections[0]=new WaveConnect(h,app));
+        WaveConnect pc=connections[0];
+        java.lang.reflect.Field connection=WaveConnect.class.getDeclaredField("link");
+        connection.setAccessible(true);connection.set(pc,client);
+        java.lang.reflect.Method method=WaveConnect.class.getDeclaredMethod("readCatalog",ConnectLink.class,boolean.class,boolean.class);
+        method.setAccessible(true);method.invoke(pc,client,false,true);
+        until("paired",()->app.connectedPC==pc&&pc.playlistSync);
+        runOnMainSync(()->{
+            h.refresh();
+            if(h.tablet!=null&&!h.getWindow().getDecorView().findViewWithTag("tabletConnection").isActivated())throw new AssertionError("no Connect indicator");
+        });
+        captureWindow(h.getWindow(),"connected-library");
+        if(!pc.favoriteSync)throw new AssertionError("no favorites capability");
+        for(boolean like:new boolean[]{true,false}){
+            runOnMainSync(()->app.toggleHeart(pc.item(1).stream));
+            until("favorite sync",()->((java.util.Set<?>)field(pc,"hearts")).contains(1)==like&&((java.util.Map<?,?>)field(pc,"favoriteQueue")).isEmpty());
+            if(app.getSharedPreferences("favorites",0).getStringSet("paired/"+client.fingerprint,java.util.Collections.emptySet()).contains(pc.item(1).stream.file)!=like)
+                throw new AssertionError("last favorite acknowledgement");
+        }
+        java.lang.reflect.Method open=Home.class.getDeclaredMethod("chooseList");open.setAccessible(true);
+        runOnMainSync(()->{try{open.invoke(h);}catch(Exception e){throw new AssertionError(e);}});
+        PlaylistGrid gallery=(PlaylistGrid)field(h,"gallery");
+        android.widget.TextView[] tabs=(android.widget.TextView[])field(gallery,"tabs");
+        android.widget.GridView grid=(android.widget.GridView)field(gallery,"grid");
+        LinkedPlaylists linked=(LinkedPlaylists)field(gallery,"linked");
+        runOnMainSync(()->tabs[1].performClick());
+        until("index",()->linked.lists!=null&&grid.getChildCount()>0);
+        runOnMainSync(()->grid.getChildAt(0).performClick());
+        until("sheet",()->linked.current((PlaylistGrid.DesktopList)field(gallery,"detail")));
+        runOnMainSync(()->linked.send(linked.lists.get(0),"rename",j->j.put("to","Nights")));
+        until("rename",()->linked.lists.get(0).name.equals("Nights"));
+        runOnMainSync(()->linked.send(linked.lists.get(0),"tracks",j->j.put("add",new org.json.JSONArray("[3]")).put("remove",new org.json.JSONArray("[1]"))));
+        until("membership",()->linked.lists.get(0).members.get(1).id==3);
+        runOnMainSync(()->linked.cover(linked.lists.get(0),android.net.Uri.fromFile(art)));
+        until("uploaded",()->!linked.lists.get(0).art.isEmpty());
+        until("PC edit",()->linked.lists.get(0).name.equals("Midnight")&&linked.lists.get(0).members.size()==3);
+        PlaylistGrid.DesktopList detail=(PlaylistGrid.DesktopList)field(gallery,"detail");
+        if(detail!=linked.lists.get(0)||detail.members.get(2).id!=4)throw new AssertionError("detail not refreshed");
+        captureWindow(gallery.getWindow(),"linked-detail");
+        runOnMainSync(gallery::onBackPressed);
+        captureWindow(gallery.getWindow(),"linked-gallery");
+        runOnMainSync(gallery::dismiss);
+        Dialog[] profile={null};
+        runOnMainSync(()->profile[0]=ProfilePage.open(h,"Aster",owner,v->{}));
+        until("profile data",()->textVisible(profile[0].getWindow().getDecorView(),"1:02"));
+        SystemClock.sleep(480);
+        captureSettings(profile[0],"linked-profile");
+        if(profile[0].getWindow().getDecorView().findViewWithTag("profileGear").isShown())throw new AssertionError("Guest has profile controls");
+        if(AccountSummary.publicInfo("<div data-initial-data=\"{&quot;user&quot;:{&quot;id&quot;:12}}\">",12)==null)throw new AssertionError("user data");
+        if(AccountSummary.publicInfo("<div data-initial-data=\"{&quot;user&quot;:{&quot;id&quot;:12}}\">",11)!=null)throw new AssertionError("other owner");
+        android.content.SharedPreferences pref=h.getSharedPreferences("recap-"+owner,0);
+        org.json.JSONObject same=new org.json.JSONObject().put("plays",pref.getLong("pcPlays",-2))
+            .put("seconds",pref.getLong("pcSeconds",-2)).put("tracks",99999);
+        AccountSummary.align(pref,null,same);
+        if(same.getInt("tracks")==99999)throw new AssertionError("same desktop counts");
+        same.put("plays",same.getLong("plays")+1).put("tracks",99999);
+        AccountSummary.align(pref,null,same);
+        if(same.getInt("tracks")!=99999)throw new AssertionError("stale desktop counts");
+        android.graphics.Bitmap cover=android.graphics.BitmapFactory.decodeFile(art.getAbsolutePath());
+        runOnMainSync(()->{
+            android.view.View v=profile[0].getWindow().getDecorView();
+            android.view.ViewGroup body=v.findViewWithTag("waveProfile");
+            android.view.ViewGroup card=(android.view.ViewGroup)body.getChildAt(1);
+            ((android.widget.ImageView)card.getChildAt(0)).setImageBitmap(cover);
+            ProfileStyle.apply(v.findViewWithTag("profileFrame"),v.findViewWithTag("profileName"),"valentine","rose");
+            v.findViewWithTag("profileGear").setVisibility(android.view.View.VISIBLE);
+            v.findViewWithTag("profileSupporter").setVisibility(android.view.View.VISIBLE);
+        });
+        waitForIdleSync();
+        captureSettings(profile[0],"linked-supporter");
+        Dialog[] editor={null};int[] saves={0};
+        h.getSharedPreferences("wave",0).edit().putBoolean("stringLights",true).apply();
+        runOnMainSync(()->editor[0]=ProfileStyle.editor(h,new org.json.JSONObject(),(values,done)->{
+            if(!values[0].equals("orbit")||!values[1].equals("rose"))throw new AssertionError("draft");
+            done.accept(++saves[0]==1?"retry":null);
+        }));
+        waitForIdleSync();
+        runOnMainSync(()->{
+            android.view.View v=editor[0].getWindow().getDecorView();
+            android.widget.GridView frameGrid=v.findViewWithTag("styleGrid");
+            frameGrid.performItemClick(frameGrid.getChildAt(1),1,1);
+            v.findViewWithTag("glow-rose").performClick();
+        });
+        captureSettings(editor[0],"profile-editor");
+        runOnMainSync(()->{
+            android.view.View save=editor[0].getWindow().getDecorView().findViewWithTag("applyStyle");
+            save.performClick();if(!editor[0].isShowing())throw new AssertionError("lost draft");save.performClick();
+        });
+        if(saves[0]!=2||editor[0].isShowing())throw new AssertionError("retry failed");
+        for(boolean write:new boolean[]{true,false}){
+            javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL(client.origin+"/style-test").openConnection(java.net.Proxy.NO_PROXY);
+            c.setSSLSocketFactory(client.factory);
+            org.json.JSONObject data=ProfileStyle.exchange(c,"fixture",write);
+            if(!data.getString("frame").equals("orbit"))throw new AssertionError("profile response");
+        }
+        runOnMainSync(profile[0]::dismiss);
+    }
+    private boolean textVisible(android.view.View view,String text){
+        if(view instanceof android.widget.TextView&&text.contentEquals(((android.widget.TextView)view).getText()))return true;
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup root=(android.view.ViewGroup)view;
+            for(int i=0;i<root.getChildCount();i++)if(textVisible(root.getChildAt(i),text))return true;
+        }
+        return false;
+    }
+    private void checkGrid(Home home,Library app)throws Exception{
+        byte[] zip=fixture();
+        org.json.JSONArray songs=new org.json.JSONArray(),ids=new org.json.JSONArray();
+        for(int i=0;i<6;i++){
+            songs.put(new org.json.JSONObject().put("title",titles[i]).put("artist",artists[i])
+                .put("id",i+1).put("bytes",zip.length).put("length",zip.length).put("setId",73+i).put("mapId",74+i));
+            ids.put(i+1);
+        }
+        org.json.JSONArray groups=new org.json.JSONArray();
+        songs.put(new org.json.JSONObject(songs.getJSONObject(0).toString()).put("id",7).put("mapId",7400));
+        for(String kind:new String[]{"favorites","frequent","library","playlist","collection"})
+            groups.put(new org.json.JSONObject().put("name",kind.equals("playlist")?"Night Shift":kind.equals("collection")?"osu! · Arcade":kind)
+                .put("kind",kind).put("ids",kind.equals("favorites")?new org.json.JSONArray():kind.equals("collection")?new org.json.JSONArray().put(1):ids));
+        byte[] db=new org.json.JSONObject().put("songs",songs).put("groups",groups).put("rate",128).toString().getBytes("UTF-8");
+        WaveConnect[] connect={null};
+        runOnMainSync(()->connect[0]=new WaveConnect(home,app));
+        WaveConnect pc=connect[0];
+        ConnectLink link=new ConnectLink("osuwave://connect/127.0.0.1/54321/"+String.format("%064x",1)+"/"+String.format("%048x",2),true);
+        link.peer=new ConnectLink.Direct(){
+            public byte[] read(String route,String token,int limit)throws IOException{
+                if(route.equals("/list"))return db;
+                if(route.startsWith("/zip/")){
+                    SystemClock.sleep(250);
+                    String[] path=route.split("/");
+                    int from=path.length>3?Integer.parseInt(path[3]):0;
+                    return java.util.Arrays.copyOfRange(zip,from,Math.min(zip.length,from+limit));
+                }
+                throw new IOException(route);
+            }
+            public void close(){}
+        };
+        java.lang.reflect.Field connection=WaveConnect.class.getDeclaredField("link");
+        connection.setAccessible(true);connection.set(pc,link);
+        java.lang.reflect.Method method=WaveConnect.class.getDeclaredMethod("readCatalog",ConnectLink.class,boolean.class,boolean.class);
+        method.setAccessible(true);method.invoke(pc,link,false,true);
+        until("connected",()->app.connectedPC==pc);
+        java.lang.reflect.Method open=Home.class.getDeclaredMethod("chooseList");open.setAccessible(true);
+        runOnMainSync(()->{try{open.invoke(home);}catch(Exception e){throw new AssertionError(e);}});
+        PlaylistGrid gallery=(PlaylistGrid)field(home,"gallery");
+        android.widget.TextView[] tabs=(android.widget.TextView[])field(gallery,"tabs");
+        android.widget.GridView grid=(android.widget.GridView)field(gallery,"grid");
+        runOnMainSync(()->tabs[1].performClick());
+        android.widget.TextView[] kinds=(android.widget.TextView[])field(gallery,"kindTabs");
+        until("only playlist",()->grid.getCount()==1&&grid.getChildCount()==1);
+        runOnMainSync(()->grid.getChildAt(0).performClick());
+        until("list with header",()->((android.widget.ListView)field(gallery,"tracks")).getCount()==7);
+        android.widget.ListView trackList=(android.widget.ListView)field(gallery,"tracks");
+        until("playlist heart",()->trackList.findViewWithTag("heart")!=null);
+        runOnMainSync(()->trackList.findViewWithTag("heart").performClick());
+        if(!app.liked(pc.item(1).stream))throw new AssertionError("playlist heart");
+        runOnMainSync(()->app.select(-1));
+        until("remote favorites",()->!app.busy&&app.selected==-1);
+        if(((java.util.List<?>)field(home,"shown")).size()!=1)throw new AssertionError("remote heart missing");
+        runOnMainSync(()->app.select(0));until("library",()->!app.busy&&app.selected==0);
+        long old=app.selected;
+        runOnMainSync(()->((android.view.View)field(gallery,"save")).performClick());
+        until("saved copy",()->!app.busy&&app.copied("playlist/Night Shift")&&app.lists.size()==1);
+        if(app.selected!=old||!app.tracks.isEmpty())throw new AssertionError("heart changed source or downloaded audio");
+        runOnMainSync(gallery::onBackPressed);
+        runOnMainSync(()->kinds[1].performClick());
+        waitForIdleSync();
+        until("collection",()->grid.getChildCount()==1);
+        runOnMainSync(()->grid.getChildAt(0).performClick());
+        runOnMainSync(()->((android.view.View)field(gallery,"download")).performClick());
+        until("progress visible",()->app.busy&&((android.view.View)field(gallery,"clock")).isShown());
+        until("transfer finished",()->!app.busy);
+        if(app.tracks.size()!=6||((android.view.View)field(gallery,"clock")).isShown())
+            throw new AssertionError("transfer result "+app.tracks.size()+" status="+app.status+" clock="+((android.view.View)field(gallery,"clock")).isShown());
+        runOnMainSync(()->home.getWindow().getDecorView().findViewWithTag("filter-4").performClick());
+        until("live tab",()->!app.busy&&app.selected==0);
+        if(((java.util.List<?>)field(home,"shown")).size()!=6)throw new AssertionError("duplicate recording in PC library "+((java.util.List<?>)field(home,"shown")).size());
+        Maps.Track saved=app.index.recording(pc.item(1).stream);
+        if(saved==null||!app.liked(saved)||!app.liked(pc.item(7).stream))throw new AssertionError("lost download heart");
+        runOnMainSync(()->{pc.save(pc.item(1).stream);app.toggleHeart(pc.item(7).stream);});
+        if(app.busy||app.liked(saved))throw new AssertionError("repeat download or unlike");
+        runOnMainSync(()->{app.toggleHeart(saved);app.select(-1);});
+        until("downloaded favorites",()->!app.busy&&app.selected==-1);
+        if(((java.util.List<?>)field(home,"shown")).size()!=1||!home.getSharedPreferences("favorites",0).getStringSet("files",java.util.Collections.emptySet()).contains(saved.file))throw new AssertionError("heart not persisted");
+        runOnMainSync(()->app.select(0));until("library again",()->!app.busy&&app.selected==0);
+        runOnMainSync(gallery::onBackPressed);
+        runOnMainSync(()->kinds[0].performClick());waitForIdleSync();until("back",()->grid.getChildCount()==1);
+        runOnMainSync(()->grid.getChildAt(0).performClick());
+        captureWindow(gallery.getWindow(),"grid-detail");
+        runOnMainSync(()->{gallery.onBackPressed();tabs[0].performClick();});
+        until("one phone playlist",()->grid.getCount()==1&&grid.getChildCount()==1);
+        runOnMainSync(()->grid.getChildAt(0).performClick());
+        until("local list",()->!app.busy&&app.selected>0&&app.rows.size()==6&&app.playable(app.rows.get(0))!=null);
+        runOnMainSync(()->{app.connectedPC=null;link.closed=true;});
+    }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             Context context=getTargetContext();
+            if(playlistLink!=null){
+                Home h=(Home)startActivitySync(new Intent(context,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Library app=(Library)h.getApplication();
+                until("open player",()->!app.busy&&app.visible);
+                checkLinked(h,app);
+                result.putString("result","PASS paired desktop tracks, cover, title, live detail, profile and gallery");
+                finish(Activity.RESULT_OK,result);return;
+            }
+            if(gridCheck){
+                Home h=(Home)startActivitySync(new Intent(context,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Library app=(Library)h.getApplication();
+                until("open player",()->!app.busy&&app.visible);
+                checkGrid(h,app);
+                result.putString("result","PASS local Connect, tabs, collection, download progress, heart, playlist and back");
+                finish(Activity.RESULT_OK,result);return;
+            }
+            if("inventory".equals(pullMode)){
+                Home home=(Home)startActivitySync(new Intent(context,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Library app=(Library)home.getApplication();
+                until("open player",()->!app.busy&&app.visible);
+                int n=app.tracks.size();
+                File audio=context.getDir("music",Context.MODE_PRIVATE);
+                long bytes=0;
+                for(int i=1;i<=n;i++){
+                    Maps.Track item=app.index.lookup.get(i+"/"+i);
+                    if(item==null||new File(audio,item.file).length()<44)throw new AssertionError("Missing id "+i);
+                    bytes+=new File(audio,item.file).length();
+                }
+                result.putString("result","INVENTORY_OK tracks="+n+" bytes="+bytes);
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
+            if(transfer!=null){
+                if(pull)pullCheck(context,result);else transferCheck(context,result);
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             if(verifyUpgrade){
                 checkUpgrade(context);
                 result.putString("result","UPGRADE_OK");
@@ -645,6 +1231,46 @@ public final class Device extends Instrumentation {
             Home activity = (Home)startActivitySync(new Intent(getTargetContext(),Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             Library app = (Library)activity.getApplication();
             until("launch",() -> !app.busy && app.visible);
+            if(fix4){
+                float[] level={.7f};int[] pauses={0};
+                android.media.AudioFocusRequest request=MusicFocus.request(quiet->level[0]=MusicFocus.scaled(.7f,quiet),()->pauses[0]++);
+                if(request.willPauseWhenDucked())throw new AssertionError("Automatic ducking disabled");
+                android.media.AudioManager.OnAudioFocusChangeListener listener=MusicFocus.listener(quiet->level[0]=MusicFocus.scaled(.7f,quiet),()->pauses[0]++);
+                listener.onAudioFocusChange(-3);listener.onAudioFocusChange(-3);
+                if(Math.abs(level[0]-.14f)>.001||pauses[0]!=0)throw new AssertionError("notification");
+                listener.onAudioFocusChange(1);
+                if(level[0]!=.7f||MusicFocus.scaled(0,true)!=0)throw new AssertionError("restore");
+                listener.onAudioFocusChange(-2);listener.onAudioFocusChange(1);
+                if(pauses[0]!=1)throw new AssertionError("call");
+                MusicFocus.Ramp ramp=new MusicFocus.Ramp(()->{});
+                runOnMainSync(()->{ramp.set(true);ramp.set(true);});
+                until("quiet",()->Math.abs(ramp.level(.7f)-.14f)<.001);
+                runOnMainSync(()->{ramp.set(false);ramp.set(true);ramp.set(false);});
+                until("restore changed volume",()->ramp.level(.35f)==.35f&&ramp.level(0)==0);
+                File good=new File(activity.getCacheDir(),"fix4.osz");
+                try(ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(good))){
+                    zip.putNextEntry(new ZipEntry("map.osu"));
+                    zip.write(("osu file format v14\\n[General]\\nAudioFilename: test.wav\\n[Metadata]\\nTitle: Fix4\\nArtist: Test\\nBeatmapSetID: 42\\nBeatmapID: 99").replace("\\n","\n").getBytes("UTF-8"));
+                    zip.closeEntry();
+                    zip.putNextEntry(new ZipEntry("test.wav"));
+                    zip.write(new byte[4096]);zip.closeEntry();
+                }
+                File mixed=new File(activity.getCacheDir(),"fix4.zip");
+                try(ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(mixed))){
+                    zip.putNextEntry(new ZipEntry("Songs/broken.osz"));zip.write(new byte[8]);zip.closeEntry();
+                    zip.putNextEntry(new ZipEntry("Songs/map.osz"));
+                    zip.write(java.nio.file.Files.readAllBytes(good.toPath()));zip.closeEntry();
+                }
+                int initial=app.tracks.size();
+                Maps.Batch batch=new Maps.Batch();
+                runOnMainSync(()->{app.importBatch=batch;app.work(()->app.importArchive(()->new FileInputStream(mixed),"1/2",true,app.selected));});
+                until("import map",()->!app.busy);
+                if(batch.added.size()!=1||batch.errors.size()!=1)throw new AssertionError("mixed import "+batch.added.size()+"/"+batch.errors.size());
+                runOnMainSync(()->app.work(()->app.importArchive(()->new FileInputStream(good),"2/2",false,app.selected)));
+                until("repeat map",()->!app.busy);
+                if(app.tracks.size()!=initial+1)throw new AssertionError("duplicate or missing import");
+                result.putString("result","PASS Fix 4 focus, import, repeat, tablet="+(activity.tablet!=null));finish(Activity.RESULT_OK,result);return;
+            }
             if(catalogCheck){
                 java.lang.reflect.Field status=Home.class.getDeclaredField("catalogStatus"),spinner=Home.class.getDeclaredField("librarySpinner"),opening=Home.class.getDeclaredField("openingSaved");
                 status.setAccessible(true);spinner.setAccessible(true);opening.setAccessible(true);
@@ -687,6 +1313,358 @@ public final class Device extends Instrumentation {
                 });
             }
             byte[] data = fixture();
+            if(fix5){
+                org.json.JSONArray sample=new org.json.JSONArray("[{\"trackName\":\"A\",\"artistName\":\"Other\",\"plainLyrics\":\"unrelated\"},{\"trackName\":\"A\",\"artistName\":\"Band\",\"syncedLyrics\":\"[00:02.30] test\"}]");
+                if(!"[00:02.30] test".equals(LyricsLookup.match(sample,"band",LyricsLookup.simplified("A (TV Size)")))||
+                   LyricsLookup.match(sample,"Band","A (Remix)")!=null)throw new AssertionError("lyrics match");
+                runOnMainSync(()->app.work(()->app.importArchive(()->new ByteArrayInputStream(data),"1/1",false,0)));
+                until("songs",()->!app.busy&&app.tracks.size()>1);
+                java.util.List<Maps.Track> rows=new java.util.ArrayList<>(app.tracks.values());
+                runOnMainSync(()->activity.playTracks(rows,0));
+                until("started",()->app.player!=null&&app.player.ready&&app.player.playing);
+                Player p=app.player;
+                if(outline){
+                    java.util.ArrayList<LyricsPage.Line> lines=LyricsPage.parse("[00:05.40]B\n[00:02.03]<00:02.03>A <00:02.40>BC");
+                    if(lines.size()!=2||lines.get(0).time!=2030||lines.get(0).end(2100,5400)!=2)throw new AssertionError("lrc");
+                    runOnMainSync(()->{p.seek(p.duration()/3);if(!p.playing)p.toggle();activity.getSharedPreferences("wave",0).edit().putBoolean("showRecord",false).apply();});
+                    if(!"日常と地球の額縁".equals(LyricsLookup.simplified("日常と地球の額縁 (wowaka x 初音ミク Edit)")))throw new AssertionError("Edit lookup");
+                    checkGraphite(activity,app);
+                    Dialog[] opened=new Dialog[1];
+                    runOnMainSync(()->{opened[0]=new PlaylistGrid(activity,app,n->{},()->{});opened[0].show();});
+                    capture("graphite-empty");
+                    runOnMainSync(()->{
+                        android.view.View v=opened[0].getWindow().getDecorView(),bar=v.findViewWithTag("tablet-mini");
+                        if(bar.isShown()&&bar.getY()<v.getHeight()*.65f)throw new AssertionError("mini island floats");
+                        opened[0].dismiss();activity.appearance.show();
+                    });
+                    opened[0]=(Dialog)field(activity.appearance,"dialog");
+                    captureSettings(opened[0],"graphite-appearance");
+                    runOnMainSync(()->{opened[0].dismiss();opened[0]=ProfilePage.open(activity,"Wave",1,n->{});});
+                    captureSettings(opened[0],"outline-profile");
+                    runOnMainSync(()->{
+                        opened[0].dismiss();
+                        activity.getSharedPreferences("localLyrics",0).edit().putString(p.track.file,"[00:00.00]First line\n[00:01.00]Second line\n[00:02.00]テスト · проверка").apply();
+                        opened[0]=LyricsPage.open(activity,p,java.util.concurrent.Executors.newSingleThreadExecutor());
+                    });
+                    captureSettings(opened[0],"outline-lyrics");
+                    if(activity.tablet==null)capture("edge-lyrics");else captureBoth(activity.getWindow(),opened[0],"edge-lyrics");
+                    if(activity.tablet!=null&&opened[0].getWindow().getDecorView().getWidth()>activity.getWindow().getDecorView().getWidth()*.55f)
+                        throw new AssertionError("lyrics not docked");
+                    runOnMainSync(()->opened[0].getWindow().getDecorView().findViewWithTag("lyrics-settings").performClick());
+                    if(activity.tablet==null)capture("edge-lyrics-tools");else captureBoth(activity.getWindow(),opened[0],"edge-lyrics-tools");
+                    runOnMainSync(()->{opened[0].dismiss();activity.design.settings();opened[0]=activity.design.panel;});
+                    captureSettings(opened[0],"edge-settings");
+                    runOnMainSync(()->{opened[0].dismiss();opened[0]=SeekArt.show(activity);});
+                    captureSettings(opened[0],"edge-markers");
+                    if(activity.tablet!=null){
+                        runOnMainSync(()->{
+                            opened[0].dismiss();
+                            activity.getSharedPreferences("wave",0).edit().putBoolean("liveContour",true).apply();
+                            activity.tablet.spectrumChanged();activity.tablet.expand();opened[0]=activity.tablet.full;
+                        });
+                        captureSettings(opened[0],"edge-theater");
+                        android.view.View visual=(android.view.View)field(activity.tablet,"visualButton");
+                        runOnMainSync(visual::performClick);
+                        captureSettings(opened[0],"edge-wave");
+                        runOnMainSync(()->LyricsPage.open(activity,p,java.util.concurrent.Executors.newSingleThreadExecutor()));
+                        captureBoth(opened[0].getWindow(),activity.tablet.lyricsPanel,"edge-theater-lyrics");
+                        runOnMainSync(()->activity.tablet.lyricsPanel.dismiss());
+                    }
+                    runOnMainSync(()->{
+                        opened[0].dismiss();opened[0]=new PlaylistEditor(activity,app,p.track,()->{});opened[0].show();
+                    });
+                    captureSettings(opened[0],"outline-editor");
+                    runOnMainSync(()->{
+                        android.view.View v=opened[0].getWindow().getDecorView();
+                        ((android.widget.EditText)v.findViewWithTag("playlistName")).setText("Outline");
+                        v.findViewWithTag("playlistSave").performClick();
+                    });
+                    until("saved playlist",()->!app.busy&&app.lists.containsValue("Outline")&&app.rows.size()==1);
+                    java.util.ArrayList<Maps.Track> sampleTracks=new java.util.ArrayList<>(app.tracks.values());
+                    int sampleIndex=0;
+                    for(String title:new String[]{"Night Shift","Focus","After Hours"}){
+                        Maps.Track sampleTrack=sampleTracks.get(++sampleIndex%sampleTracks.size());
+                        runOnMainSync(()->app.createPlaylist(title,java.util.Collections.singletonList(sampleTrack),null));
+                        until("test list",()->!app.busy&&app.lists.containsValue(title));
+                    }
+                    runOnMainSync(()->{opened[0]=new PlaylistGrid(activity,app,n->{},()->{});opened[0].show();});
+                    capture("graphite-playlists");
+                    runOnMainSync(opened[0]::dismiss);
+                    org.json.JSONArray demoSongs=new org.json.JSONArray();
+                    for(int i=0;i<3;i++){
+                        Maps.Track sampleTrack=sampleTracks.get(i%sampleTracks.size());
+                        demoSongs.put(new org.json.JSONObject().put("set",MapArt.set(sampleTrack)).put("map",MapArt.map(sampleTrack)).put("title",sampleTrack.title).put("artist",sampleTrack.artist).put("plays",21-i*4));
+                    }
+                    org.json.JSONObject annual=new org.json.JSONObject().put("wrapped",new org.json.JSONObject().put("2026",new org.json.JSONObject()
+                        .put("seconds",4020).put("plays",68).put("top",demoSongs)));
+                    runOnMainSync(()->opened[0]=Recap.show(activity,app,annual));
+                    YearPoster poster=opened[0].getWindow().getDecorView().findViewWithTag("annual-poster");
+                    for(boolean dark:new boolean[]{false,true}){
+                        runOnMainSync(()->((android.widget.Switch)opened[0].getWindow().getDecorView().findViewWithTag("posterSkin")).setChecked(dark));
+                        java.util.concurrent.atomic.AtomicReference<String> resultTitle=new java.util.concurrent.atomic.AtomicReference<>();
+                        for(int retry=0;retry<60;retry++){
+                            runOnMainSync(()->resultTitle.set(poster.getTitle()));
+                            if(("ready-"+dark).equals(resultTitle.get())||String.valueOf(resultTitle.get()).startsWith("error "))break;
+                            SystemClock.sleep(175);
+                        }
+                        if(!("ready-"+dark).equals(resultTitle.get()))throw new AssertionError("Poster "+resultTitle.get());
+                        if(activity.tablet==null)capture("graphite-wrapped-"+dark);else captureSettings(opened[0],"graphite-wrapped-"+dark);
+                        java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
+                        boolean[] png={false};
+                        runOnMainSync(()->poster.export(f->{png[0]=f!=null&&f.length()>1000;if(f!=null)f.delete();latch.countDown();}));
+                        if(!latch.await(12,java.util.concurrent.TimeUnit.SECONDS)||!png[0])throw new AssertionError("Wrapped export "+dark);
+                    }
+                    runOnMainSync(opened[0]::dismiss);
+                    java.lang.reflect.Field roomSheet=Room.class.getDeclaredField("dialog");
+                    roomSheet.setAccessible(true);
+                    runOnMainSync(activity::openRoom);
+                    Dialog lobby=(Dialog)roomSheet.get(activity.room);
+                    captureSettings(lobby,"solid-lobby");
+                    java.lang.reflect.Field user=Room.class.getDeclaredField("account");user.setAccessible(true);
+                    Room testRoom=new Room(activity,app);user.set(testRoom,new org.json.JSONObject().put("id",1).put("username","Fixture"));
+                    runOnMainSync(()->{
+                        lobby.dismiss();testRoom.show();
+                        Dialog dialog=(Dialog)field(testRoom,"dialog");
+                        android.view.View root=dialog.getWindow().getDecorView();
+                        android.widget.EditText input=root.findViewWithTag("roomCode");
+                        root.findViewWithTag("roomJoin").performClick();
+                        if(input.getError()==null)throw new AssertionError("missing invitation prompt");
+                        input.setText("invalid");
+                        root.findViewWithTag("roomJoin").performClick();
+                        if(!testRoom.connected())throw new AssertionError("join did not start");
+                    });
+                    until("invalid room code",()->!testRoom.connected());
+                    runOnMainSync(()->{
+                        Dialog dialog=(Dialog)field(testRoom,"dialog");
+                        android.view.View root=dialog.getWindow().getDecorView();
+                        if(!"invalid".contentEquals(((android.widget.EditText)root.findViewWithTag("roomCode")).getText()))throw new AssertionError("lost room code");
+                        root.findViewWithTag("roomCreate").performClick();
+                        if(!testRoom.connected())throw new AssertionError("create did not start");
+                        testRoom.destroy();
+                        LocalMix.open(activity,p);
+                    });
+                    until("mix ready",()->activity.mix!=null&&activity.mix.position(0)>=0&&activity.mix.position(1)>=0);
+                    Object[] lanes=(Object[])field(activity.mix,"channels");
+                    until("two waveforms",()->hasWave(lanes[0])&&hasWave(lanes[1]));
+                    runOnMainSync(()->activity.mix.sheet.getWindow().getDecorView().findViewWithTag("mixSong1").performClick());
+                    waitForIdleSync();
+                    runOnMainSync(()->{
+                        Dialog pick=(Dialog)field(activity.mix,"choosing");
+                        android.widget.ListView choices=pick.getWindow().getDecorView().findViewWithTag("mixChoices");
+                        int n=choices.getCount()-1;
+                        choices.performItemClick(choices.getChildAt(n),n,n);
+                    });
+                    until("wave B after selection",()->hasWave(lanes[0])&&hasWave(lanes[1])&&activity.mix.position(1)>=0);
+                    runOnMainSync(()->{
+                        android.view.View v=activity.mix.sheet.getWindow().getDecorView();
+                        v.findViewWithTag("mixLink").performClick();v.findViewWithTag("mixZoom").performClick();
+                        if(!v.findViewWithTag("mixCenter").isSelected())throw new AssertionError("Link not centered");
+                        android.view.View lane=v.findViewWithTag("mixSeek0");
+                        long now=android.os.SystemClock.uptimeMillis();
+                        for(int action:new int[]{0,1}){
+                            android.view.MotionEvent e=android.view.MotionEvent.obtain(now,now+action*100,action,lane.getWidth()*(action==0?.5f:.25f),lane.getHeight()/2f,0);
+                            lane.dispatchTouchEvent(e);e.recycle();
+                        }
+                    });
+                    until("linked seek",()->activity.mix.position(0)>400&&Math.abs(activity.mix.position(0)-activity.mix.position(1))<100);
+                    captureSettings(activity.mix.sheet,"solid-mix");
+                    runOnMainSync(()->activity.mix.toggle());
+                    until("paired playback",()->activity.mix.position(0)>4200&&activity.mix.position(1)>4200&&!p.playing);
+                    java.lang.reflect.Field channels=LocalMix.class.getDeclaredField("channels");
+                    channels.setAccessible(true);
+                    Object channel=((Object[])channels.get(activity.mix))[1];
+                    java.lang.reflect.Method fail=LocalMix.class.getDeclaredMethod("decoderError",channel.getClass(),int.class);
+                    fail.setAccessible(true);
+                    java.lang.reflect.Field retry=LocalMix.class.getDeclaredField("retried");retry.setAccessible(true);
+                    if(!retry.getBoolean(activity.mix)){
+                        runOnMainSync(()->{
+                            try{fail.invoke(activity.mix,channel,-2147483646);}
+                            catch(Exception error){throw new AssertionError(error);}
+                        });
+                    }
+                    until("decoder recovery",()->activity.mix.position(0)>5000&&activity.mix.position(1)>5000&&!p.playing);
+                    runOnMainSync(()->{activity.mix.close();p.stopSelf();});
+                    result.putString("result","PASS tools, profile, karaoke, playlist, linked mashup, tablet="+(activity.tablet!=null));finish(Activity.RESULT_OK,result);return;
+                }
+                if(seasonCheck){
+                    for(String phase:new String[]{"before","snow","return"}){
+                        runOnMainSync(()->{
+                            prefs.edit().putInt("snowEffect","snow".equals(phase)?1:0).putBoolean("stringLights",false).apply();
+                            activity.season();
+                            p.seek(0);
+                        });
+                        sample(app,phase,result);
+                    }
+                    runOnMainSync(p::stopSelf);
+                    result.putString("result","V3_OK winter load");
+                    finish(Activity.RESULT_OK,result);return;
+                }
+                runOnMainSync(()->{
+                    android.view.View root=activity.getWindow().getDecorView(),all=root.findViewWithTag("filter-0");
+                    if(!all.isSelected())throw new AssertionError("all tracks");
+                    android.view.ViewGroup content=root.findViewById(android.R.id.content);
+                    android.view.View library=((android.view.ViewGroup)content.getChildAt(0)).getChildAt(0);
+                    if(!library.isShown()||library.getBackground()==null)throw new AssertionError("Library background after welcome");
+                    android.widget.TextView brand=root.findViewWithTag("home-brand");
+                    if(brand==null||brand.getWidth()==0||brand.getLayout()==null||brand.getLayout().getEllipsisCount(0)!=0)
+                        throw new AssertionError("Clipped header");
+                    if(root.findViewWithTag(Integer.valueOf(8))!=null)throw new AssertionError("Inactive mode controls created");
+                    android.view.ViewGroup banner=root.findViewWithTag("roomBanner");
+                    if(banner==null||banner.getChildCount()!=0)throw new AssertionError("Room controls created early");
+                    activity.roomCaption(false,true);
+                    activity.roomCaption(true,false);
+                    if(banner.getChildCount()!=1)throw new AssertionError("Duplicate room banner");
+                    android.graphics.drawable.Drawable background=all.getBackground();
+                    activity.refresh();
+                    if(background!=all.getBackground())throw new AssertionError("redundant tab redraw");
+                    all.performClick();
+                    android.view.View mania=root.findViewWithTag(Integer.valueOf(8));
+                    if(mania==null||mania.getVisibility()!=0)throw new AssertionError("mode strip");
+                    mania.performClick();
+                    if(!mania.isSelected())throw new AssertionError("mania");
+                    ((android.view.View)mania.getParent()).findViewWithTag(Integer.valueOf(0)).performClick();
+                    if(mania.isSelected())throw new AssertionError("clear mode");
+                    all.performClick();
+                });
+                final android.app.Dialog[] page={null};
+                java.lang.reflect.Field localBank=TrackOptions.class.getDeclaredField("localHits");
+                java.lang.reflect.Field streamId=RoomHits.class.getDeclaredField("lastStream");
+                localBank.setAccessible(true);streamId.setAccessible(true);
+                Runnable checkHits=()->{
+                    try{until("local hit stream",()->{
+                        try{Object bank=localBank.get(p.options);return bank!=null&&streamId.getInt(bank)>0;}
+                        catch(Exception e){throw new AssertionError(e);}
+                    });}catch(Exception e){throw new AssertionError(e);}
+                };
+                Runnable toggleHit=()->{
+                    runOnMainSync(()->page[0]=activity.sleeve.speedSheet(p));
+                    try{until("timing ready",()->page[0].getWindow().getDecorView().findViewWithTag("localHits").isEnabled());}
+                    catch(Exception e){throw new AssertionError(e);}
+                    runOnMainSync(()->{page[0].getWindow().getDecorView().findViewWithTag("localHits").performClick();page[0].dismiss();});
+                };
+                toggleHit.run();
+                checkHits.run();
+                runOnMainSync(p::pause);
+                if(localBank.get(p.options)!=null)throw new AssertionError("hits paused");
+                runOnMainSync(p::toggle);
+                checkHits.run();
+                runOnMainSync(()->{
+                    p.rate(1.5f,false);p.options.remember();
+                    if(p.options.saveLoop(1000,1200)||!p.options.saveLoop(2000,4000))throw new AssertionError("loop bounds");
+                });
+                until("loop seek",()->p.position()>2040&&p.position()<3999);
+                until("loop tail",()->p.position()>3300);
+                until("loop return",()->p.position()>=1950&&p.position()<3000);
+                runOnMainSync(()->p.move(1));
+                until("clean next",()->p.ready&&p.speed==1&&p.options.loopEnd()==0);
+                if(localBank.get(p.options)!=null)throw new AssertionError("hits leaked");
+                runOnMainSync(()->p.move(-1));
+                until("restored",()->p.ready&&p.speed==1.5f&&!p.preserve&&p.options.loopEnd()==4000&&p.position()>=1900);
+                checkHits.run();
+                runOnMainSync(()->{
+                    app.activeRoom=new Room(activity,app);
+                    p.roomChanged();
+                    p.move(1);
+                });
+                until("room other",()->p.ready&&p.track==rows.get(1));
+                runOnMainSync(()->p.move(-1));
+                until("room no local loop",()->p.ready&&p.track==rows.get(0)&&p.speed==1&&p.options.loopEnd()==0);
+                if(localBank.get(p.options)!=null)throw new AssertionError("local sounds in room");
+                runOnMainSync(()->p.seek(9200));
+                until("room position",()->p.position()>9000);
+                runOnMainSync(()->{app.activeRoom=null;p.roomChanged();});
+                if(p.position()<9000||p.options.loopEnd()!=0||p.speed!=1.5f||p.preserve)throw new AssertionError("local controls after hosting");
+                checkHits.run();
+                toggleHit.run();
+                if(localBank.get(p.options)!=null)throw new AssertionError("hits disabled");
+                runOnMainSync(()->{p.options.saveLoop(2000,4000);page[0]=activity.sleeve.speedSheet(p);});
+                capture("v3-loop");
+                runOnMainSync(()->{page[0].dismiss();p.options.clearLoop();p.options.clearRate();p.seek(10000);});
+                until("clear",()->p.options.loopEnd()==0&&p.position()>9000&&p.speed==1);
+                org.json.JSONArray groups=new org.json.JSONArray(SeekArt.read(activity,"markers.json"));
+                java.util.HashSet<String> ids=new java.util.HashSet<>();
+                for(int i=0;i<groups.length();i++){
+                    org.json.JSONArray items=groups.getJSONObject(i).getJSONArray("items");
+                    for(int j=0;j<items.length();j++){
+                        String id=items.getJSONObject(j).getString("id");
+                        if(!ids.add(id)||!id.equals("line")&&SeekArt.decode(activity,id,true)==null)throw new AssertionError("marker "+id);
+                    }
+                }
+                if(ids.size()!=54)throw new AssertionError("markers "+ids.size());
+                runOnMainSync(()->page[0]=SeekArt.show(activity));
+                capture("v3-markers");
+                runOnMainSync(()->{
+                    android.view.View v=page[0].getWindow().getDecorView().findViewWithTag("pekora");
+                    if(v==null||!v.performClick())throw new AssertionError("Pekora");
+                    if(activity.tablet==null)activity.sleeve.expand();
+                });
+                until("persist",()->"pekora".equals(prefs.getString("seekMarker","")));
+                capture("v3-player");
+                runOnMainSync(()->{if(activity.tablet==null)activity.sleeve.dialog.dismiss();page[0]=Community.show(activity);});
+                SystemClock.sleep(1200);
+                final String[] rendered={null};
+                runOnMainSync(()->{
+                    android.webkit.WebView web=page[0].getWindow().getDecorView().findViewWithTag("communityBrowser");
+                    web.evaluateJavascript("document.querySelectorAll('nav button').length",v->rendered[0]=v);
+                });
+                until("community tabs",()->"7".equals(rendered[0]));
+                capture("v3-community");
+                runOnMainSync(()->{
+                    page[0].dismiss();
+                    prefs.edit().putBoolean("spinRecord",true).putBoolean("stringLights",true).apply();
+                    activity.now();
+                });
+                Season.Budget budget=new Season.Budget();
+                budget.sample(1,1);budget.sample(1001,701);
+                if(budget.fps(1002)!=15)throw new AssertionError("snow under load");
+                budget.sample(2001,1051);
+                if(budget.fps(2002)!=20)throw new AssertionError("snow medium load");
+                budget.sample(3001,1101);
+                if(budget.fps(3002)!=30)throw new AssertionError("restore snow");
+                budget.reset();
+                for(int n=1;n<=3;n++){
+                    final int type=n;
+                    runOnMainSync(()->{prefs.edit().putInt("snowEffect",type).apply();activity.season();});
+                    until("winter enabled",()->activity.getWindow().getDecorView().findViewWithTag("season")!=null);
+                    SystemClock.sleep(210);
+                    if(n==2)capture("v3-winter");
+                }
+                runOnMainSync(()->{
+                    prefs.edit().remove("spinRecord").remove("stringLights").remove("snowEffect").apply();
+                    activity.season();
+                    if(activity.getWindow().getDecorView().findViewWithTag("season")!=null)throw new AssertionError("season disposal");
+                    LocalMix.open(activity,p);
+                });
+                until("two decks prepared",()->activity.mix!=null&&activity.mix.position(0)>=0&&activity.mix.position(1)>=0);
+                runOnMainSync(()->activity.mix.sheet.getWindow().getDecorView().findViewWithTag("mixPlay").performClick());
+                until("playing together",()->activity.mix.position(0)>350&&activity.mix.position(1)>350&&!p.playing);
+                capture("v3-mix");
+                runOnMainSync(()->activity.mix.pause());
+                int pos=activity.mix.position(0);
+                SystemClock.sleep(350);
+                if(Math.abs(pos-activity.mix.position(0))>100)throw new AssertionError("mix pause");
+                runOnMainSync(()->{activity.mix.close();p.toggle();});
+                until("return to player",()->activity.mix==null&&p.playing);
+                android.content.SharedPreferences test=activity.getSharedPreferences("isolatedStats",0);
+                long epoch=java.time.Instant.parse("2027-01-01T00:00:00Z").toEpochMilli();
+                test.edit().putInt("lifetime",726).apply();
+                Recap.add(test,rows.get(0),epoch-450000,epoch+450000,true);
+                Recap.add(test,rows.get(0),epoch+86400000,epoch+86401000,false);
+                if(test.getInt("lifetime",0)!=727||test.getLong("winter",0)!=900000||test.getLong("ms/2026",0)!=450000||
+                   test.getLong("ms/2027",0)!=451000||test.getInt("plays/2027",0)!=1)throw new AssertionError("wrapped rollover");
+                runOnMainSync(()->page[0]=Recap.show(activity,app));
+                capture("v3-recap");
+                for(String f:ProfileStyle.frames)if(ProfileStyle.icon(activity,f)==null)throw new AssertionError(f);
+                if(ProfileStyle.frames.length!=30)throw new AssertionError("frame count");
+                runOnMainSync(()->{
+                    page[0].dismiss();
+                    page[0]=ProfileStyle.editor(activity,new org.json.JSONObject(),(s,callback)->{throw new AssertionError("unexpected save");});
+                });
+                capture("v3-frames");
+                runOnMainSync(()->{page[0].dismiss();p.stopSelf();});
+                result.putString("result","V3_OK recap "+(activity.tablet==null?"phone":"tablet")+" local hits+host return+loops+mods+54 markers+community+winter+lyrics+mashup");
+                finish(Activity.RESULT_OK,result);return;
+            }
             if(coverCheck){
                 android.graphics.Bitmap picture=android.graphics.Bitmap.createBitmap(1600,900,android.graphics.Bitmap.Config.ARGB_8888);
                 picture.eraseColor(0xffcc6699);
@@ -1056,6 +2034,20 @@ public final class Device extends Instrumentation {
             }));
             until("desktop re-import keeps unlike",() -> !app.busy && app.selected==originalList &&
                 app.lists.size()==2 && !app.liked(app.index.match(app.rows.get(2))));
+            if(seedUpgrade){
+                Maps.Track first=app.index.match(app.rows.get(0));
+                if(first==null)throw new AssertionError("missing seed track");
+                runOnMainSync(()->{if(!app.liked(first))app.toggleHeart(first);});
+                until("saved like",()->app.liked(first));
+                // apply() updates the in-process set first. Finish this fixture only
+                // after the favorites file has drained its queued writes, off the UI thread.
+                if(!app.getSharedPreferences("favorites",0).edit().commit())
+                    throw new AssertionError("Could not persist favorites fixture");
+                prefs.edit().putString("seekMarker","pekora").putBoolean("spinRecord",false).commit();
+                app.getSharedPreferences("trackOptions",0).edit().putInt("a/"+first.file,2000)
+                    .putInt("b/"+first.file,5000).putFloat("rate/"+first.file,1.5f).commit();
+                result.putString("result","MIGRATION_SEED_OK");finish(Activity.RESULT_OK,result);return;
+            }
             if(roomOnly){
                 checkRoom(app);
                 result.putString("wave_guest","approval, paired PC audio, manual .osz, switching songs, background and exit");
@@ -1331,7 +2323,7 @@ public final class Device extends Instrumentation {
             result.putString("result","WAVE_OK");
             finish(Activity.RESULT_OK,result);
         } catch (Throwable t) {
-            try { capture("failure"); } catch (Throwable ignored) {}
+            try { if(!seasonCheck)capture("failure"); } catch (Throwable ignored) {}
             result.putString("failure",android.util.Log.getStackTraceString(t));
             finish(Activity.RESULT_CANCELED,result);
         }

@@ -6,7 +6,7 @@
   const group=()=>byList?lists:songs
   const marked=()=>byList?picked:selected
   function update(){
-    const total=new Set(selected)
+    const total=picked.size?new Set(selected):selected
     for(const list of picked)for(const url of list.songs)total.add(url)
     summary.textContent=tr('Выбрано треков')+' · '+total.size+(picked.size?'   /   '+tr('Плейлисты')+' · '+picked.size:'')
     send.disabled=save.disabled=!total.size||running
@@ -114,7 +114,11 @@
       if(s.bytes){
         progress.max=s.bytes
         progress.value=s.sent
-        summary.textContent=s.waiting?tr('Подтвердите приём на телефоне'):tr('Передача на телефон')+' · '+Math.floor(100*s.sent/s.bytes)+'%'
+        const amount=value=>s.bytes<1e9?fileAmount(value):(value/1e9).toFixed(2)+' '+tr('ГБ')
+        const note=s.waiting?tr('Подтвердите приём на телефоне'):
+          s.sent>=s.bytes?tr('Ожидание телефона…'):tr('Передача на телефон')+' · '+Math.floor(100*s.sent/s.bytes)+'%'
+        summary.textContent=note+'\n'+(s.waiting?'':amount(s.sent)+' / ')+amount(s.bytes)+
+          (s.speed&&s.sent<s.bytes?' · '+fileRate(s.speed):'')
         return
       }
       progress.max=s.total

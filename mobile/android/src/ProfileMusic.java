@@ -25,12 +25,11 @@ final class ProfileMusic {
     void open(int user){
         WaveUI.choices(home,t(R.string.pc_profile),Arrays.asList(t(R.string.favorites),t(R.string.pc_played)),i->load(user,i==1,0));
     }
-    private void load(int user,boolean played,int offset){
+    void load(int user,boolean played,int offset){
         String title=t(played?R.string.pc_played:R.string.favorites);
-        AlertDialog loading=new AlertDialog.Builder(home).setTitle(title).setMessage("…")
-            .setNegativeButton(t(R.string.cancel),null).show();
+        Dialog loading=ProfilePage.notice(home,title,"…");
         new Thread(()->{
-            LinkedHashMap<Integer,String> tracks=new LinkedHashMap<>();
+            LinkedHashMap<Integer,Maps.Track> tracks=new LinkedHashMap<>();
             int count=-1;
             try{
                 URL url=new URL("https://osu.ppy.sh/users/"+user+"/beatmapsets/"+(played?"most_played":"favourite")+"?limit=50&offset="+offset);
@@ -46,7 +45,8 @@ final class ProfileMusic {
                         JSONObject row=list.optJSONObject(i);
                         if(played&&row!=null)row=row.optJSONObject("beatmapset");
                         if(row==null||row.optInt("id")<1||row.optString("title").isEmpty())continue;
-                        tracks.put(row.optInt("id"),row.optString("artist")+" — "+row.optString("title"));
+                        Maps.Track song=new Maps.Track(row.optString("title"),row.optString("artist"),null);
+                        song.add(row.optInt("id"),0);tracks.put(row.optInt("id"),song);
                     }
                     count=list.length();
                 }finally{c.disconnect();}
@@ -56,17 +56,31 @@ final class ProfileMusic {
                 if(!loading.isShowing()||home.isDestroyed()||home.isFinishing())return;
                 loading.dismiss();
                 if(tracks.isEmpty()){
-                    new AlertDialog.Builder(home).setTitle(title).setMessage(t(n==0?R.string.empty_list:R.string.pc_failed))
-                        .setPositiveButton(t(R.string.pc_discover),(d,i)->site(home,0)).setNegativeButton(t(R.string.done),null).show();
+                    WaveUI.choices(home,title+" · "+t(n==0?R.string.empty_list:R.string.pc_failed),
+                        Arrays.asList(t(R.string.pc_discover),t(R.string.done)),i->{if(i==0)site(home,0);});
                     return;
                 }
                 List<Integer> ids=new ArrayList<>(tracks.keySet());
-                List<String> options=new ArrayList<>(tracks.values());
-                if(n==50&&offset<950)options.add(t(R.string.pc_more));
-                WaveUI.choices(home,title,options,i->{
-                    if(i==ids.size())load(user,played,offset+50);
-                    else choose(ids.get(i),tracks.get(ids.get(i)));
-                },ids.size());
+                List<Maps.Track> rows=new ArrayList<>(tracks.values());
+                Dialog page=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
+                android.widget.LinearLayout box=Home.line(home,true);box.setBackground(home.design.surface());WaveUI.insets(home,box,0,18,8);
+                box.addView(WaveUI.header(home,page,title),-1,-2);
+                android.widget.ListView list=new android.widget.ListView(home);list.setDivider(null);
+                if(n==50&&offset<950)list.addFooterView(home.button(t(R.string.pc_more),()->load(user,played,offset+50)),null,false);
+                list.setAdapter(new android.widget.BaseAdapter(){
+                    public int getCount(){return rows.size();}
+                    public Maps.Track getItem(int i){return rows.get(i);}
+                    public long getItemId(int i){return ids.get(i);}
+                    public android.view.View getView(int i,android.view.View old,android.view.ViewGroup parent){
+                        return TrackList.row(home,old,getItem(i),"›",false);
+                    }
+                });
+                list.setOnItemClickListener((v,item,i,key)->{
+                    Maps.Track row=rows.get(i),song=app.index.recording(row);
+                    if(song==null)choose(ids.get(i),row.title+" · "+row.artist);
+                    else{page.dismiss();home.play(Collections.singletonList(song),0);}
+                });
+                box.addView(list,-1,-1);page.setContentView(box);page.show();
             });
         }).start();
     }
@@ -74,11 +88,12 @@ final class ProfileMusic {
         if(sample!=null){sample.release();sample=null;}
     }
     private void choose(int id,String name){
-        AlertDialog dialog=new AlertDialog.Builder(home).setTitle(name).setMessage(t(R.string.pc_how))
-            .setPositiveButton(t(R.string.pc_getmap),(d,w)->site(home,id))
-            .setNeutralButton(t(R.string.pc_sample),null).setNegativeButton(t(R.string.done),null)
-            .setOnDismissListener(d->release()).show();
-        android.widget.Button button=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        Dialog dialog=ProfilePage.notice(home,name,t(R.string.pc_how));
+        dialog.setOnDismissListener(d->release());
+        android.widget.LinearLayout box=dialog.findViewById(android.R.id.content).findViewWithTag("notice");
+        box.addView(home.button(t(R.string.pc_getmap),()->site(home,id)));
+        android.widget.TextView button=home.button(t(R.string.pc_sample),null);
+        box.addView(button);
         button.setOnClickListener(v->{
             if(sample!=null){release();button.setText(t(R.string.pc_sample));return;}
             if(app.player!=null)app.player.pause();

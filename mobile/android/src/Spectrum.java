@@ -12,6 +12,9 @@ import java.util.Arrays;
 // Read the current PCM window independently of MediaPlayer. No microphone or system mix.
 final class Spectrum extends View {
     private final Library app;
+    private final android.graphics.Path contour=new android.graphics.Path();
+    private int origin;
+    private boolean wave;
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float[] height=new float[120];
     private volatile float[] fresh;
@@ -45,7 +48,6 @@ final class Spectrum extends View {
     }
     @Override public void onScreenStateChanged(int state){
         super.onScreenStateChanged(state);
-        if(!island)return;
         screenOff=state==SCREEN_STATE_OFF;
         if(screenOff)stop();else invalidate();
     }
@@ -77,6 +79,9 @@ final class Spectrum extends View {
     }
     Spectrum(Home home){
         super(home);
+        android.content.SharedPreferences prefs=home.getSharedPreferences("wave",0);
+        origin=prefs.getInt("waveOrigin",0);
+        wave=prefs.getBoolean("liveContour",false);
         app=(Library)home.getApplication();
         setContentDescription(Words.t(R.string.spectrum_mode));
     }
@@ -85,7 +90,15 @@ final class Spectrum extends View {
         decoder=null;song=null;stream=null;decoded=null;fresh=previous=null;received=last=0;
         Arrays.fill(height,0);
     }
-    @Override protected void onDetachedFromWindow(){stop();super.onDetachedFromWindow();}
+    void appearance(){
+        if(island)return;
+        android.content.SharedPreferences prefs=getContext().getSharedPreferences("wave",0);
+        origin=prefs.getInt("waveOrigin",0);
+        wave=prefs.getBoolean("liveContour",false);
+        invalidate();
+    }
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();app.spectra.add(this);appearance();}
+    @Override protected void onDetachedFromWindow(){app.spectra.remove(this);stop();super.onDetachedFromWindow();}
     @Override protected void onVisibilityChanged(View view,int visibility){
         super.onVisibilityChanged(view,visibility);
         if(visibility!=VISIBLE&&height!=null)stop();
@@ -95,7 +108,7 @@ final class Spectrum extends View {
         if(visibility!=VISIBLE)stop();else invalidate();
     }
     @Override protected void onDraw(Canvas canvas){
-        if(island&&(screenOff||!power.isInteractive()||getWindowVisibility()!=VISIBLE)){if(decoder!=null)stop();return;}
+        if(screenOff||getWindowVisibility()!=VISIBLE||(island&&!power.isInteractive())){if(decoder!=null)stop();return;}
         Player p=app.player;
         boolean active=p!=null&&p.ready&&p.playing&&p.track!=null&&p.track.file!=null;
         float progress=0;
@@ -144,17 +157,37 @@ final class Spectrum extends View {
     }
     private void drawBars(Canvas canvas,float progress,float[] frame,long dt,boolean active){
         float step=getWidth()/(float)height.length,mid=getHeight()*.5f;
+        boolean curve=wave;
+        byte[] fallback=null;
+        if(curve&&frame==null){
+            if(app.home!=null&&app.home.tablet!=null)fallback=app.home.tablet.waveform();
+            if(fallback==null&&app.player!=null&&app.player.track!=null)fallback=app.player.track.waveform;
+        }
+        if(curve){contour.rewind();contour.moveTo(0,mid);}
         for(int i=0;i<height.length;i++){
-            float level=height[i]=smooth(i,height[i],frame==null?0:frame[i],dt);
+            int bin=origin==1?Math.abs(2*i+1-height.length)-1:origin==2?height.length-1-i:i;
+            float target=frame!=null?frame[bin]:fallback!=null&&fallback.length>0?(fallback[bin*fallback.length/height.length]&255)/255f:0;
+            float level=height[i]=curve&&!active?target:smooth(bin,height[i],target,dt);
+            if(curve){
+                float y=mid-mid*.88f*level;
+                if(i==height.length-1)contour.lineTo(getWidth(),y);
+                else contour.quadTo(i*step,y,(i+.5f)*step,y);
+                continue;
+            }
             float half=Math.max(1.5f,mid*.97f*level);
             ink.setColor(i/(float)height.length<=progress?0xffff8fb7:0xfffff4fc);
             ink.setAlpha(Math.round(117+level*130));
             canvas.drawRect(i*step,mid-half,(i+.57f)*step,mid+half,ink);
         }
-        // Check for resumes at a low rate when the player is paused.
-        if(isShown()){
-            if(active)postInvalidateOnAnimation();else postInvalidateDelayed(200);
+        if(curve){
+            ink.setColor(0xffff81af);
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeWidth(1.7f*getResources().getDisplayMetrics().density);
+            canvas.drawPath(contour,ink);
+            ink.setStyle(Paint.Style.FILL);
         }
+        // A state change from Player wakes visible views. No paused polling.
+        if(active&&isShown())postInvalidateOnAnimation();
     }
 
     private void read(File file,MediaDataSource channel){

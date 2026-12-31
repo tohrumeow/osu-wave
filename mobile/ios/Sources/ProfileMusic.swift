@@ -27,7 +27,12 @@ struct ProfileMusic: View {
     static let site = URL(string: "https://osu.ppy.sh/beatmapsets")!
     let user: Int
     let player: Player
-    @State private var played = false
+    @State private var played:Bool
+    init(user:Int,player:Player,initialPlayed:Bool=false){
+        self.user=user
+        self.player=player
+        _played=State(initialValue:initialPlayed)
+    }
     @State private var tracks = [ProfileMap]()
     @State private var more = false
     @State private var page = 0
@@ -134,7 +139,13 @@ struct ProfileMusic: View {
                                 Text(track.title).foregroundStyle(.primary)
                                 Text(track.artist).font(.caption).foregroundStyle(.secondary)
                             }
-                        } icon: { Image(systemName: selected == track.id ? "stop.fill" : "play.fill") }
+                        } icon: {
+                            AsyncImage(url:URL(string:"https://assets.ppy.sh/beatmaps/\(track.id)/covers/list@2x.jpg")){ image in
+                                image.resizable().scaledToFill()
+                            } placeholder: { WaveGraphite() }
+                                .frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:9))
+                                .overlay { if selected == track.id {Image(systemName:"stop.fill")} }
+                        }
                     }.accessibilityHint(PCText.sample)
                     Spacer()
                     Link(destination: Self.site.appendingPathComponent(String(track.id))) {

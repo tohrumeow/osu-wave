@@ -1,7 +1,13 @@
 const $=id=>document.getElementById(id)
+// Clicking a control must not leave the keyboard indicator behind.
+document.addEventListener('pointerdown',()=>document.documentElement.classList.remove('keyFocus'),true)
+document.addEventListener('keydown',e=>{
+  if(e.key==='Tab'||e.key.startsWith('Arrow')&&!e.target.matches?.('input:not([type=range]),textarea,[contenteditable]'))
+    document.documentElement.classList.add('keyFocus')
+},true)
 const editSongName=bindNameSettings()
 document.querySelectorAll('[data-win]').forEach(el=>el.onclick=()=>player.window(el.dataset.win))
-document.querySelectorAll('.exit').forEach(el=>el.onclick=()=>el.parentNode.close())
+document.querySelectorAll('.exit').forEach(el=>el.onclick=()=>el.closest('dialog').close())
 
 let all=[],visible=[],current,filter='Все',busy=false,pending=false,timer
 let phoneRows=[],phoneRevision='',phoneLive=false,phoneObject='',phoneLoading
@@ -105,11 +111,21 @@ const journal=createListening(localStorage,music,()=>toast(tr('Не удалос
 const chartFilters=bindChartFilters()
 const libraryUI=bindLibraryModes()
 const lineup=createPlayOrder()
-let matchTimer
+let returning=transport?.resume()
+if(returning){
+  lineup.resume(returning.queue)
+  current=lineup.active()
+  account.resume(returning.play)
+}
+let matchTimer,scrollIdle,pendingMatches=false
 function applyMatches(){
   clearTimeout(matchTimer)
+  // Regrouping thousands of songs replaces the queue and the mounted list.
+  // Coalesce matches discovered while dragging the scrollbar into one pass.
+  if(scrollIdle){pendingMatches=true;return}
+  pendingMatches=false
   // Don't rebuild the list in the middle of a click, drag or menu action.
-  if(busy||document.querySelector('dialog[open],:popover-open,.lifting,.row:active,.queueItem:active')){
+  if(busy||document.querySelector('dialog:modal,:popover-open,.lifting,.row:active,.queueItem:active')){
     matchTimer=setTimeout(applyMatches,400)
     return
   }
@@ -123,17 +139,22 @@ window.addEventListener('wave-power',()=>{
 })
 const queuePanel=createQueuePanel(lineup)
 let hasDownloads=false
-let order=localStorage.order||'recent'
+let order=Object.hasOwn(libraryTools.labels,localStorage.order)?localStorage.order:'recent'
+const lengths=libraryTools.index(()=>render(true,false,false,true),surface.hidden)
+window.addEventListener('wave-visibility',lengths.resume)
+document.addEventListener('visibilitychange',lengths.resume)
+$('query').title='length>=120 length<240'
 const fav=new Set(JSON.parse(localStorage.favorites||'[]'))
 const previewLikes=JSON.parse(localStorage.previewLikes||'{}')
 const speeds={ht:.75,nm:1,dt:1.5,nc:1.5,dc:.75,custom:playbackRate(localStorage.customRate)}
 const nightcore=createNightcore(audio,$('drums'),()=>outputs.effects())
 const hitPlayer=createHitPlayer(audio,()=>outputs.effects(),value=>changeVolume(value,true))
-const outputs=createAudioOutput({
+const outputs=transport?transport.outputs(outputRenderer(),key=>toast(tr(key))):createAudioOutput({
   audio,media:navigator.mediaDevices,storage:localStorage,makeContext:()=>new AudioContext(),
   canRoute:typeof AudioContext!=='undefined'&&typeof AudioContext.prototype.setSinkId==='function',
   changed:outputRenderer(),notice:key=>toast(tr(key))
 })
+const trackPrefs=createTrackPlayback(localStorage,()=>toast(tr('Не удалось сохранить изменения')))
 const segment=bindSegment()
 const tonePrefs=wavePitch.preferences(localStorage,()=>toast(tr('Недостаточно места')))
 audio.init({
@@ -141,7 +162,7 @@ audio.init({
   unavailable:()=>toast(tr('Обработка звука недоступна')),
   pitch:next=>tonePrefs.value(next?lineup.nextTrack():current),
   level:surface.level,analyze:surface.analyze,
-  next:()=>lineup.nextTrack()?.audio,advance:()=>step(1),
+  next:()=>lineup.nextTrack()?.audio,nextSettings:()=>trackPrefs.next(lineup.nextTrack()),advance:()=>step(1,false),
   segment:()=>$('enableAB').checked||roomSession?.hosting()
 })
 bindSoundMenus()
@@ -196,25 +217,245 @@ function favorite(t){
   if(filter==='fav'||filter==='profile'||filter==='artist')render(true)
   update()
 }
-function drawRow(t,index){
-  if(!t.hiddenRef)audioMatches.request(t)
-  const row=tag('div','','row')
-  row.tabIndex=0
+// The decoder can scale JPEG at decode time, before allocating a full
+// RGBA bitmap. Keep the original route for other formats and older runtimes.
+async function smallJpeg(blob,size,signal,sleeve=false){
+  if(typeof ImageDecoder==='undefined')return
+  const decoder=new ImageDecoder({type:'image/jpeg',data:blob.stream(),desiredWidth:size*2,desiredHeight:size*2})
+  const stop=()=>decoder.close()
+  signal?.addEventListener('abort',stop,{once:true})
+  try{
+    const {image}=await decoder.decode()
+    // JPEG subsampling uses discrete steps. Never stretch a smaller
+    // native frame to fill the square sleeve. Use the original path.
+    if(sleeve&&Math.min(image.displayWidth,image.displayHeight)<size){
+      image.close()
+      return
+    }
+    return image
+  }finally{
+    signal?.removeEventListener('abort',stop)
+    if(!sleeve||!signal?.aborted)decoder.close()
+  }
+}
+// Software-rendered Linux desktops share the reduced modes’ first-load path.
+const efficientLinuxDesktop=()=>player.platform==='linux'&&(player.softwareDisplay||surface.mode()!=='standard')
+// Scale display copies only. Leave export, zoom and storyboards alone.
+async function thumbnail(url,size,signal,aspect=1){
+    const response=await fetch(url,{signal})
+    if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024){
+      await response.body?.cancel()
+      return url
+    }
+    const blob=await response.blob()
+    // Lazer resources have no file extension. Preserve animated formats.
+    const header=new Uint8Array(await blob.slice(0,256).arrayBuffer())
+    const png=header[0]===137&&header[1]===80&&header[2]===78&&header[3]===71
+    if(png){
+      // Only shrink confirmed static PNGs. Animation control precedes the
+      // first IDAT. On long ancillary headers let the browser decide.
+      if(aspect===1&&surface.mode()==='standard'&&size>112)return url
+      const view=new DataView(header.buffer,header.byteOffset,header.byteLength)
+      let found=false
+      for(let pos=8;pos+8<=header.length;pos+=12+view.getUint32(pos)){
+        const kind=view.getUint32(pos+4)
+        if(kind===0x6163544c)return url
+        if(kind===0x49444154){found=true;break}
+      }
+      if(!found)return url
+    }else if(header[0]!==255||header[1]!==216||header[2]!==255)return url
+    if(signal?.aborted)return
+    // The full-size JPEG can overlap the waveform worker on first play.
+    // Request native JPEG scaling for the Linux Lightweight sleeve too.
+    // Abort closes this decoder if the restored track is replaced mid-load.
+    const sleeve=size>112&&aspect===1&&player.platform==='linux'&&surface.mode()==='light'
+    const small=!png&&(size<=112||sleeve)?await smallJpeg(blob,size,signal,sleeve).catch(()=>null):null
+    if(signal?.aborted){small?.close();return}
+    // Avoid upscaling small static PNGs before immediately reducing them again.
+    // The width is the unsigned IHDR field, after the signature and chunk header.
+    const compactPng=png&&efficientLinuxDesktop()&&header.length>=24
+    const widthHint=compactPng?new DataView(header.buffer,header.byteOffset,header.byteLength).getUint32(16):0
+    const resizeWidth=widthHint?Math.min(widthHint,2*size):2*size
+    const image=small||await createImageBitmap(blob,{resizeWidth,resizeQuality:'medium'})
+    try{
+      if(signal?.aborted)return
+      const w=image.displayWidth||image.width,h=image.displayHeight||image.height
+      const width=Math.min(w,h*aspect),height=width/aspect
+      const canvas=document.createElement('canvas')
+      canvas.width=Math.min(size,Math.round(width))
+      canvas.height=Math.max(1,Math.round(canvas.width/aspect))
+      const ctx=canvas.getContext('2d',{alpha:png,willReadFrequently:true})
+      ctx.imageSmoothingQuality='high'
+      ctx.drawImage(image,(w-width)/2,(h-height)/2,width,height,0,0,canvas.width,canvas.height)
+      image.close()
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,png?'image/png':'image/jpeg',size>112 ? .96 : .9))
+      canvas.width=canvas.height=0
+      if(!jpeg)return url
+      return new Promise(resolve=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve(reader.result)
+        reader.onerror=()=>resolve(url)
+        reader.readAsDataURL(jpeg)
+      })
+    }finally{image.close()}
+}
+const rowCover=(()=>{
+  const cache=new Map(),waiting=new Map()
+  let firstBatch=true,startupReleased=false
+  const limit=()=>surface.mode()==='gaming'?16:surface.mode()==='light'?32:128
+  function trim(){while(cache.size>limit())cache.delete(cache.keys().next().value)}
+  window.addEventListener('wave-mode',trim)
+  let running=0,epoch=0,settle,queued=false,lastMove=-Infinity,fastUntil=0
+  function schedule(){
+    queued=false
+    const now=performance.now()
+    const fast=fastUntil>now
+    if(surface.mode()==='standard'&&!fast)return pump()
+    for(const [url,targets] of waiting){
+      if(!targets.busy&&!targets.some(img=>img.isConnected))waiting.delete(url)
+    }
+    clearTimeout(settle)
+    settle=setTimeout(()=>{settle=null;pump()},surface.mode()==='gaming'?95:surface.mode()==='light'?55:40)
+  }
+  async function pump(){
+    if(settle||running>=(surface.saving()?1:2))return
+    // In Gaming Mode release startup resources before the first full
+    // image decode can overlap the parsed library. The normal end-of-batch
+    // cleanup still releases the temporary full-size image buffers.
+    if(firstBatch&&!startupReleased&&all.length>500&&surface.mode()==='gaming'&&!scrollIdle&&
+       !audio.paused&&audio.readyState>=3&&player.releaseArtwork){
+      startupReleased=true
+      player.releaseArtwork()
+    }
+    const generation=epoch
+    for(const [url,targets] of waiting){
+      if(targets.busy)continue
+      if(!targets.some(img=>img.isConnected)){waiting.delete(url);continue}
+      running++
+      targets.busy=true
+      const size=surface.mode()==='standard'?112:Math.min(112,Math.ceil(48*devicePixelRatio))
+      // The sleeve is already a square display copy. Avoid decoding the
+      // full source again for the same visible row.
+      const sleeve=jacket?.url===url&&jacket.size>=size?jacket:null
+      const copy=sleeve&&(sleeve.src||await sleeve.ready)
+      if(generation!==epoch||!targets.some(img=>img.isConnected)){
+        running--
+        if(generation===epoch)waiting.delete(url)
+        return pump()
+      }
+      const result=copy||await thumbnail(url,size).catch(()=>url)
+      running--
+      if(generation!==epoch)return pump()
+      waiting.delete(url)
+      if(!copy)cache.set(url,result)
+      trim()
+      for(const img of targets)if(img.isConnected)img.src=result
+      return pump()
+    }
+    // Drop unused load-time resources once the first visible covers are
+    // ready. Keep the thumbnails, and never flush on scrolling or track skips.
+    if(firstBatch&&!running&&!waiting.size){
+      firstBatch=false
+      if(surface.mode()==='gaming'||all.length>500||efficientLinuxDesktop())player.releaseArtwork?.()
+    }
+  }
+  window.addEventListener('wave-park',()=>{clearTimeout(settle);settle=null;epoch++;cache.clear();waiting.clear()})
+  function request(img,url){
+    if(cache.has(url)){
+      const hit=cache.get(url)
+      cache.delete(url)
+      cache.set(url,hit)
+      img.src=hit
+      return
+    }
+    if(!url.startsWith('file:///')){img.src=url;return}
+    if(!waiting.has(url))waiting.set(url,[])
+    const targets=waiting.get(url)
+    targets.push(img)
+    // drawRow attaches the new image synchronously after this call.
+    if(!queued){queued=true;queueMicrotask(schedule)}
+  }
+  // Avoid starting full file decodes for covers crossing the screen in a
+  // wheel fling. Cache hits remain synchronous, even at the highest speed.
+  request.moving=(distance)=>{
+    const now=performance.now()
+    if(distance>=24&&now-lastMove<40)fastUntil=now+40
+    lastMove=now
+  }
+  // The settings preview reuses its two image nodes across songs. Detach
+  // them from an outstanding list request without aborting the list's work.
+  request.detach=(img,url)=>{
+    const targets=waiting.get(url)
+    if(!targets)return
+    const i=targets.indexOf(img)
+    if(i!==-1)targets.splice(i,1)
+  }
+  request.cached=url=>cache.get(url)
+  request.shouldWait=url=>fastUntil>performance.now()&&url.startsWith('file:///')&&!cache.has(url)
+  return request
+})()
+function rowInfo(t){
+  if(order==='short'||order==='long'||$('query').value.toLowerCase().includes('length')){
+    const sec=Math.floor(lengths.duration(t))
+    if(sec)return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')
+  }
+  return (t.stableCopy||t.lazerCopy)&&filter!=='lazer'&&filter!=='stable'?'stable · lazer':tr(t.source)
+}
+function addThumbnail(thumb,url){
+  const img=new Image()
+  img.alt=''
+  img.decoding='async'
+  img.onerror=()=>img.remove()
+  rowCover(img,url)
+  thumb.append(img)
+}
+function drawRow(t,index,spares){
+  if(!t.hiddenRef&&!scrollIdle)audioMatches.request(t)
+  // Reuse ordinary local rows only within the same scroll event. Special
+  // rows keep their own controls. Nothing is retained outside the viewport.
+  const plain=(t.source==='lazer'||t.source==='stable')&&
+    !t.recordings&&!t.versions&&!t.pool&&!t.hiddenRef&&!t.phoneVersion&&!t.featureId&&
+    (filter==='Все'||filter==='stable'||filter==='lazer')
+  const reuse=plain&&spares?.pop()
+  const row=reuse||tag('div','','row')
+  if(!reuse)row.tabIndex=0
+  else row.classList.remove('located')
   row.track=t
   row.dataset.index=index
   row.style.top=index*rowHeight+'px'
   row.classList.toggle('selected',music.sameTrack(t,current))
   row.title=[music.artist(t)+' — '+music.title(t),t.mapper].filter(Boolean).join(' · ')
-  const number=tag('span',String(t.albumNumber||index+1).padStart(2,'0'),'index')
-  const thumb=tag('span','','thumb')
-  row.append(number,thumb)
-  if(t.cover){
-    const img=new Image()
-    img.alt=''
-    img.decoding='async'
-    img.onerror=()=>img.remove()
-    img.src=t.pool&&t.source==='превью'?t.cover.replace('cover.jpg','list.jpg'):t.cover
-    thumb.append(img)
+  let historyLabel=''
+  if((t.lazerPlays||t.lazerPlayed)&&!t.pool&&!t.hiddenRef&&filter!=='artist'&&filter!=='profile'){
+    const mix=shelf.activeMix()
+    if(t.lazerPlays&&(mix==='lazerFrequent'||order==='lazerPlays'&&shelf.group()==='Все')){
+      historyLabel='×'+t.lazerPlays.toLocaleString(language())
+      row.title+=' · '+tr('Сыграно в lazer')+' '+historyLabel
+    }else if(t.lazerPlayed&&(mix==='lazerRecent'||order==='lazerPlayed'&&shelf.group()==='Все')){
+      historyLabel=new Date(t.lazerPlayed).toLocaleDateString(language())
+      row.title+=' · '+tr('Последняя игра в lazer')+' '+historyLabel
+    }
+  }
+  const parts=row.localParts
+  const label=String(t.albumNumber||index+1).padStart(2,'0')
+  const number=parts?.number||tag('span',label,'index')
+  const thumb=parts?.thumb||tag('span','','thumb')
+  if(parts){
+    number.textContent=label
+    thumb.replaceChildren()
+  }else row.append(number,thumb)
+  // A fling can pass hundreds of local files. Don't create throwaway
+  // image nodes or queue decodes for them. Slow scrolling is unaffected.
+  if(t.cover&&!(plain&&scrollIdle&&rowCover.shouldWait(t.cover)))
+    addThumbnail(thumb,t.pool&&t.source==='превью'?t.cover.replace('cover.jpg','list.jpg'):t.cover)
+  if(parts){
+    parts.meta.firstChild.textContent=music.title(t)
+    parts.meta.lastChild.textContent=music.artist(t)+(historyLabel?' · '+historyLabel:'')
+    parts.info.textContent=rowInfo(t)
+    const liked=music.contains(fav,t)
+    parts.heart.classList.toggle('active',liked)
+    parts.heart.setAttribute('aria-pressed',String(liked))
+    return row
   }
   const meta=tag('div','','meta'),heart=tag('button')
   meta.append(tag('div',music.title(t)),tag('small',music.artist(t)))
@@ -232,6 +473,7 @@ function drawRow(t,index){
     meta.lastChild.replaceChildren(tag('span',music.artist(t)),' · '+count)
     row.title+=' · '+tr(t.mapPlays?'Игры на карте osu!':'Мои прослушивания')+' '+amount.toLocaleString(language())
   }
+  if(historyLabel)meta.lastChild.append(' · '+historyLabel)
   if(t.hiddenRef){
     row.tabIndex=-1
     const restore=tag('button',tr('Восстановить'),'restoreTrack')
@@ -244,8 +486,10 @@ function drawRow(t,index){
   heart.title=tr('В любимые')
   heart.setAttribute('aria-label',heart.title)
   heart.classList.toggle('active',music.contains(fav,t))
-  heart.onclick=e=>{e.stopPropagation();favorite(t)}
+  heart.setAttribute('aria-pressed',String(heart.classList.contains('active')))
+  heart.onclick=e=>{e.stopPropagation();favorite(row.track)}
   row.onclick=()=>{
+    const t=row.track
     if(roomSession?.following())return roomSession.pick(t)
     if(music.sameTrack(t,current) && !audio.paused)return audio.pause()
     if(t.audio===current?.audio && t.pool===current.pool){
@@ -272,9 +516,10 @@ function drawRow(t,index){
   if(t.pool)tournaments.decorate(row,t,meta)
   else{
     if(t.ref?.count&&filter==='profile')meta.lastChild.textContent+=' · ×'+t.ref.count
-    const source=(t.stableCopy||t.lazerCopy)&&!['lazer','stable'].includes(filter)?'stable · lazer':tr(t.source)
-    row.append(meta,tag('small',source))
-    if(t.phoneVersion&&t.setId&&!t.localAudio&&!installedPhoneSets.has(t.setId))
+    const info=tag('small',rowInfo(t))
+    row.append(meta,info)
+    if(plain)row.localParts={number,thumb,meta,info,heart}
+    if(t.phoneVersion&&t.setId&&!t.localAudio&&!phoneSets().has(t.setId))
       row.append(tournaments.button('import','Скачать на osu!',()=>mapCommand('official',t.setId)))
     if(t.source==='превью'&&t.setId)row.append(tournaments.button('site','Открыть на osu!',()=>player.map('set',t.setId)))
     if(t.featureId)row.append(tournaments.button('site','Открыть на osu!',()=>player.artistData('open',t.artist,{group:'profile',label:'osu! Featured Artist'})))
@@ -283,8 +528,8 @@ function drawRow(t,index){
   }
   const versions=versionButton(t)
   if(versions)meta.after(versions)
-  row.append(shelf.button(t))
-  queuePanel.attach(row,t)
+  row.append(shelf.button(row))
+  queuePanel.attach(row)
   return row
 }
 
@@ -292,30 +537,103 @@ function drawRow(t,index){
 const list=$('list')
 const rowHeight=64
 const rows=tag('div','','rows')
-function viewport(){
-  if(!visible.length || !list.clientHeight)return
-  const start=Math.max(0,Math.floor(list.scrollTop/rowHeight)-3)
-  const end=Math.min(visible.length,Math.ceil((list.scrollTop+list.clientHeight)/rowHeight)+3)
-  const mounted=new Set()
-  for(const row of [...rows.children]){
-    const i=Number(row.dataset.index)
-    if(i<start||i>=end)row.remove()
-    else mounted.add(i)
+window.addEventListener('wave-park',()=>{
+  clearTimeout(scrollIdle)
+  scrollIdle=null
+  list.classList.remove('scrolling')
+  // The spacer keeps the scroll position while the row images are released.
+  rows.replaceChildren()
+  $('image').removeAttribute('src')
+  setMiniArt(null)
+  for(const t of phoneArt.keys())if(t!==current){
+    t.cover=''
+    t.artChecked=false
+    phoneArt.delete(t)
   }
-  for(let i=start;i<end;i++)if(!mounted.has(i)){
-    const row=drawRow(visible[i],i)
-    if(Number(rows.firstChild?.dataset.index)>i)rows.prepend(row)
-    else rows.append(row)
+})
+window.addEventListener('wave-restore',()=>{
+  if(pendingMatches)applyMatches()
+  viewport()
+  refreshArtwork()
+})
+let previousTop=0,linuxSleeveHeight=0,linuxListHeight=0
+function viewport(event,firstPage=false){
+  if(surface.parked()||!visible.length)return
+  const height=firstPage?linuxListHeight:list.clientHeight
+  if(!height)return
+  // Sample the sleeve while layout is already clean. Restoring the title
+  // and the library changes the DOM before refreshArtwork() runs on Linux.
+  if(!firstPage&&player.platform==='linux'&&!linuxSleeveHeight)linuxSleeveHeight=$('sleeve').clientHeight
+  const top=firstPage?0:list.scrollTop,mode=surface.mode()
+  if(event?.type==='scroll'){
+    rowCover.moving(Math.abs(top-previousTop))
+    if(!scrollIdle){
+      list.classList.add('scrolling')
+      audioMatches.leaveViewport(current,lineup.nextTrack())
+    }
+    clearTimeout(scrollIdle)
+    scrollIdle=setTimeout(endScroll,50)
+  }
+  previousTop=top
+  const extra=mode==='gaming'?0:mode==='light'?1:3
+  const start=Math.max(0,Math.floor(top/rowHeight)-extra)
+  const end=Math.min(visible.length,Math.ceil((top+height)/rowHeight)+extra)
+  // The children are ordered, including after a jump backwards. Usually
+  // just one edge changes. Avoid a fresh Set and a DOM scan each frame.
+  const scrolling=event?.type==='scroll'
+  if(scrolling&&rows.childElementCount===end-start&&Number(rows.firstChild?.dataset.index)===start)return
+  let spares
+  function drop(row){
+    if(scrolling&&row.localParts&&!row.contains(document.activeElement)&&!row.matches(':active')){
+      spares??=[]
+      spares.push(row)
+    }
+    row.remove()
+  }
+  while(rows.firstChild&&+rows.firstChild.dataset.index<start)drop(rows.firstChild)
+  while(rows.lastChild&&+rows.lastChild.dataset.index>=end)drop(rows.lastChild)
+  if(scrolling){
+    // Scroll events only shift a contiguous range. A library update can
+    // leave holes between retained rows and always takes the full path.
+    const first=rows.firstChild?+rows.firstChild.dataset.index:start
+    const after=rows.lastChild?+rows.lastChild.dataset.index+1:start
+    for(let i=first-1;i>=start;i--)rows.prepend(drawRow(visible[i],i,spares))
+    for(let i=after;i<end;i++)rows.append(drawRow(visible[i],i,spares))
+  }else{
+    let cursor=rows.firstChild
+    for(let i=start;i<end;i++){
+      if(cursor&&Number(cursor.dataset.index)===i)cursor=cursor.nextSibling
+      else rows.insertBefore(drawRow(visible[i],i,spares),cursor)
+    }
   }
   if(phoneRevision)queueMicrotask(fetchPhoneArt)
 }
+function endScroll(){
+  scrollIdle=null
+  list.classList.remove('scrolling')
+  if(pendingMatches)applyMatches()
+  if(!surface.parked()){
+    for(const row of rows.children){
+      const thumb=row.localParts?.thumb
+      if(thumb&&!thumb.firstChild&&row.track.cover)addThumbnail(thumb,row.track.cover)
+      if(!row.track.hiddenRef)audioMatches.request(row.track)
+    }
+  }
+}
 list.onscroll=viewport
-new ResizeObserver(viewport).observe(list)
-function render(preserve=false,locate=false,incremental=false){
-  const q=$('query').value.toLowerCase().trim()
-  const top=list.scrollTop
+window.addEventListener('wave-mode',viewport)
+new ResizeObserver(entries=>{
+  if(player.platform==='linux')linuxListHeight=Math.round(entries[0].contentRect.height)
+  viewport(entries)
+}).observe(list)
+function render(preserve=false,locate=false,incremental=false,fromIndex=false){
+  const {q,limits}=libraryTools.parse($('query').value.toLowerCase().trim())
+  // Reading scrollTop flushes all pending layout, even before the first
+  // row exists. A fresh Linux list has no position or anchor to preserve.
+  const top=player.platform==='linux'&&!preserve?0:list.scrollTop
   const anchor=visible[Math.floor(top/rowHeight)]?.audio
   if(shelf.layout(preserve)){
+    lengths.stop()
     chartFilters.display(0)
     visible=[]
     rows.replaceChildren()
@@ -328,12 +646,20 @@ function render(preserve=false,locate=false,incremental=false){
     const local=new Set(songs.map(music.favoriteKey))
     songs=songs.concat(phoneRows.filter(t=>music.contains(fav,t)&&!local.has(music.favoriteKey(t))))
   }
-  if(filter==='phone'&&order!=='recent')songs=songs.slice().sort((a,b)=>collator.compare(music.title(a),music.title(b)))
+  if(filter==='phone'&&order==='title')songs=songs.slice().sort((a,b)=>collator.compare(music.title(a),music.title(b)))
   const alias=filter==='Все'&&artists.search(q,[])
   const performer=alias&&artists.identify(alias)
   visible=music.distinct((bySource?songs.map(t=>music.forSource(t,filter)):songs)
     .filter(t=>t&&(filter==='hidden'||!journal.hidden(t))&&(!q||music.matches(t,q)||performer&&artists.matches(performer,t))))
   visible=chartFilters.apply(visible)
+  const timed=limits.length||order==='short'||order==='long'
+  if(!fromIndex){
+    if(timed)lengths.scan(visible.slice())
+    else lengths.stop()
+  }
+  if(limits.length)visible=visible.filter(t=>libraryTools.matches(lengths.duration(t),limits))
+  if(order!=='recent'&&order!=='title')visible.sort(libraryTools.compare(order,music,collator,lengths.duration))
+  $('sort').setAttribute('aria-busy',String(lengths.busy()))
   shelf.artistResult(q)
   chartFilters.display(visible.length)
   $('playList').disabled=!visible.length
@@ -351,6 +677,12 @@ function render(preserve=false,locate=false,incremental=false){
       row.querySelector('.index').textContent=String(track.albumNumber||index+1).padStart(2,'0')
     })
     for(const row of mounted.values())row.remove()
+    // An incremental import may change the relative order of retained rows.
+    let cursor=rows.firstChild
+    for(const row of [...rows.children].sort((a,b)=>a.dataset.index-b.dataset.index)){
+      if(row===cursor)cursor=cursor.nextSibling
+      else rows.insertBefore(row,cursor)
+    }
   }else rows.replaceChildren()
   rows.style.height=visible.length*rowHeight+'px'
   if(!keep)list.replaceChildren(rows)
@@ -358,9 +690,16 @@ function render(preserve=false,locate=false,incremental=false){
   // rows away, and multiple recordings can share a title or a beatmap set.
   const target=locate&&current?visible.findIndex(t=>music.sameTrack(t,current)):-1
   const i=preserve&&top>0?visible.findIndex(t=>t.audio===anchor):-1
-  if(target>=0)list.scrollTop=target*rowHeight-(list.clientHeight-rowHeight)/2
-  else list.scrollTop=i>=0?i*rowHeight+top%rowHeight:preserve?top:0
-  viewport()
+  // A new library starts at the top. Do not flush layout between inserting
+  // the list and restoring the title. ResizeObserver runs before first paint
+  // and corrects the range after layout if the list has changed size.
+  const firstPage=efficientLinuxDesktop()&&!loaded&&
+    !preserve&&!locate&&visible.length>0&&previousTop===0&&!rows.childElementCount
+  if(!firstPage){
+    if(target>=0)list.scrollTop=target*rowHeight-(list.clientHeight-rowHeight)/2
+    else list.scrollTop=i>=0?i*rowHeight+top%rowHeight:preserve?top:0
+  }
+  viewport(undefined,firstPage)
   if(target>=0)rows.querySelector('[data-index="'+target+'"]')?.classList.add('located')
   if(!visible.length){
     if(filter!=='phone'&&!all.length&&(waitingForDrive||busy)&&filter==='Все'&&libraryUI.scanning())return
@@ -389,6 +728,23 @@ function render(preserve=false,locate=false,incremental=false){
     if(shelf.group()==='Все'&&!all.length&&filter!=='hidden')list.append(Object.assign(tag('button',tr('Добавить папку'),'pink'),{onclick:()=>load('add')}))
   }
 }
+// Only an explicit paste opens a link. Do not monitor the clipboard or intercept text edits.
+document.addEventListener('paste',event=>{
+  if(event.defaultPrevented||document.querySelector('dialog[open]')||
+    event.target!==$('query')&&(event.target.isContentEditable||event.target.matches('input,textarea,select')))return
+  const value=event.clipboardData?.getData('text/plain')?.trim()
+  if(!value?.startsWith(trackPrefix))return
+  event.preventDefault()
+  withTrackLinks(links=>links.open(value))
+})
+$('query').addEventListener('keydown',event=>{
+  const value=event.target.value.trim()
+  if(event.key!=='Enter'||!value.startsWith(trackPrefix))return
+  event.preventDefault()
+  event.target.value=''
+  render(false,true)
+  withTrackLinks(links=>links.open(value))
+})
 $('query').oninput=()=>render(false,!$('query').value.trim())
 $('locateTrack').onclick=()=>{
   const track=all.find(t=>music.sameTrack(t,current))
@@ -398,20 +754,31 @@ $('locateTrack').onclick=()=>{
   if(undo)toast(tr('Чтобы показать трек, фильтры сброшены'),undo)
 }
 const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'})
-const installedPhoneSets=new Set()
-function sortLibrary(){
-  installedPhoneSets.clear()
+let installedPhoneSets
+function phoneSets(){
+  if(installedPhoneSets)return installedPhoneSets
+  installedPhoneSets=new Set()
   for(const t of all)if(t.audio?.startsWith('file:')){
     for(const copy of music.copies(t)){
       installedPhoneSets.add(copy.setId)
       for(const c of copy.charts||[])if(c.setId)installedPhoneSets.add(c.setId)
     }
   }
-  $('sort').querySelector('span').textContent=order==='recent'?tr('Сначала новые'):tr('По названию')
-  all.sort((a,b)=>(order==='recent' && (b.added||0)-(a.added||0))||collator.compare(music.title(a),music.title(b)))
+  return installedPhoneSets
 }
-$('sort').onclick=()=>{
-  localStorage.order=order=order==='recent'?'title':'recent'
+function sortLibrary(){
+  installedPhoneSets=null
+  const select=$('sortChoice')
+  const modes=Object.entries(libraryTools.labels).filter(([v])=>!v.startsWith('lazer')||all.some(t=>t[v]>0))
+  const preferred=localStorage.order
+  order=modes.some(([v])=>v===preferred)?preferred:'recent'
+  select.replaceChildren(...modes.map(([v,k])=>new Option(tr(k),v)))
+  select.value=order
+  $('sort').querySelector('span').textContent=tr(libraryTools.labels[order])
+  all.sort(libraryTools.compare(order==='title'?'title':'recent',music,collator,lengths.duration))
+}
+$('sortChoice').onchange=()=>{
+  localStorage.order=order=$('sortChoice').value
   sortLibrary()
   window.dispatchEvent(new Event('connect-library'))
   render()
@@ -489,7 +856,8 @@ function chooseVersion(track){
 function sameEntry(a,b){
   if(!a||!b)return a===b
   return a.audio===b.audio && a.title===b.title && a.cover===b.cover && a.artist===b.artist &&
-    a.added===b.added && a.mapper===b.mapper && a.map===b.map && a.visuals===b.visuals &&
+    a.added===b.added && a.lazerPlays===b.lazerPlays && a.lazerPlayed===b.lazerPlayed && a.mapper===b.mapper && a.map===b.map && a.visuals===b.visuals &&
+    ((!a.otherCovers&&!b.otherCovers)||JSON.stringify(a.otherCovers)===JSON.stringify(b.otherCovers))&&
     a.setId===b.setId && a.mapId===b.mapId && a.source===b.source && a.audioBytes===b.audioBytes &&
     a.titleUnicode===b.titleUnicode && a.artistUnicode===b.artistUnicode &&
     JSON.stringify(a.charts)===JSON.stringify(b.charts)&&
@@ -514,14 +882,68 @@ async function load(action){
     let result=regroup?lastResult:await player.library(action,lastResult?.revision)
     if(!result)return
     if(result.deferred){
+      if(result.manualLibrary){
+        sourcesPanel.displayMode(true)
+        if(!lastResult?.tracks?.length)list.replaceChildren(Object.assign(tag('button',tr('Проверить сейчас'),'pink'),{onclick:()=>load('refresh')}))
+      }
       window.dispatchEvent(new Event('connect-library'))
       return
     }
     if(result.notice)return sourcesPanel.message(result.notice)
     const unchanged=!regroup&&result.revision&&result.revision===lastResult?.revision
     if(!regroup&&result.revision){
-      const {data,...status}=result
-      const payload=unchanged?{tracks:lastResult.tracks,collections:lastResult.collections}:JSON.parse(data)
+      const {data,lists,...status}=result
+      let payload
+      if(unchanged)payload={tracks:lastResult.tracks,collections:lastResult.collections}
+      else if(Array.isArray(data)){
+        const tracks=[]
+        // Repeated difficulty tags are read-only. Intern just within this
+        // snapshot so replacing the library never retains the old vocabulary.
+        const share=music.tagPool()
+        // Keep only a short-lived dictionary of recurring names. Strings
+        // are immutable, unlike the chart records used by per-track edits.
+        const names=new Map()
+        function sharedName(value){
+          if(!value||typeof value!=='string'||value.length>80)return value
+          const known=names.get(value)
+          if(known!==undefined)return known
+          if(names.size<4096)names.set(value,value)
+          return value
+        }
+        // The reply belongs to this load only. Release each decoded slice
+        // immediately when the bridge supplies a mutable array.
+        const mutable=!Object.isFrozen(data)
+        let decoder
+        for(let part=0;part<data.length;part++){
+          // Primed IPC replies own one buffer per batch. Tray restores and
+          // ordinary scans still supply the original plain JSON strings.
+          const chunk=data[part]
+          let batch
+          if(ArrayBuffer.isView(chunk)){
+            decoder??=new TextDecoder('utf-8',{fatal:true})
+            batch=JSON.parse(decoder.decode(chunk))
+            if(chunk.byteLength===chunk.buffer.byteLength)chunk.buffer.transfer?.(0)
+          }else batch=JSON.parse(chunk)
+          if(mutable)data[part]=null
+          for(const row of batch){
+            if(row.artist)row.artist=sharedName(row.artist)
+            if(row.mapper)row.mapper=sharedName(row.mapper)
+            // The first lazer chart hash is also the tail of its map URL.
+            // Share the string backing without changing the wire format.
+            const first=row.charts?.[0]
+            if(row.source==='lazer'&&typeof first?.file==='string'&&first.file.length===64&&
+               typeof row.map==='string'&&row.map.endsWith(first.file))
+              first.file=row.map.slice(-64)
+            for(const chart of row.charts||[]){
+              if(chart.name)chart.name=sharedName(chart.name)
+              if(chart.lang)chart.lang=share(chart.lang)
+              if(chart.genre)chart.genre=share(chart.genre)
+            }
+          }
+          tracks.push(...batch)
+        }
+        payload={tracks,collections:lists===undefined?undefined:JSON.parse(lists)}
+      }else payload=JSON.parse(data)
       if(!unchanged&&result.delta){
         // A deferred first verification has no scanner positions yet. Keep
         // existing rows mounted if the verified metadata is identical.
@@ -551,9 +973,12 @@ async function load(action){
     if(!background||errors.length)libraryUI.group(result)
     if(errors.length&&!automatic&&!regroup)toast(tr('Не все папки прочитаны. Подробности в настройках папок.'))
     if(sameSources&&loaded&&!waitingForDrive&&(automatic||action===undefined))return
+    const savedCovers=localStorage.trackCovers
+    if(savedCovers)music.restoreCovers(result.tracks,savedCovers)
     const local=music.dedupe(result.tracks,versionChoices)
     const groups=audioMatches.prepare(local.unique)
     const {unique:tracks,alias}=music.mergeRecordings(local,groups,versionChoices,action==='versions'?null:current)
+    sourcesPanel.count(tracks.length)
     if(music.migrateHearts(fav,tracks,previewLikes,localStorage.last)){
       localStorage.favorites=JSON.stringify([...fav])
       localStorage.previewLikes=JSON.stringify(previewLikes)
@@ -569,12 +994,15 @@ async function load(action){
         const prev=old.get(t.audio)
         return sameEntry(prev,t)&&sameEntry(prev?.stableCopy,t.stableCopy)
       }))return
-    const installed=new Set(result.tracks.map(t=>t.setId).filter(Boolean))
-    all=[...all.filter(t=>t.source==='превью'&&!installed.has(t.setId)),...tracks]
+    const previews=all.filter(t=>t.source==='превью')
+    if(previews.length){
+      const installed=new Set(result.tracks.map(t=>t.setId).filter(Boolean))
+      all=[...previews.filter(t=>!installed.has(t.setId)),...tracks]
+    }else all=tracks.slice()
     sortLibrary()
     journal.sync(all)
     chartFilters.sync(all,result.tracks)
-    const byPath=music.paths(all)
+    const byPath=current||collections.some(c=>c.songs.length)?music.paths(all):null
     shelf.syncCollections(collections,byPath)
     collectionSnapshot=snapshot
     let lookup
@@ -610,7 +1038,8 @@ async function load(action){
     }
     const replacement=current&&!disconnected&&lineup.refresh(refreshed)
     render(loaded,false,automatic)
-    if(disconnected||!current&&(all.length||waitingForDrive||offline(localStorage.last)))restoreSession()
+    const restoring=disconnected||!current&&(all.length||waitingForDrive||offline(localStorage.last))
+    if(restoring)restoreSession()
     else if(!current){caption();update();queuePanel.draw(true)}
     else if(!replacement)select(undefined)
     else if(current.audio!==replacement.audio){
@@ -629,7 +1058,8 @@ async function load(action){
       caption()
       update()
     }
-    if(current)saveOrder()
+    // restoreSession selects the track and already persists the complete queue.
+    if(current&&!restoring)saveOrder()
     queuePanel.draw()
     if(loaded && incoming.length && automatic && innerWidth>600){
       toast(tr('Новых треков в библиотеке')+' · '+incoming.length)
@@ -653,24 +1083,73 @@ $('settings').onclick=$('librarySettings').onclick=()=>{sourcesPanel.draw();$('f
 $('rescan').onclick=()=>load('refresh')
 $('add').onclick=()=>load('add')
 $('online').onclick=()=>$('web').showModal()
-function mapStatus({state,name,bytes,total,left}){
+// The UI only formats snapshots. Network work and speed sampling stay in main.
+let mapTransfer,updateTransfer
+function fileAmount(bytes){
+  if(!bytes)return '0 '+tr('МБ')
+  return bytes<1e6?Math.ceil(bytes/1000)+' '+tr('КБ'):(bytes/1e6).toFixed(1)+' '+tr('МБ')
+}
+function fileRate(speed){
+  if(!speed)return '— '+tr('МБ/с')
+  return speed<100000?Math.ceil(speed/1000)+' '+tr('КБ/с'):(speed/1e6).toFixed(1)+' '+tr('МБ/с')
+}
+function filePercent(bar,info,label){
+  bar.max=100
+  bar.setAttribute('aria-label',label)
+  if(info.percent==null)bar.removeAttribute('value')
+  else bar.value=info.percent
+}
+function drawFileMeter(el,info,label){
+  el.hidden=false
+  if(!el.firstElementChild)el.append(tag('b'),tag('span'),tag('progress'),tag('small'))
+  const [percent,amount,bar,rate]=el.children
+  percent.textContent=info.percent==null?'':info.percent+'%'
+  amount.textContent=fileAmount(info.bytes)+(info.total>0?' / '+fileAmount(info.total):'')
+  filePercent(bar,info,label)
+  rate.hidden=info.state!=='loading'
+  rate.textContent=fileRate(info.speed)+(info.speed?'   ·   '+(info.speed*8e-6).toFixed(1)+' '+tr('Мбит/с'):'')
+}
+function drawTransferNotice(){
+  const target=$('transferNotice'),info=mapTransfer||updateTransfer
+  target.hidden=!info
+  if(!info)return
+  const [name,percent,speed,bar]=target.children
+  name.textContent=info.name||'osu!wave'
+  percent.textContent=info.percent==null?'':info.percent+'%'
+  speed.textContent=info.state==='loading'?fileRate(info.speed):tr(info.state==='connecting'?'Подключение к GitHub…':'Проверяем файл…')
+  filePercent(bar,info,name.textContent)
+}
+$('transferNotice').onclick=()=>{
+  if(mapTransfer){if(!$('web').open)$('web').showModal()}
+  else $('reviewUpdate').click()
+}
+function mapStatus(info){
+  const {state,name,left}=info
   const labels={cancelled:'Загрузка отменена',loading:'Загрузка',importing:'Импорт',error:'Не удалось загрузить карту. Попробуйте импорт .osz.',
     exists:'Уже в библиотеке',added:'Добавлено в библиотеку',busy:'Дождитесь завершения загрузки'}
   const status=tr(labels[state])
   const jobs=$('mapJobs')
-  const last=jobs.firstElementChild
-  const row=last?.dataset.name===name?last:tag('article')
-  row.dataset.name=name
-  row.replaceChildren(tag('b',name),tag('small',status+(left?' · '+tr('В очереди')+' '+left:'')))
-  if(state==='loading'){
-    const bar=tag('progress')
-    if(total>0){bar.max=total;bar.value=bytes}
-    row.append(bar)
+  const active=state==='loading'
+  const other=state==='busy'||state==='exists'
+  let row=Array.from(jobs.children).find(el=>el.dataset.name===name&&el.dataset.active==='true'&&!other)
+  if(!row){
+    const first=jobs.firstElementChild
+    row=first?.dataset.name===name&&first.dataset.active!=='true'?first:tag('article')
   }
-  jobs.prepend(row)
+  if(!active||row.dataset.active!=='true'){
+    row.dataset.name=name
+    row.replaceChildren(tag('b',name),tag('small',status+(left?' · '+tr('В очереди')+' '+left:'')))
+    if(active)row.append(tag('div','','fileMeter'))
+    jobs.prepend(row)
+  }
+  row.dataset.active=String(active)
+  if(active){
+    mapTransfer=info
+    drawFileMeter(row.lastElementChild,info,name)
+  }else if(!other&&mapTransfer?.name===name)mapTransfer=null
+  $('stopMap').hidden=!mapTransfer
+  drawTransferNotice()
   if(jobs.childElementCount>30)jobs.lastElementChild.remove()
-  if(state==='loading')$('stopMap').hidden=false
-  else if(state!=='busy'&&state!=='exists')$('stopMap').hidden=true
   if(!$('web').open&&['error','exists','added'].includes(state))toast(status)
 }
 function mapCommand(action,id){
@@ -684,13 +1163,25 @@ function mapSetNumber(text){
 $('openMaps').onclick=()=>{
   const text=$('url').value.trim()
   const id=mapSetNumber(text)
+  if(text.startsWith(trackPrefix))return withTrackLinks(links=>{
+    const ref=links.parse(text)
+    if(!ref)return $('message').textContent=tr('Неверная ссылка на трек')
+    $('message').textContent=''
+    return mapCommand('official',ref.setId)
+  })
   if(text&&!(Number(id)>0))return $('message').textContent=tr('Проверьте ссылку или номер набора карт.')
   $('message').textContent=''
   mapCommand('official',id?Number(id):undefined)
 }
 document.querySelector('#web form').onsubmit=async e=>{
   e.preventDefault()
-  const id=mapSetNumber($('url').value.trim())
+  const text=$('url').value.trim()
+  if(text.startsWith(trackPrefix)){
+    $('web').close()
+    $('message').textContent=''
+    return withTrackLinks(links=>links.open(text))
+  }
+  const id=mapSetNumber(text)
   $('message').textContent=tr('Ищем превью…')
   try{
     const existing=Number(id)>0&&all.find(x=>x.source!=='превью'&&music.copies(x).some(row=>row.setId===Number(id)))
@@ -726,18 +1217,119 @@ function caption(){
     label.firstElementChild.textContent=$('title').textContent
     label.lastElementChild.textContent=music.artist(current)
   }
-  const sample=$('miniSample').firstElementChild
-  if(current?.cover)sample.src=current.cover
-  else sample.removeAttribute('src')
   $('artist').textContent=$('artist').title=music.artist(current)||tr('Выберите трек')
   $('artist').disabled=!music.artist(current)
   if(!$('artist').disabled)$('artist').title=tr('К исполнителю')+' · '+music.artist(current)
   const versions=versionButton(current)
   $('currentVersions').replaceChildren(...(versions?[versions]:[]))
-  themes.setTrack(current)
+  if(!surface.parked())refreshArtwork()
   if(apiActive)queueMicrotask(publishLocal)
 }
-let sessionReady=false,sessionWarning=false,lastPosition=0,restorePosition,waitingForDrive=false
+const miniImage=$('miniSample').firstElementChild
+// Keep Linux's dedicated MPRIS sleeve. Windows can reuse the player image
+// and leave the wide settings preview unloaded while that pane is hidden.
+const mediaSleeve=transport?.mediaArtwork?(player.platform==='linux'?miniImage:$('image')):null
+let miniSource,miniVisible=false,miniJob
+function setMiniArt(src){
+  if(mediaSleeve===miniImage){
+    if(efficientLinuxDesktop()&&mediaSleeve.getAttribute('src')===(src||null)&&
+       (!src||!mediaSleeve.complete||mediaSleeve.naturalWidth))return
+    if(src)mediaSleeve.src=src
+    else mediaSleeve.removeAttribute('src')
+    return
+  }
+  if(src===miniSource)return
+  miniSource=src
+  if(miniVisible)paintMiniArt()
+}
+function paintMiniArt(){
+  miniJob?.abort()
+  miniJob=null
+  miniImage.removeAttribute('src')
+  const src=miniSource
+  if(!miniVisible||!src)return
+  if(!src.startsWith('file:///')){miniImage.src=src;return}
+  const cached=rowCover.cached(src)
+  if(cached&&cached!==src)miniImage.src=cached
+  const task=miniJob=new AbortController()
+  thumbnail(src,Math.min(640,Math.ceil(320*devicePixelRatio)),task.signal,420/150)
+    .catch(()=>src).then(copy=>{
+      if(task!==miniJob)return
+      miniJob=null
+      if(copy)miniImage.src=copy
+    })
+}
+if(mediaSleeve!==miniImage)new ResizeObserver(([entry])=>{
+  const shown=entry.contentRect.width>0
+  if(shown===miniVisible)return
+  miniVisible=shown
+  paintMiniArt()
+}).observe($('miniSample'))
+function publishArtwork(){
+  // The local deck stays loaded while a guest listens to the host. A delayed
+  // sleeve load from that deck must not overwrite the room's metadata.
+  if(roomSession?.following()){
+    const track=roomSession.mediaTrack()
+    if(!track)return transport.mediaArtwork(null)
+    return transport.mediaArtwork(track.title,track.artist,track.cover)
+  }
+  if(!current)return transport.mediaArtwork(null)
+  const url=current.cover
+  const src=jacket?.url===url?jacket?.src:url
+  const matches=src&&mediaSleeve.getAttribute('src')===src
+  const image=matches&&mediaSleeve.complete&&mediaSleeve.currentSrc===mediaSleeve.src?mediaSleeve:null
+  // The mini player may be showing a personal wallpaper instead of the track.
+  const unavailable=surface.parked()||(!matches&&miniArtwork.matches&&mediaSleeve!==miniImage)
+  transport.mediaArtwork(music.title(current),music.artist(current),url,unavailable?undefined:image)
+}
+mediaSleeve?.addEventListener('load',publishArtwork)
+let jacket
+function resetJacket(){
+  jacket?.controller.abort()
+  jacket=null
+}
+window.addEventListener('wave-park',resetJacket)
+window.addEventListener('wave-mode',refreshArtwork)
+const miniArtwork=matchMedia('(max-width:600px)')
+miniArtwork.addEventListener('change',refreshArtwork)
+new ResizeObserver(([entry])=>{
+  if(player.platform==='linux')linuxSleeveHeight=entry.contentRect.height
+  if(jacket&&jacket.size<1024&&(linuxSleeveHeight||$('sleeve').clientHeight)*devicePixelRatio>jacket.size)refreshArtwork()
+}).observe($('sleeve'))
+function refreshArtwork(){
+  if(surface.parked())return
+  const url=current?.cover
+  // Fit the desktop copy to the physical sleeve. Keep the original URL
+  // for mini backgrounds, the theatre, full-size view and file export.
+  const standard=surface.mode()==='standard'
+  const compact=(!standard||!!player.releaseArtwork)&&!miniArtwork.matches&&url?.startsWith('file:///')
+  // A first Linux desktop cover can start at the display minimum. The existing
+  // sleeve observer requests a larger copy as soon as the real size is known.
+  const pendingSize=!loaded&&efficientLinuxDesktop()
+  const size=compact?Math.min(1024,Math.max(standard?512:384,Math.ceil((linuxSleeveHeight||(pendingSize?0:$('sleeve').clientHeight))*devicePixelRatio/64)*64)):0
+  function show(src){
+    // A cached sleeve can survive a mode switch. Keep zoom and export on the original.
+    if(src&&compact)$('image').dataset.original=url
+    else delete $('image').dataset.original
+    setMiniArt(src)
+    themes.setTrack(src===url?current:{...current,cover:src})
+  }
+  if(jacket?.url===url&&jacket?.size===size){
+    if(jacket.src)show(jacket.src)
+    return
+  }
+  resetJacket()
+  if(!compact)return show(url)
+  const request=jacket={url,size,controller:new AbortController()}
+  show(null)
+  request.ready=thumbnail(url,size,request.controller.signal).catch(()=>request.controller.signal.aborted?null:url)
+  request.ready.then(src=>{
+    if(jacket!==request||current?.cover!==url)return
+    request.src=src
+    show(src)
+  })
+}
+let sessionReady=!!returning,sessionWarning=false,lastPosition=0,restorePosition,waitingForDrive=false
 function offline(url){
   return typeof url==='string'&&lastResult?.offlineRoots?.some(root=>url.startsWith(root))
 }
@@ -804,7 +1396,11 @@ function restoreSession(skip=false){
         p.audio===saved.activeAudio&&saved.alternate===restored.audio)position=p.time
     }
   }
-  if(!restored)lineup.start(available,available.find(t=>t.audio===localStorage.last)||available.find(t=>t.cover)||available[0],{kind:'Все'})
+  if(!restored){
+    const last=localStorage.last
+    const savedTrack=last&&available.find(t=>t.audio===last)
+    lineup.start(available,savedTrack||available.find(t=>t.cover)||available[0],{kind:'Все'})
+  }
   waitingForDrive=false
   $('resumeSource').hidden=true
   sessionReady=true
@@ -814,9 +1410,22 @@ function restoreSession(skip=false){
 function startList(list,track){
   if(roomSession?.following())return roomSession.pick(track)
   if(!track||journal.hidden(track))return toast(tr('Трек скрыт'))
-  select(lineup.start(list.filter(t=>!journal.hidden(t)),track,shelf.queueOrigin(track)),true)
+  select(lineup.start(list.filter(t=>!journal.hidden(t)),track,shelf.queueOrigin(track)),true,undefined,true)
 }
-function select(t,play=false,position){
+// The first row can be the file already opened by restoreSession. Reuse it
+// only before the very first play, never after a seek, retry or track change.
+let primedTrack
+function forgetPrimed(){primedTrack=undefined}
+for(const name of ['play','seeking','error'])audio.addEventListener(name,forgetPrimed)
+let linkedStart=false
+function select(t,play=false,position,manual=false,link){
+  linkedStart=!!link&&position!=null
+  // A click can beat loadedmetadata on the primed local file. Let play()
+  // continue that request, rather than cancelling it and loading twice.
+  const reuse=primedTrack&&t===primedTrack&&current===t&&manual&&play&&position==null&&
+    audio.src===t.audio&&audio.paused&&(audio.readyState>=2||audio.networkState===HTMLMediaElement.NETWORK_LOADING)&&
+    !audio.currentTime&&!audio.seeking&&!audio.ended&&!audio.error&&!audio.mixing&&!segment.active()
+  forgetPrimed()
   if(t){
     waitingForDrive=false
     $('resumeSource').hidden=true
@@ -829,6 +1438,8 @@ function select(t,play=false,position){
   if(phoneObject.startsWith('blob:'))URL.revokeObjectURL(phoneObject)
   phoneObject=''
   current=t
+  const savedMod=trackPrefs.open(t)
+  const setting=link?.mod||savedMod
   apiRevision++
   if(t?.phoneVersion)queueMicrotask(fetchPhoneArt)
   restorePosition=position
@@ -840,22 +1451,56 @@ function select(t,play=false,position){
       audio.pause()
       audio.removeAttribute('src')
       audio.load()
-    }else audio.src=t.audio
-    audio.playbackRate=speeds[speed]
-    if(play)start()
+    }else{
+      const first=!audio.src&&!play&&t.audio.startsWith('file:')
+      if(reuse&&!trackPrefs.bounds())audio.reconcile()
+      else if(manual)audio.manual(t.audio)
+      else audio.src=t.audio
+      // Assigning src already loads the local deck. Reopening the same file
+      // also restarts waveform decoding and discards buffered audio.
+      // When the user selects the restored file before metadata arrives,
+      // select() has already discarded its saved position. Keep the pending
+      // load. A real seek below still invalidates it before any later click.
+      if(first&&(!position||(efficientLinuxDesktop()&&!link))&&!trackPrefs.bounds())primedTrack=t
+    }
+    if(!roomSession?.overridesRate()&&(setting.id!==speed||setting.keep!==audio.preservesPitch||setting.rate!==speeds[speed]))
+      applySpeed(setting,false)
+    else audio.playbackRate=speeds[speed]
+    if(play&&!linkedStart)start()
   }else{
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
     if(!waitingForDrive)for(const key of ['waveQueue','wavePosition','last'])localStorage.removeItem(key)
   }
+  drawTrackChoice()
   update()
   queuePanel.draw(true)
   saveOrder()
 }
 audio.addEventListener('loadedmetadata',()=>{
+  if(linkedStart){
+    linkedStart=false
+    const at=restorePosition
+    restorePosition=undefined
+    if(!Number.isFinite(audio.duration)||at>=audio.duration)return toast(tr('Метка времени за пределами трека'))
+    // An explicit timestamp wins for this play only. Keep the saved A–B loop intact.
+    const pair=trackPrefs.bounds()
+    if(!pair||at<pair[0]||at>=pair[1]||!segment.recall(at))audio.currentTime=at
+    savePosition()
+    start()
+    return
+  }
+  if(segment.recall(restorePosition)){
+    restorePosition=undefined
+    savePosition()
+    return
+  }
   if(restorePosition==null)return
-  if(restorePosition<audio.duration-.5)audio.currentTime=restorePosition
+  if(restorePosition<audio.duration-.5){
+    if(restorePosition&&efficientLinuxDesktop())forgetPrimed()
+    audio.currentTime=restorePosition
+  }
   restorePosition=undefined
   savePosition()
 })
@@ -869,22 +1514,37 @@ function updatePlayButton(){
 function update(){
   document.body.classList.toggle('playing',!audio.paused)
   updatePlayButton()
-  const liked=!!current&&music.contains(fav,current)
+  syncHearts()
+  for(const row of rows.children){
+    row.classList.toggle('selected',music.sameTrack(row.track,current))
+    const button=row.querySelector('.heart')
+    if(button){
+      const on=music.contains(fav,row.track)
+      button.classList.toggle('active',on)
+      button.setAttribute('aria-pressed',String(on))
+    }
+  }
+  publish()
+}
+function heartTarget(){
+  return roomSession?.following()?roomSession.localState().track:current
+}
+let lastGuest=false
+function syncHearts(){
+  lastGuest=!!roomSession?.following()
+  const target=heartTarget()
+  const liked=!!target&&music.contains(fav,target)
   for(const id of ['like','miniLike']){
     const b=$(id)
     b.classList.toggle('active',liked)
-    b.disabled=!current
+    b.disabled=!target
     b.setAttribute('aria-pressed',String(liked))
     b.title=tr(liked?'Убрать из любимых':'В любимые')
     b.setAttribute('aria-label',b.title)
   }
-  for(const row of rows.children){
-    row.classList.toggle('selected',music.sameTrack(row.track,current))
-    row.querySelector('.heart')?.classList.toggle('active',music.contains(fav,row.track))
-  }
-  publish()
 }
 function publishLocal(force=false){
+  if(roomSession?.following()||lastGuest)syncHearts()
   if(!apiActive)return
   const room=roomSession?.following()?roomSession.localState():null
   const track=room?room.track:current
@@ -899,7 +1559,7 @@ function publishLocal(force=false){
   const durationMs=song&&Number.isFinite(seconds)?Math.round(seconds*1000):0
   const positionMs=song?Math.round(1000*((room?room.position:audio.currentTime)||0)):0
   const state={
-    trackId:apiTrackId,audio:track?.audio,cover:track?.cover,
+    trackId:apiTrackId,audio:track?.audio,cover:track?.cover,coverOwner:track?.coverOwner,
     title:room?room.song?.title:current&&music.title(current),
     artist:room?room.song?.artist:current&&music.artist(current),
     liked:track?music.contains(fav,track):null,guest:!!room,
@@ -921,10 +1581,11 @@ function publishLocal(force=false){
 function publish(){
   publishLocal()
   window.dispatchEvent(new Event('capsule-track'))
-  if(navigator.mediaSession){
-    const session=navigator.mediaSession
+  if(playbackSession){
+    const session=playbackSession
     const title=music.title(current),artist=music.artist(current)
-    if(!current)session.metadata=null
+    if(mediaSleeve)publishArtwork()
+    else if(!current)session.metadata=null
     else if(typeof MediaMetadata!=='undefined'&&(session.metadata?.title!==title||session.metadata?.artist!==artist)){
       session.metadata=new MediaMetadata({title,artist})
     }
@@ -941,9 +1602,9 @@ function publish(){
 $('animations').addEventListener('input',publish)
 $('defaults').addEventListener('click',publish)
 // The OS projects from the last position and playback rate between updates.
-let lastMediaPosition=0
+let lastMediaPosition=0,linuxClock
 function publishPosition(){
-  const session=navigator.mediaSession
+  const session=playbackSession
   if(!session?.setPositionState)return
   const duration=audio.duration,position=audio.currentTime,playbackRate=audio.playbackRate
   lastMediaPosition=performance.now()
@@ -951,16 +1612,23 @@ function publishPosition(){
     if(!current||audio.error||audio.ended||!Number.isFinite(duration)||duration<=0||
        !Number.isFinite(position)||!Number.isFinite(playbackRate)||playbackRate<=0){
       session.setPositionState()
+      linuxClock=null
     }else{
       session.setPositionState({duration,playbackRate,position:Math.max(0,Math.min(position,duration))})
+      if(player.platform==='linux'&&transport?.mediaArtwork)linuxClock={position,playbackRate,at:lastMediaPosition}
     }
   }catch{ /* Some platforms expose metadata only. */ }
 }
 for(const name of ['playing','pause','seeked','ratechange','durationchange','emptied','ended','error'])
   audio.addEventListener(name,publishPosition)
 audio.addEventListener('timeupdate',()=>{
-  if(!audio.paused&&performance.now()-lastMediaPosition>=900)publishPosition()
-  if(apiActive&&apiLast&&!audio.paused&&Date.now()-apiLast.sampledAt>=1000)publishLocal()
+  if(!audio.paused&&performance.now()-lastMediaPosition>=900){
+    // MPRIS advances the supplied position. Correct a stalled clock, but don't
+    // broadcast identical projections to the Linux desktop on every tick.
+    const expected=linuxClock&&linuxClock.position+(performance.now()-linuxClock.at)*linuxClock.playbackRate/1000
+    if(!linuxClock||Math.abs(audio.currentTime-expected)>.12)publishPosition()
+  }
+  if(apiActive&&!audio.paused&&Date.now()-apiLast.sampledAt>=1000)publishLocal()
 })
 for(const name of ['playing','waiting','seeked','ratechange','durationchange','emptied','ended','error'])
   audio.addEventListener(name,()=>publishLocal(name==='seeked'))
@@ -980,10 +1648,10 @@ async function start(){
   }
   try{await audio.play()}catch(e){if(e.name!=='AbortError')toast(tr('Не удалось воспроизвести трек'))}
 }
-function step(n){
+function step(n,manual=true){
   if(roomSession?.following())return roomSession.skip(n)
   const next=lineup.step(n)
-  if(next)select(next,true)
+  if(next)select(next,true,undefined,manual)
 }
 $('next').onclick=()=>step(1)
 $('prev').onclick=()=>step(-1)
@@ -998,7 +1666,7 @@ $('play').onclick=()=>{
   }
   else if(!busy)$('folders').showModal()
 }
-$('miniLike').onclick=$('like').onclick=()=>favorite(current)
+$('miniLike').onclick=$('like').onclick=()=>favorite(heartTarget())
 $('shuffle').onclick=()=>{
   lineup.shuffle($('shuffle').classList.toggle('active'))
   queuePanel.draw(true)
@@ -1014,19 +1682,60 @@ $('repeat').onclick=()=>{
 for(const name of ['play','pause'])audio.addEventListener(name,update)
 audio.addEventListener('ended',()=>{
   if(segment.restart())return start()
-  if(current?.ref||current?.source!=='превью'||lineup.remaining())step(1)
+  if(current?.ref||current?.source!=='превью'||lineup.remaining())step(1,false)
 })
-audio.addEventListener('error',()=>{if(current)toast(tr('Файл недоступен или формат не поддерживается'))})
+audio.addEventListener('error',()=>{if(linkedStart){linkedStart=false;restorePosition=undefined}if(current)toast(tr('Файл недоступен или формат не поддерживается'))})
 function clock(s){return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
 function paint(el){el.style.setProperty('--progress',el.value/el.max*100+'%')}
-function progress(){
+let seekDrag
+const progressDesktop=(player.softwareDisplay||player.performanceMode)&&matchMedia('(min-width:601px)')
+if(progressDesktop){
+  const refreshRail=()=>{lastRailAt=0;progress()}
+  progressDesktop.addEventListener('change',refreshRail)
+  window.addEventListener('wave-mode',refreshRail)
+  for(const name of ['pause','seeked','ratechange'])audio.addEventListener(name,refreshRail)
+  $('seek').addEventListener('pointerenter',refreshRail)
+  if(player.softwareDisplay)$('seek').addEventListener('focus',refreshRail)
+}
+let lastRailAt=0
+function setRailClock(el,value){
+  if(el.textContent===value)return
+  // Keep the text node and the surrounding flex items in place.
+  if(progressDesktop&&el.firstChild?.nodeType===3&&el.firstChild===el.lastChild)el.firstChild.data=value
+  else el.textContent=value
+}
+function progress(event){
   if(surface.hidden())return
   const d=Number.isFinite(audio.duration)?audio.duration:0
-  $('elapsed').textContent=clock(audio.currentTime/speeds[speed])
-  $('duration').textContent=clock(d/speeds[speed])
-  $('seek').value=d?1000*audio.currentTime/d:0
-  paint($('seek'))
-  surface.draw()
+  const dragging=seekDrag?.revision===apiRevision
+  const position=dragging?d*$('seek').valueAsNumber/1000:audio.ended?0:audio.currentTime
+  const elapsed=clock(position/speeds[speed]),duration=clock(d/speeds[speed])
+  let canvasStep=null
+  if(player.softwareDisplay&&progressDesktop.matches&&surface.mode()!=='standard'){
+    // A hidden native range still schedules layout. Coalesce only tiny,
+    // passive updates of a plain rail on software-rendered Linux desktops.
+    // Never sample the audio, room sync or interactive scrubbing at this rate.
+    const now=performance.now(),rail=$('seek')
+    if(event?.type==='timeupdate'&&lastRailAt&&d>0&&position<d-1&&
+       !dragging&&!audio.seeking&&!audio.paused&&$('seekHead').hidden&&$('abRegion').hidden&&
+       $('elapsed').textContent===elapsed&&$('duration').textContent===duration&&
+       Math.abs(1000*position/d-rail.valueAsNumber)<8&&!rail.matches(':hover,:focus')){
+      if(now-lastRailAt<450)return
+      // Only the canvas is visible in Lightweight. Between clock changes
+      // keep drawing its normal steps without laying out the native thumb.
+      // Pointer entry, focus and explicit seeks always resync the input.
+      if(surface.mode()==='light')canvasStep=Math.round(1000*position/d)
+    }
+    lastRailAt=now
+  }
+  setRailClock($('elapsed'),elapsed)
+  setRailClock($('duration'),duration)
+  if(!dragging&&canvasStep===null)$('seek').value=d?1000*position/d:0
+  // The full-size canvas already paints this progress. Keep the range
+  // value for interaction and paint the CSS rail only where it is visible.
+  if(!progressDesktop?.matches||surface.mode()==='gaming')paint($('seek'))
+  surface.moveMarker(d?position/d:0,!dragging&&!audio.seeking&&!audio.paused)
+  surface.draw(false,canvasStep)
 }
 for(const name of ['timeupdate','durationchange','emptied'])audio.addEventListener(name,progress)
 window.addEventListener('wave-visibility',progress)
@@ -1034,35 +1743,55 @@ function seekTo(seconds){
   if(roomSession?.following()||!current||audio.error||!audio.readyState||!Number.isFinite(audio.duration)||
      !Number.isFinite(seconds)||seconds<0||seconds>audio.duration+.0005)return
   const time=Math.min(seconds,audio.duration)
+  restorePosition=undefined
   if(segment.outside(time))segment.clear()
   audio.currentTime=time
   progress()
 }
-$('seek').oninput=()=>seekTo(audio.duration*$('seek').value/1000)
-function setSpeed(id,roomPitch){
-  const keep=id==='custom'?localStorage.keepPitch!=='false':id!=='nc'&&id!=='dc'
-  if(roomPitch===undefined&&roomSession?.following())return roomSession.requestRate(speeds[id],keep)
-  if(roomPitch===undefined){
-    roomSession?.clearRate()
-    localStorage.speed=id
-  }
+// Keep timeupdate from overwriting the native range during a scrub.
+$('seek').onpointerdown=e=>{
+  if(e.button!==0||seekDrag||roomSession?.following())return
+  seekDrag={id:e.pointerId,revision:apiRevision}
+  surface.moveMarker()
+}
+function finishSeek(e){
+  if(!seekDrag||e.type!=='blur'&&e.pointerId!==seekDrag.id)return
+  const same=seekDrag.revision===apiRevision
+  seekDrag=undefined
+  if(same&&e.type==='pointerup')seekTo(audio.duration*$('seek').valueAsNumber/1000)
+  progress()
+}
+for(const name of ['pointerup','pointercancel','blur'])window.addEventListener(name,finishSeek,name!=='blur')
+$('seek').oninput=()=>{
+  if(seekDrag)return progress()
+  seekTo(audio.duration*$('seek').valueAsNumber/1000)
+}
+const modButtons=['ht','nm','dt','nc','dc']
+function setSpeed(id,roomPitch,customPitch){
+  const keep=id==='custom'?(customPitch??$('keepPitch').checked):id!=='nc'&&id!=='dc'
+  if(roomPitch!==undefined)return applySpeed({id,rate:speeds[id],keep:roomPitch})
+  if(roomSession?.following())return roomSession.requestRate(speeds[id],keep)
+  roomSession?.clearRate()
+  applySpeed(trackPrefs.choose(id,speeds[id],keep))
+}
+function applySpeed({id,rate,keep},refresh=true){
   speed=id
-  audio.preservesPitch=roomPitch??keep
-  audio.defaultPlaybackRate=audio.playbackRate=speeds[id]
-  nightcore.enable(id==='nc'||id==='custom'&&!audio.preservesPitch&&speeds[id]>1)
-  for(const key of ['ht','nm','dt','nc']){
+  if(id==='custom')speeds.custom=rate
+  audio.preservesPitch=keep
+  audio.defaultPlaybackRate=audio.playbackRate=rate
+  nightcore.enable(id==='nc'||id==='custom'&&!keep&&rate>1)
+  for(const key of modButtons){
     $(key).classList.toggle('active',key===id)
     $(key).setAttribute('aria-pressed',String(key===id))
   }
-  drawRate(id,speeds[id])
+  drawRate(id,rate)
   segment.redraw()
-  $('miniSpeed').textContent=id==='nm'||id==='custom'?speeds[id]+'×':id.toUpperCase()
+  $('miniSpeed').textContent=id==='nm'||id==='custom'?rate+'×':id.toUpperCase()
   $('miniSpeed').classList.toggle('active',id!=='nm')
-  progress()
-  update()
+  if(refresh){progress();update()}
 }
-for(const id of ['ht','nm','dt','nc'])$(id).onclick=()=>setSpeed(id===speed?'nm':id)
-$('miniSpeed').onclick=()=>setSpeed({nm:'dt',dt:'nc',nc:'ht'}[speed]||'nm')
+for(const id of modButtons)$(id).onclick=()=>setSpeed(id===speed?'nm':id)
+$('miniSpeed').onclick=()=>setSpeed({nm:'dt',dt:'nc',nc:'ht',ht:'dc'}[speed]||'nm')
 const miniSound=$('miniSound'),miniVolume=$('miniVolume')
 function drawSound(){
   const value=audio.muted?0:Math.round(audio.volume*100)
@@ -1121,12 +1850,31 @@ function applyMusicVolume(keepMute){
   drawSound()
 }
 $('volume').oninput=()=>applyMusicVolume(false)
-$('volume').oninput()
+applyMusicVolume(!!returning)
 $('mute').onclick=()=>{
   audio.muted=!audio.muted
   drawSound()
 }
 audio.addEventListener('volumechange',publish)
+const communityDisplay=$('communityDisplay')
+const communityStatus=$('community').querySelector('small')
+let communityCount=null
+function drawCommunity(){
+  const allowed=communityDisplay.value==='online'
+  $('community').hidden=communityDisplay.value==='hidden'
+  communityStatus.hidden=!allowed||!Number.isSafeInteger(communityCount)||communityCount<0
+  communityStatus.querySelector('b').textContent=communityStatus.hidden?'':String(communityCount)
+}
+function applyCommunity(){
+  drawCommunity()
+  player.window(communityDisplay.value==='online'?'community-start':'community-stop')
+}
+communityDisplay.value=['link','hidden'].includes(localStorage.communityDisplay)?localStorage.communityDisplay:'online'
+communityDisplay.onchange=()=>{
+  localStorage.communityDisplay=communityDisplay.value
+  applyCommunity()
+}
+applyCommunity()
 const discordToggle=$('discord')
 discordToggle.checked=localStorage.discordPresence==='true'
 let discordState='idle'
@@ -1169,7 +1917,13 @@ drawDiscord()
 if(discordToggle.checked)shareTrack()
 player.listen((id,value)=>{
   if(id==='reviewUpdate')$('reviewUpdate').click()
+  else if(id==='communityOnline'){
+    communityCount=value
+    drawCommunity()
+  }
   else if(id==='windowVisible')surface.setVisible(value)
+  else if(id==='performanceMode')surface.setMode(value)
+  else if(id==='windowTray')surface.setTray(value)
   else if(id==='suspend'){
     roomSession?.stop()
     outputs.suspend()
@@ -1192,14 +1946,17 @@ player.listen((id,value)=>{
   else if(id==='discordState'&&value==='joinUnsupported')roomSession?.unsupported()
   else if(id==='discordState'){discordState=value;drawDiscord()}
   else if(id==='roomJoin')roomSession?.invite(value)
+  else if(id==='roomFriends')roomSession?.friends(value)
   else if(id==='lastfm')scrobbler.update(value)
   else if(id==='libraryProgress')libraryUI.progress(value)
   else if(id==='mapProgress')mapStatus(value)
+  else if(id==='updateProgress')return // Handled by settings.js, never a button command.
   else if(id==='sync')load('auto')
   else if(id==='plasmaStarting')toast(tr('Подключение капсулы к панели KDE…'))
   else if(id==='plasmaSetup')toast(tr('Добавьте виджет osu!wave на панель KDE в режиме редактирования'))
   else if(id==='plasmaFailed')toast(tr('Не удалось запустить виджет KDE'))
-  else if(id==='panelUnavailable')toast(tr('Для капсулы нужна горизонтальная панель X11'))
+  else if(id==='gnomeSetup')toast(tr('Включите расширение в настройках капсулы и в GNOME Extensions.'))
+  else if(id==='panelUnavailable')toast(tr('Не найдена подходящая панель. Проверьте размещение капсулы или режим XWayland.'))
   else if(id==='capsuleAlign'){
     Array.from($('capsuleAlign').children).find(button=>button.dataset.align===value)?.click()
   }
@@ -1250,7 +2007,43 @@ shelf.init()
 visuals.init()
 theater.init()
 account.init()
-setSpeed(speed)
+applySpeed(trackPrefs.open(current))
+if(returning?.loop){
+  $('repeat').classList.toggle('active',returning.repeat)
+  segment.recall(audio.currentTime)
+}
 // Show the last local snapshot first, then reconcile in the background.
-load('cache').then(()=>load()).then(()=>guide.auto())
+load('cache').then(()=>load()).then(async()=>{
+  if(returning){
+    const {page}=returning
+    returning=null
+    await shelf.navigate(page.filter,page.query)
+    list.scrollTop=page.top
+    viewport()
+    if(!segment.active())$('repeat').classList.toggle('active',audio.loop)
+    $('shuffle').classList.toggle('active',lineup.shuffled())
+    progress()
+  }
+  transport?.connected()
+  guide.auto()
+})
+function parkDesktop(top){
+  // Sessions with a live peer, a device transfer or a map-specific scheduler
+  // must not lose their existing controllers when the window disappears.
+  if(!transport||busy||!current||!sessionReady||!current.audio.startsWith('file:')||
+    lineup.active()?.audio!==current.audio||roomSession?.active()||apiActive||
+    audio.seeking||audio.mixing||segment.active()||$('enableAB').checked||
+    $('hits').checked||$('drums').checked&&!audio.preservesPitch&&audio.playbackRate>1||outputs.state().busy||
+    !['Все','stable','lazer','fav'].includes(filter)||chartFilters.active()||
+    document.querySelector('dialog[open],:popover-open')||!$('stageView').hidden||!$('queuePane').hidden||
+    !window.dispatchEvent(new Event('wave-before-detach',{cancelable:true})))return
+  const queue=lineup.transfer(surface.mode()==='gaming')
+  if(queue.entries.some(e=>!e.track.audio?.startsWith('file:')))return
+  saveOrder()
+  const page={filter,query:$('query').value,top}
+  const snapshot={queue,page,...account.handoff(),scrobbles:scrobbler.snapshot(),names:music.displayNames(),speed,speeds,drums:$('drums').checked,saving:surface.saving(),...surface.baseMotion(),
+    still:document.documentElement.classList.contains('still'),display:capsuleView.read(JSON.parse(localStorage.capsuleDisplay||'{}'))}
+  window.dispatchEvent(new CustomEvent('capsule-visible',{detail:false}))
+  transport.detach(snapshot)
+}
 setTimeout(()=>player.updates('ready').catch(()=>{}),8000)

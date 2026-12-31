@@ -13,21 +13,18 @@ const theater=(()=>{
   function draw(now){
     if(!meter||!visible()||surface.hidden()){frame=0;return}
     frame=audio.paused?0:requestAnimationFrame(draw)
-    if(!audio.paused&&now-stamp<30)return
+    if(!audio.paused&&now-stamp<15)return
     stamp=now
     const canvas=$('spectrum'),c=canvas.getContext('2d')
     const dpr=window.devicePixelRatio||1
     const width=Math.round(canvas.clientWidth*dpr),height=Math.round(canvas.clientHeight*dpr)
     if(!width||!height)return
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
-    const levels=meter.levels(now,audio.paused),step=width/levels.length
+    const levels=meter.levels(now,audio.paused)
     c.clearRect(0,0,canvas.width,canvas.height)
-    for(let i=0;i<levels.length;i++){
-      const level=levels[i],h=Math.max(3*dpr,height*.97*level)
-      c.fillStyle=i/levels.length<=audio.currentTime/audio.duration?'#ff8fb7':'#fff4fc'
-      c.globalAlpha=(117+level*130)/255
-      c.fillRect(step*i,(height-h)/2,step*.57,h)
-    }
+    const progress=audio.currentTime/audio.duration
+    if(surface.drawLine(c,levels,width,height,progress,dpr))return
+    surface.drawBars(c,levels,width,height,progress,3*dpr)
   }
   function available(){
     if(!visible())return
@@ -35,9 +32,21 @@ const theater=(()=>{
     $('theaterMeter').disabled=!local()
     $('theaterMeter').title=tr(local()?'Визуализатор':surface.saving()?'Отключено в режиме энергосбережения':'Визуализатор доступен для локальных треков')
   }
+  let restoreMeter=false
+  function lyricModeChanged(){
+    const hide=!$('lyricPanel').hidden&&$('lyricNoMeter').checked
+    if(hide&&mode==='meter'){
+      select('cover')
+      restoreMeter=true
+    }else if(!hide&&restoreMeter){
+      restoreMeter=false
+      if(mode==='cover'&&local())select('meter')
+    }
+  }
   function select(next){
     if(!visible())return
     stop()
+    restoreMeter=false
     mode=next
     if(mode==='meter'){
       try{if(local())meter=audio.spectrum()}catch{}
@@ -124,13 +133,64 @@ const theater=(()=>{
       jump(audio.currentTime+steps[e.key])
     }
   }
-  function wake(){
+  let lastInput=0,held=false
+  const movement=new Set()
+  function stopMotion(){
+    for(const animation of movement)animation.cancel()
+    movement.clear()
+  }
+  function setIdle(on){
+    const root=$('theaterRoot')
+    if(on===root.classList.contains('idle'))return
+    const lyrics=root.classList.contains('withLyrics')
+    // Measure rendered positions before canceling an in-flight transition.
+    // Only animate transforms. The audio clock and line layout stay live.
+    const move=lyrics&&visible()&&!surface.hidden()&&!document.documentElement.classList.contains('still')
+    const before=[]
+    if(move){
+      const elements=mode==='story'?['scene','lyricViewport']:['theaterCover','theaterTitle','theaterArtist','spectrum','lyricViewport']
+      for(const id of elements){
+        const el=$(id),box=el.getBoundingClientRect()
+        if(!box.height)continue
+        const line=id==='lyricViewport'?el.querySelector('.synced .now'):null
+        before.push({el,box,line,lineHeight:line?.getBoundingClientRect().height})
+      }
+    }
+    stopMotion()
+    root.classList.toggle('idle',on)
+    if(on)$('theaterHint').hidden=true
+    if(lyrics)lyricView.reflow()
+    const targets=before.map(item=>({...item,end:item.el.getBoundingClientRect(),nextHeight:item.line?.getBoundingClientRect().height}))
+    for(const {el,box,lineHeight,end,nextHeight} of targets){
+      if(!end.height)continue
+      const panel=el.id==='lyricViewport'
+      const x=box.left-end.left+(panel?0:(box.width-end.width)/2)
+      const y=box.top-end.top+(box.height-end.height)/2
+      const scale=panel?(nextHeight?Math.max(.85,Math.min(1.18,lineHeight/nextHeight)):1):box.height/end.height
+      const animation=el.animate([{transform:'translate('+x+'px,'+y+'px) scale('+scale+')'},{transform:'none'}],
+        {duration:on?400:320,easing:'cubic-bezier(.22,.7,.25,1)'})
+      movement.add(animation)
+      animation.onfinish=()=>movement.delete(animation)
+    }
+  }
+  function waitForIdle(){
+    idle=0
+    if(!visible()||surface.hidden()||audio.paused||drag||held)return
+    const remaining=3500-(performance.now()-lastInput)
+    if(remaining>0){idle=setTimeout(waitForIdle,Math.ceil(remaining));return}
+    if(!$('lyricPanel').hidden&&(!$('lyricEditor').hidden||!$('lyricStamp').hidden||!$('lyricStyle').hidden||$('lyricMode').matches(':open')))return
+    setIdle(true)
+  }
+  function wake(e){
     if(!visible())return
-    clearTimeout(idle)
-    $('theaterRoot').classList.remove('idle')
-    if(!audio.paused&&!drag)idle=setTimeout(()=>{
-      if(!drag&&!audio.paused)$('theaterRoot').classList.add('idle')
-    },3500)
+    if(e?.type==='pointerdown')held=true
+    if(e?.type==='pointerup'||e?.type==='pointercancel'||e?.type==='blur')held=false
+    setIdle(false)
+    lastInput=performance.now()
+    if(audio.paused||surface.hidden()){
+      clearTimeout(idle)
+      idle=0
+    }else if(!idle)idle=setTimeout(waitForIdle,3500)
   }
   function state(){
     if(!visible())return
@@ -198,6 +258,10 @@ const theater=(()=>{
       select('cover')
     }
     $('theaterMeter').onclick=()=>{
+      if(!$('lyricPanel').hidden&&$('lyricNoMeter').checked){
+        $('lyricNoMeter').checked=false
+        localStorage.waveLyricNoMeter='0'
+      }
       if(mode==='story')$('artStatic').click()
       select('meter')
     }
@@ -209,9 +273,13 @@ const theater=(()=>{
     function fitOriginal(){
       if(!visible()||!cover.naturalWidth||artwork==='../dist/wave.png'){
         cover.style.removeProperty('--native-edge')
+        cover.style.removeProperty('--artRatio')
+        cover.style.removeProperty('--originalWidth')
         return
       }
       // Never enlarge a small square crop beyond the normal deck size or native resolution.
+      cover.style.setProperty('--artRatio',cover.naturalWidth/cover.naturalHeight)
+      cover.style.setProperty('--originalWidth',cover.naturalWidth/devicePixelRatio+'px')
       const edge=Math.min(cover.naturalWidth,cover.naturalHeight)/devicePixelRatio
       cover.style.setProperty('--native-edge',Math.max(edge,$('image').clientWidth||320)+'px')
     }
@@ -231,15 +299,17 @@ const theater=(()=>{
       try{
         if(document.fullscreenElement)await document.exitFullscreen()
         else await root.requestFullscreen()
-      }catch{$('theaterScreen').hidden=true}
+      }catch{toast(tr('Не удалось открыть на весь экран'))}
     }
     document.addEventListener('fullscreenchange',()=>{
       const title=tr(document.fullscreenElement?'Выйти из полноэкранного режима':'На весь экран')
+      $('theaterScreen').setAttribute('aria-pressed',String(!!document.fullscreenElement))
       $('theaterScreen').title=title
       $('theaterScreen').setAttribute('aria-label',title)
       wake()
     })
-    for(const ev of ['pointermove','pointerdown','pointerup','pointercancel','focusin','wheel','change'])root.addEventListener(ev,wake)
+    for(const ev of ['pointermove','pointerdown','focusin','wheel','change','click'])root.addEventListener(ev,wake,{passive:true})
+    for(const ev of ['pointerup','pointercancel','blur'])window.addEventListener(ev,wake,true)
     root.onkeydown=e=>{
       wake()
       if(e.target.closest('#lyricPanel'))return
@@ -253,10 +323,14 @@ const theater=(()=>{
       if(visible())return
       if(document.fullscreenElement===root)document.exitFullscreen().catch(()=>{})
       stop()
+      stopMotion()
       drag=null
       $('theaterHint').hidden=true
       lyricView.close()
       clearTimeout(idle)
+      idle=0
+      held=false
+      setIdle(false)
       $('stageView').append($('scene'))
       $('theaterBackdrop').removeAttribute('src')
       $('theaterCover').removeAttribute('src')
@@ -273,5 +347,5 @@ const theater=(()=>{
     window.addEventListener('wave-visibility',state)
     window.addEventListener('resize',progress)
   }
-  return {init,open,story,track,available}
+  return {init,open,story,track,available,lyricModeChanged}
 })()

@@ -46,6 +46,7 @@ if(windows){
 }
 fs.mkdirSync(app,{recursive:true})
 require('./stretch.cjs')(app)
+require('./desktop-notices.cjs')(app,process.platform)
 // Load the browser bundle only on explicit room creation or join. Include
 // the redistribution notices for its bundled dependencies as well.
 for(const name of ['peerjs/dist/peerjs.min.js','peerjs/LICENSE','webrtc-adapter/LICENSE.md',
@@ -56,7 +57,7 @@ copy('dist/wave.png',join(app,'dist','wave.png'))
 if(windows)copy('dist/bar-metrics.exe',join(app,'bar-metrics.exe'))
 if(windows)copy('dist/cursor-session.exe',join(app,'cursor-session.exe'))
 // The packed timestamp distinguishes older uploads when a release tag is reused.
-const metadata={...require('../package.json'),builtAt:Date.now()}
+const metadata={...require('../package.json'),builtAt:Date.now(),historyTag:require('../src/release-notes.json')[0].tag}
 if(connectPreview)Object.assign(metadata,{name:'osu-wave-connect-preview',version:'2.727.0',preview:19,connectPreview:true})
 for(const name of ['connect.cjs','export-library.cjs','export-audio.cjs'])
   copy(join('mobile',name),join(app,'mobile',name))
@@ -69,25 +70,46 @@ for(const name of ['record_base','jacket0','jacket_gloss','classic_hero','vinyl_
 fs.writeFileSync(join(app,'package.json'),JSON.stringify(metadata))
 for(const file of ['LICENSE','README.md','README.ru.md'])
   copy(file,join(app,file))
+copy('src/assets/markers',join(app,'src/assets/markers'))
 copy('src/assets/owc',join(app,'src/assets/owc'))
 const files=[
-  'phone-export.cjs','phone-export.js','phone-export.css','connect-view.js','connect-peer.js','play-order.js','queue.js','queue.css','backup.cjs','audio-output.js','playback.js','playback.css',
+  'performance.js','game-watch.cjs',
+  'player-window.cjs','graphics-mode.cjs','transport.html','media-artwork.js','transport.js','transport-link.js','analysis-worker.js','analysis-mono.js','analysis-filter.wasm',
+  'phone-export.cjs','phone-export.js','phone-export.css','connect-view.js','connect-peer.js','play-order.js','track-link.js','queue.js','queue.css','backup.cjs','audio-output.js','playback.js','playback.css','mashup.js',
   'chart-tags.cjs','media-index.cjs','filters.js','filters.css','mode-scenes.js','library-modes.js','library-modes.css','assets/catch-girl.png','sources.cjs','sources.js',
   'sound.js','pitch.js','decks.js','skin-index.cjs','skin-cursor.cjs','system-cursor.cjs','cursor.js','cursor.css','tempo-index.cjs',
   'lyrics-file.cjs','lyrics-online.cjs','lyrics.js','lyrics-view.js','title-lookup.cjs','startup.cjs','hitsounds.cjs','hit-player.js','transfer.js','transfer-view.js',
   'cover.cjs','share.cjs','identity.cjs','oauth.cjs','story-files.cjs','storyboard.js','visuals.js','profile.css','theater.js','theater.css',
   'profile.cjs','music.js','recordings.js','listening.js','playlist-art.js','artists.js','shelf.js','shelf.css','wrapped.js','account.js',
-  'artist-links.cjs','artist-view.js','artist-view.css','featured.json','popular.json',
+  'artist-links.cjs','artist-catalogue.cjs','artist-maps','artist-view.js','artist-view.css','featured.json','popular.json',
   'gallery.cjs','gallery.js','gallery.css','gallery.json',
-  'room.css','room.js','room-file.cjs','room-mirror.cjs','room-link.js','room-relay.js','room-view.js',
-  'lastfm.cjs','scrobble.js',
+  'room.css','room.js','room-file.cjs','room-mirror.cjs','download-chunks.cjs','download-digest.cjs','download-status.cjs','room-link.js','room-relay.js','room-view.js',
+  'lastfm.cjs','scrobble.js','release-history.js','release-notes.json','cover-picker.js',
   'i18n.js','shortcuts.js','settings.js','tournaments.js','owc.json','cups.json','packs.cjs',
-  'main.cjs','local-api.cjs','mini-window.cjs','mini-fullscreen.cjs','preload.cjs','updates.cjs','update-install.cjs','update-worker.cjs','update-signature.cjs','update-key.pem','discord.cjs','scan.cjs','rates.cjs','collections.cjs','library.cjs','watch.cjs','taskbar.cjs',
-  'launch.html','launch.js','index.html','ui.js','style.css','vinyl.js','vinyl.css','guide.js','guide.css','themes.js','surface.js','nightcore.js','icons.js',
-  'map-store.cjs','map-import.cjs','plasma.cjs','plasma.qml','pill.html','pill.js','pill-preload.cjs','capsule.js',
-  'assets/cursor.svg','assets/target.svg','assets/scrub.svg'
+  'main.cjs','local-api.cjs','widget-catalog.cjs','mini-window.cjs','mini-fullscreen.cjs','preload.cjs','updates.cjs','update-install.cjs','update-worker.cjs','update-signature.cjs','update-key.pem','discord.cjs','community.cjs','scan.cjs','rates.cjs','collections.cjs','library.cjs','watch.cjs','taskbar.cjs',
+  'launch.html','launch.js','index.html','ui.js','style.css','vinyl.js','vinyl.css','guide.js','guide.css','theme-file.js','themes.js','surface.js','nightcore.js','icons.js',
+  'map-store.cjs','map-import.cjs','plasma.cjs','plasma.qml','capsule-exit.cjs','pill.html','pill.js','pill-preload.cjs','capsule.js',
+  'assets/garland.svg','assets/seek-stickers.png','assets/grain.png','assets/cursor.svg','assets/target.svg','assets/scrub.svg','assets/on-repeat.svg',
+  'assets/frame-collection.svg','assets/profile-frames.svg','assets/wrapped-cut.jpg','progress.js','assets/wysi.svg','assets/new-year-2027.svg'
 ]
+if(process.platform==='linux')files.push('linux-desktop.cjs','linux-gnome.cjs','linux-extension.mjs')
 for(const file of files)copy(join('src',file),join(app,'src',file))
+copy('docs/site/manifest.js',join(app,'docs/site/manifest.js'))
+if(!connectPreview&&(windows||process.platform==='linux')){
+  for(const file of ['friend-invites.cjs','room-friends.js'])copy(join('src',file),join(app,'src',file))
+  if(process.platform==='linux')require('./linux-assets.cjs')(join(app,'src'),require('./mark.cjs').render)
+}
+if(windows||process.platform==='linux'||connectPreview){
+  copy('src/game-details.cjs',join(app,'src/game-details.cjs'))
+  for(const name of ['waveform-worker.js','analysis-mp3.js','analysis-mp3.wasm'])
+    copy(join('src',name),join(app,'src',name))
+  for(const name of ['mpg123-decoder/dist/mpg123-decoder.min.js',
+    '@wasm-audio-decoders/ogg-vorbis/dist/ogg-vorbis-decoder.min.js',
+    'mpg123-decoder/package.json','@wasm-audio-decoders/ogg-vorbis/package.json',
+    'codec-parser/LICENSE','simple-yenc/LICENSE','@eshaz/web-worker/LICENSE']){
+    copy(join('node_modules',name),join(app,'node_modules',name))
+  }
+}
 for(const [dir,info] of Object.entries(require('../package-lock.json').packages)){
   if(dir==='node_modules/signalsmith-stretch')continue
   if(!dir||info.dev||!fs.existsSync(dir))continue

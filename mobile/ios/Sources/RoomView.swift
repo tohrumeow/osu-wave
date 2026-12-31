@@ -4,10 +4,13 @@ struct RoomView: View {
     @ObservedObject var room: ListeningRoom
     @ObservedObject var player: Player
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var browser
     @State private var invitation = ""
+    @FocusState private var enteringCode: Bool
+    @State private var confirmExit = false
     @State private var copied = false
     @State private var hostPage = 0
+    @State private var showRoomMods = false
+    @State private var showFriends = false
     private func member(_ person: RoomMember, host: Bool) -> some View {
         HStack(spacing: 12) {
             AsyncImage(url: URL(string: "https://a.ppy.sh/\(person.id)")) { image in
@@ -33,8 +36,29 @@ struct RoomView: View {
                     lobby
                 }
             }
-            .navigationTitle("Listening Room").navigationBarTitleDisplayMode(.inline)
+            .buttonStyle(WaveAction()).tint(WaveDesign.accent)
+            .scrollContentBackground(.hidden).scrollIndicators(.hidden).background(WaveDesign.base).listStyle(.plain)
+            .navigationTitle(L("Комната","Listen Together")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(L("К плееру", "Back to player")) { dismiss() } }
+            .fullScreenCover(isPresented: $showRoomMods) {
+                WaveMixPanel(player:player,mods:true)
+            }
+            .sheet(isPresented: $showFriends) {
+                if let profile = room.profile {
+                    NavigationStack {
+                        FriendPanel(owner: profile.id, code: room.wire == nil ? "" : room.code) { value in
+                            showFriends = false
+                            if room.wire == nil && room.profile?.id == profile.id { room.start(invite: value) }
+                        }
+                        .navigationTitle(L("Друзья osu!", "osu! friends")).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button(L("Закрыть", "Close")) { showFriends = false } }
+                    }
+                }
+            }
+            .onChange(of: room.phase) { state in
+                if state != .live { showRoomMods = false }
+                if state != .waiting { showFriends = false }
+            }
         }
     }
 
@@ -47,9 +71,9 @@ struct RoomView: View {
                     Button(L("Выйти из osu!", "Sign out")) { room.logout() }
                 }
             } else {
-                Button { Task { await room.login(browser) } } label: {
-                    Label(L("Войти через osu!", "Sign in with osu!"), systemImage: "safari")
-                }.disabled(room.busy)
+                Button { Task { await room.login() } } label: {
+                    Label(L("Войти через osu!", "Sign in with osu!"), systemImage: "safari").frame(maxWidth:.infinity)
+                }.buttonStyle(WaveAction(selected:true)).disabled(room.busy)
                 if room.busy { ProgressView() }
             }
         } header: {
@@ -60,15 +84,23 @@ struct RoomView: View {
         }
         if room.profile != nil {
             Section {
-                Button { copied = false; room.start() } label: {
-                    Label(L("Создать комнату", "Create room"), systemImage: "plus.circle")
+                Button { enteringCode = false; copied = false; room.start() } label: {
+                    Label(L("Создать комнату", "Create room"), systemImage: "plus.circle").frame(maxWidth:.infinity)
                 }
             } footer: { Text(L("Отправь личный код другу и подтверди его запрос.", "Share the private code with your friend and approve their request.")) }
             Section(L("Есть приглашение?", "Have an invite?")) {
+                Button(L("Принимать приглашения", "Receive invitations")) { showFriends = true }
                 TextField(L("Код комнаты", "Room code"), text: $invitation)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled().font(.body.monospaced())
-                Button(L("Подключиться", "Join room")) { room.start(invite: invitation); invitation = "" }
-                    .disabled(invitation.isEmpty)
+                    .focused($enteringCode)
+                Button(L("Подключиться", "Join room")) {
+                    let input = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !input.isEmpty else { enteringCode = true; return }
+                    enteringCode = false
+                    room.start(invite: input)
+                    if room.wire != nil { invitation = "" } else { enteringCode = true }
+                }
+                    .accessibilityHint(L("Введи код приглашения","Enter your invitation code"))
             }
         }
     }
@@ -77,10 +109,17 @@ struct RoomView: View {
         Section {
             if let me = room.profile { member(me, host: wire.host) }
             if let other = wire.other { member(other, host: !wire.host) }
+            if wire.phase == .live {
+                Toggle(L("Хитсаунды", "Hitsounds"), isOn: $room.hitsEnabled)
+                if room.hitsEnabled && (room.missingHits || room.missing) {
+                    Text(L("Импортируйте исходную карту с разметкой ударов.", "Import the original beatmap for hitsounds.")).font(.footnote)
+                }
+            }
             switch wire.phase {
             case .connecting: Label(L("Подключение…", "Connecting…"), systemImage: "network")
             case .waiting:
                 Text(L("Ждём друга", "Waiting for a friend"))
+                Button(L("Пригласить друзей", "Invite friends")) { showFriends = true }
                 Button {
                     UIPasteboard.general.string = room.code
                     copied = true
@@ -103,9 +142,11 @@ struct RoomView: View {
             case .live:
                 Text(wire.host ? L("Ты ведущий · 2 из 2", "You’re the host · 2 of 2") : L("Ты слушатель · 2 из 2", "You’re listening · 2 of 2"))
                 if wire.host {
-                    Toggle(L("Разрешить гостю выбирать треки", "Let guest choose tracks"), isOn: Binding(get: { room.permit }, set: room.setPermit))
+                    Toggle(L("Разрешить гостю менять треки и скорость","Let guest change tracks and speed"), isOn: Binding(get: { room.permit }, set: room.setPermit))
+                    Toggle(L("Разрешить гостю добавлять треки","Let guest queue tracks"),isOn:Binding(get:{room.canQueue},set:room.setQueue))
                     Toggle(L("Показать гостю всю очередь", "Share the entire playback queue"), isOn: Binding(get: { room.shareList }, set: { room.shareList = $0; hostPage = 0; wire.pulse() }))
                 } else {
+                    if !room.queueNotice.isEmpty { Text(room.queueNotice).font(.footnote) }
                     Toggle(L("Загружать недостающие треки с ПК или зеркала", "Download missing tracks from PC or mirror"), isOn: $room.automatic)
                 }
             default: EmptyView()
@@ -115,6 +156,16 @@ struct RoomView: View {
             Section(L("Сейчас играет", "Now playing")) {
                 if let track = wire.host ? player.current?.sharedTrack : room.track {
                     trackRow(track, link: room.missing, current: true)
+                    Group {
+                        Button { showRoomMods = true } label: {
+                            HStack {
+                                Label(L("Моды","Mods"),systemImage: "slider.horizontal.3")
+                                Spacer()
+                                Text(player.mod?.label ?? String(format: "%.2f×",player.speed))
+                                Image(systemName: "chevron.right")
+                            }
+                        }.disabled(!player.canChangeRate)
+                    }
                     if room.missing {
                         if room.fetching != nil {
                             ProgressView(PCText.save)
@@ -133,20 +184,24 @@ struct RoomView: View {
                         Button(room.held ? L("Догнать", "Catch up") : L("Пауза у меня", "Pause for me")) { room.setHeld(!room.held) }
                         Spacer()
                         Button { player.skip(1) } label: { Image(systemName: "forward.end.fill") }.disabled(!room.permit)
-                    }.buttonStyle(.borderless)
+                    }.buttonStyle(WaveAction())
                 }
             }
             if let page = wire.host ? player.roomPage(hostPage, full: room.shareList) : room.page {
                 Section(L("Очередь ведущего", "Host’s queue")) {
                     ForEach(page.items.indices, id: \.self) { i in
                         let song = page.items[i]
-                        if !wire.host && room.permit {
-                            Button { room.pick(song) } label: {
-                                HStack {
-                                    trackRow(song, link: false)
-                                    Image(systemName: "play.fill").foregroundStyle(WaveDesign.accent)
+                        if !wire.host && (room.permit || room.canQueue) {
+                            HStack {
+                                trackRow(song, link:false)
+                                if room.canQueue {
+                                    Button { room.enqueue(song) } label: { Image(systemName:"text.badge.plus").frame(width:40,height:44) }
+                                        .accessibilityLabel(L("В очередь комнаты","Add to room queue"))
                                 }
-                            }.buttonStyle(.plain)
+                                if room.permit {
+                                    Button { room.pick(song) } label: { Image(systemName:"play.fill").frame(width:40,height:44) }
+                                }
+                            }.buttonStyle(.borderless)
                         } else {
                             trackRow(song, link: !room.library.containsSet(song.setId))
                         }
@@ -168,7 +223,12 @@ struct RoomView: View {
             }
         }
         Section {
-            Button(wire.host ? L("Закрыть комнату", "End room") : L("Выйти из комнаты", "Leave room"), role: .destructive) { wire.finish() }
+            let action = wire.host ? L("Закрыть комнату", "End room") : L("Выйти из комнаты", "Leave room")
+            Button(action, role: .destructive) { confirmExit = true }
+                .confirmationDialog(action, isPresented: $confirmExit) {
+                    Button(action, role: .destructive) { wire.finish() }
+                }
+                .onDisappear { confirmExit = false }
         }
     }
 
@@ -187,7 +247,7 @@ struct RoomView: View {
     }
 }
 
-private struct RoomJacket: View {
+struct RoomJacket: View {
     let file: String?
     let live: UIImage?
     let edge: CGFloat

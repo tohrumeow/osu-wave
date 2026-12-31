@@ -194,6 +194,84 @@ function bindChartFilters(){
     if(innerWidth<600)panel.hidePopover()
     else place()
   })
-  return {sync,display,include,showTempo,apply:songs=>active&&allowed()?songs.filter(t=>chartMatch(t,state)):songs}
+  return {active:()=>active,sync,display,include,showTempo,apply:songs=>active&&allowed()?songs.filter(t=>chartMatch(t,state)):songs}
 }
-if(typeof module!=='undefined')module.exports={chartMatch}
+const libraryTools=(()=>{
+  const labels={recent:'Сначала новые',title:'По названию',artist:'Исполнитель A–Z',artistDesc:'Исполнитель Z–A',short:'Сначала короткие',long:'Сначала длинные',lazerPlays:'Часто в lazer',lazerPlayed:'Недавно в lazer'}
+  function parse(text){
+    const limits=[]
+    const q=text.replace(/(^|\s)length(>=|<=|=|<|>)(\d{1,6})(?=\s|$)/gi,(_,space,op,n)=>{
+      limits.push([op,Number(n)])
+      return space
+    }).trim()
+    return {q:limits.length?q.replace(/\s+/g,' '):q,limits}
+  }
+  function matches(n,limits){
+    if(!Number.isFinite(n)||n<=0)return false
+    const seconds=Math.floor(n)
+    return limits.every(([op,t])=>op==='>'?seconds>t:op==='<'?seconds<t:op==='>='?seconds>=t:op==='<='?seconds<=t:seconds===t)
+  }
+  function compare(order,info,collator,duration){
+    const title=(a,b)=>collator.compare(info.title(a),info.title(b))
+    if(order==='lazerPlays'||order==='lazerPlayed'){
+      const tie=order==='lazerPlays'?'lazerPlayed':'lazerPlays'
+      return (a,b)=>(b[order]||0)-(a[order]||0)||(b[tie]||0)-(a[tie]||0)||title(a,b)
+    }
+    if(order==='short'||order==='long')return (a,b)=>{
+      const x=duration(a),y=duration(b)
+      return (x&&y?(order==='short'?x-y:y-x):Number(!!y)-Number(!!x))||title(a,b)
+    }
+    if(order==='artist'||order==='artistDesc')return (a,b)=>
+      (order==='artist'?1:-1)*collator.compare(info.artist(a),info.artist(b))||title(a,b)
+    return order==='title'?title:(a,b)=>(b.added||0)-(a.added||0)||title(a,b)
+  }
+  // Probe metadata only on demand. No downloads, decoded buffers or per-row players.
+  function index(refresh,hidden=()=>document.hidden){
+    const cache=new Map()
+    let rows=[],at=0,timer,active=false,cancel
+    const duration=t=>t.seconds>0&&Number.isFinite(t.seconds)?t.seconds:cache.get(t.audio)||0
+    function stop(){
+      clearTimeout(timer)
+      timer=null;active=false;rows=[];at=0
+      cancel?.()
+    }
+    function pump(){
+      if(!active||cancel||hidden())return
+      while(at<rows.length){
+        const t=rows[at++],url=t.audio
+        if(!url?.startsWith('file:')||duration(t)||cache.has(url))continue
+        const media=new Audio()
+        media.preload='metadata'
+        const timeout=setTimeout(done,4000)
+        cancel=()=>{
+          cancel=null
+          clearTimeout(timeout)
+          media.onloadedmetadata=media.onerror=null
+          media.removeAttribute('src')
+          media.load()
+        }
+        function done(){
+          const value=media.duration
+          cancel()
+          if(cache.size>=40000)cache.delete(cache.keys().next().value)
+          cache.set(url,Number.isFinite(value)&&value>0?value:0)
+          if(!timer)timer=setTimeout(()=>{timer=null;refresh()},900)
+          pump()
+        }
+        media.onloadedmetadata=media.onerror=done
+        media.src=url
+        return
+      }
+      const dirty=!!timer
+      rows=[];active=false;clearTimeout(timer);timer=null
+      if(dirty)queueMicrotask(refresh)
+    }
+    function scan(list){
+      stop();timer=null
+      rows=list;at=0;active=true;pump()
+    }
+    return {duration,scan,stop,resume:pump,busy:()=>active}
+  }
+  return {labels,parse,matches,compare,index}
+})()
+if(typeof module!=='undefined')module.exports={chartMatch,libraryTools}

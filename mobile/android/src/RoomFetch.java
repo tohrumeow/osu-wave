@@ -104,8 +104,15 @@ final class RoomFetch {
             }
         });
     }
+    static java.util.List<String> parts(File stage,String hash){
+        java.util.List<String> names=new java.util.ArrayList<>(java.util.Arrays.asList("",".jpg",".chart",".bg.jpg",".bg.png",".bg.webp"));
+        String prefix=hash+".hits-";
+        String[] timings=stage.list((dir,name)->name.startsWith(prefix)&&name.substring(prefix.length()).matches("[0-9]{1,10}"));
+        if(timings!=null)for(String name:timings)names.add(name.substring(hash.length()));
+        return names;
+    }
     static void discard(File stage,String hash){
-        for(String suffix:new String[]{"",".jpg",".chart",".bg.jpg",".bg.png",".bg.webp"})new File(stage,hash+suffix).delete();
+        for(String suffix:parts(stage,hash))new File(stage,hash+suffix).delete();
         stage.delete();
     }
 }

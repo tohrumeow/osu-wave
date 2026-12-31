@@ -3,17 +3,17 @@ const fs=require('node:fs'),path=require('node:path')
 const flag='--wave-login'
 const windowsName='osu!wave'
 const owner='X-osu-wave-autostart=true'
-const mode=(value,platform)=>value==='mini'||(value==='bar'&&platform==='win32')?value:'full'
+const mode=(value,platform)=>value==='mini'||(value==='bar'&&(platform==='win32'||platform==='linux'))?value:'full'
 function entry(exe){
   if(!path.posix.isAbsolute(exe)||/[\0-\x1f]/.test(exe))throw Error('Invalid executable path')
   const escaped=exe.replace(/["$\\\x60]/g,'\\$&').replace(/\\/g,'\\\\').replace(/%/g,'%%')
   return ['[Desktop Entry]','Type=Application','Name=osu!wave',owner,'Terminal=false','Exec="'+escaped+'" '+flag,''].join('\n')
 }
-function create(app,launcher,platform=process.platform,exe=process.execPath,args=process.argv){
+function create(app,launcher,platform=process.platform,exe=process.execPath,args=process.argv,preview=false){
   const supported=app.isPackaged&&['win32','linux','darwin'].includes(platform)
   const windows=platform==='win32',linux=platform==='linux'
   const config=path.join(app.getPath('userData'),'startup.json')
-  const file=linux?path.join(app.getPath('appData'),'autostart','osu-wave.desktop'):null
+  const file=linux?path.join(app.getPath('appData'),'autostart',preview?'osu-wave-preview.desktop':'osu-wave.desktop'):null
   const portable=windows&&launcher&&path.isAbsolute(launcher)&&/\.exe$/i.test(launcher)&&fs.existsSync(launcher)
   const options=windows?{path:portable?launcher:exe,args:[flag]}:{}
   function saved(){

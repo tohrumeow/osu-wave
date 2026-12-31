@@ -1,7 +1,7 @@
 const lyricView=(()=>{
   let source='',data,visibleLines,active=-2,token=0,confirm=false,marking=false
   let matches=[],online,request=0,timer,loaded=false,searched=false
-  let frame=0,parts,word=-1,span,lit=false
+  let frame=0,wake=0,lastTime,parts,word=-1,span,lit=false
   const nearby=new Map()
   const showing=()=>!$('lyricPanel').hidden
   const mode=()=>$('lyricMode').value
@@ -16,8 +16,158 @@ const lyricView=(()=>{
   function stop(){
     cancelAnimationFrame(frame)
     frame=0
+    clearTimeout(wake)
+    wake=0
+    lastTime=undefined
+  }
+  // Style belongs to this device, not to the track or its timed text.
+  let styleLoaded=false
+  function hideStyle(){
+    $('lyricStyle').hidden=true
+    $('lyricLook').setAttribute('aria-expanded','false')
+  }
+  function setupStyle(){
+    if(styleLoaded)return
+    styleLoaded=true
+    const panel=$('lyricPanel'),menu=$('lyricStyle'),button=$('lyricLook')
+    const font=$('lyricFont'),size=$('lyricSize'),custom=$('lyricColor'),family=$('lyricFamily')
+    const root=$('theaterRoot'),shape=$('lyricShape'),artSize=$('lyricArtSize')
+    const system=$('lyricSystem'),colors=$('lyricColors'),hide=$('lyricNoMeter')
+    const validName=name=>typeof name==='string'&&name.length<=96&&
+      /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._()&+\-]*$/u.test(name)&&
+      !/(wingdings|webdings|marlett|dingbats|font awesome|icons?|symbol|emoji|mdl2|material design)/i.test(name)
+    const validColor=value=>/^#[0-9a-f]{6}$/i.test(value)
+    const builtIn=['Manrope','Segoe UI','Arial','Verdana','Trebuchet MS','Georgia','Cambria','Consolas']
+    const names=new Set(builtIn)
+    let selected=validName(localStorage.waveLyricFont)?localStorage.waveLyricFont:'Manrope'
+    let accent=validColor(localStorage.waveLyricColor)?localStorage.waveLyricColor:''
+    if(selected!=='Manrope')names.add(selected)
+    for(const name of names)font.add(new Option(name,name))
+    size.value=String(Number(localStorage.waveLyricSize)||100)
+    hide.checked=localStorage.waveLyricNoMeter==='1'
+    shape.value=localStorage.waveLyricShape||'square'
+    if(!shape.value)shape.value='square'
+    artSize.value=String(Number(localStorage.waveLyricArtSize)||100)
+    function applyArt(){
+      root.dataset.lyricShape=shape.value
+      root.style.setProperty('--lyricArtScale',artSize.valueAsNumber/100)
+      artSize.style.setProperty('--progress',(artSize.valueAsNumber-70)/30*100+'%')
+      $('lyricArtPercent').value=artSize.value+'%'
+    }
+    function applyFont(name){
+      selected=validName(name)?name:'Manrope'
+      if(!names.has(selected)){
+        names.add(selected)
+        font.add(new Option(selected,selected))
+      }
+      font.value=selected
+      panel.style.setProperty('--lyricFont','"'+selected+'"')
+      tick(true,true)
+    }
+    function applySize(){
+      panel.style.setProperty('--lyricScale',size.valueAsNumber/100)
+      size.style.setProperty('--progress',(size.valueAsNumber-80)/45*100+'%')
+      $('lyricPercent').value=size.value+'%'
+      tick(true,true)
+    }
+    function applyColor(value){
+      accent=value
+      panel.style.setProperty('--lyricAccent',accent)
+      const main=getComputedStyle(panel).getPropertyValue('--pink').trim()
+      custom.value=accent||(validColor(main)?main:'#ff80ab')
+      for(const b of colors.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.value===accent))
+    }
+    function save(){
+      localStorage.waveLyricShape=shape.value
+      localStorage.waveLyricArtSize=artSize.value
+      localStorage.waveLyricFont=selected
+      localStorage.waveLyricSize=size.value
+      localStorage.waveLyricColor=accent
+      localStorage.waveLyricNoMeter=hide.checked?'1':'0'
+    }
+    for(const color of ['','#ff957c','#ffda7e','#72ead0','#8fcaff','#c0a3ff']){
+      const b=tag('button')
+      b.value=color
+      b.title=color||tr('Цвет темы')
+      b.setAttribute('aria-label',b.title)
+      b.style.setProperty('--sample',color||'var(--pink)')
+      b.onclick=()=>{applyColor(color);save()}
+      colors.insertBefore(b,custom)
+    }
+    applyFont(selected)
+    applySize()
+    applyArt()
+    button.onclick=()=>{
+      if(!menu.hidden)return hideStyle()
+      menu.hidden=false
+      button.setAttribute('aria-expanded','true')
+      applyColor(accent)
+    }
+    if(accent)panel.style.setProperty('--lyricAccent',accent)
+    system.onclick=async()=>{
+      system.disabled=true
+      try{
+        // Enumerate family names only on demand. No font files leave the OS.
+        const families=new Set((await window.queryLocalFonts()).map(f=>f.family).filter(validName))
+        if(!families.size)throw Error('No local font families')
+        const group=document.createElement('optgroup')
+        group.label=tr('Системные шрифты')
+        for(const name of [...families].sort((a,b)=>a.localeCompare(b))){
+          if(names.has(name))continue
+          names.add(name)
+          group.append(new Option(name,name))
+        }
+        font.append(group)
+        system.textContent=group.label+' · '+families.size
+        if(!menu.hidden){
+          font.focus({preventScroll:true})
+          if(navigator.userActivation.isActive)try{font.showPicker()}catch{}
+        }
+      }catch{
+        // The same CSS fallback chain also handles unavailable system fonts.
+        system.hidden=true
+        family.hidden=false
+        if(!menu.hidden)family.focus()
+      }
+    }
+    font.onchange=()=>{family.value='';applyFont(font.value);save()}
+    family.onchange=()=>{applyFont(family.value.trim());save()}
+    family.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();family.blur()}}
+    shape.onchange=()=>{applyArt();save()}
+    artSize.oninput=applyArt
+    artSize.onchange=save
+    size.oninput=applySize
+    size.onchange=save
+    custom.oninput=()=>applyColor(custom.value)
+    custom.onchange=save
+    hide.onchange=()=>{save();theater.lyricModeChanged()}
+    $('lyricDefault').onclick=()=>{
+      size.value=artSize.value=100
+      shape.value='square'
+      applyArt()
+      family.value=''
+      hide.checked=false
+      applyColor('')
+      applySize()
+      applyFont('Manrope')
+      hide.onchange()
+    }
+    const dismiss=e=>{
+      if(!menu.hidden&&!menu.contains(e.target)&&e.target!==button)hideStyle()
+    }
+    root.addEventListener('pointerdown',dismiss,true)
+    root.addEventListener('focusin',dismiss)
+    root.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&!menu.hidden){
+        e.preventDefault()
+        hideStyle()
+        button.focus({preventScroll:true})
+      }
+    },true)
   }
   function edit(on){
+    hideStyle()
+    $('lyricLook').hidden=on||marking
     confirm=false
     $('lyricEditor').hidden=!on
     $('lyricEdit').setAttribute('aria-expanded',String(on))
@@ -42,10 +192,12 @@ const lyricView=(()=>{
     }
     const part=parts[word]
     if(!part)return
+    // Never draw a linear syllable sweep without enhanced word timing.
+    if(!visibleLines.lines[active].words)return
     // A word start without a matching end must not stretch across a break.
     const end=part.end??parts[word+1]?.at??visibleLines.lines[active].end??visibleLines.lines[active+1]?.at??duration()
-    const progress=Math.max(0,Math.min(100,100*(time-part.at)/Math.max(1,end-part.at)))
-    span.children[word].style.setProperty('--sung',progress.toFixed(1)+'%')
+    const progress=Math.max(0,Math.min(1,(time-part.at)/Math.max(1,end-part.at)))
+    span.children[word].style.setProperty('--sung',progress.toFixed(3))
   }
   // Keep the outgoing and incoming lines laid out throughout the transition.
   // Bound the word nodes even for very long imported texts.
@@ -62,10 +214,12 @@ const lyricView=(()=>{
       // A timed LRC, including Japanese, gives us a bounded interval to fill.
       if(visibleLines.cues||!Number.isFinite(row.at))continue
       const span=list.children[i].firstElementChild
-      const parts=lyrics.words(row,row.end??lines[i+1]?.at??duration())
+      const until=row.end??lines[i+1]?.at??duration()
+      const parts=lyrics.words(row,until,surface.lyricEnvelope(),duration(),data.delay)
       span.replaceChildren(...parts.map(p=>{
         const w=tag('span',p.text)
         w.dataset.cue=p.at
+        if(!row.words)w.classList.add('estimatedWord')
         return w
       }))
       nearby.set(i,{span,parts})
@@ -75,27 +229,36 @@ const lyricView=(()=>{
     span=next?.span
     word=-2
   }
-  function tick(force=false){
+  function tick(force=false,instant=false){
     if(surface.hidden()||!showing()||!visibleLines?.synced||$('lyricViewport').hidden||marking||mode()==='read')return
     const list=$('lyricLines'),lines=visibleLines.lines
     const time=heard()-data.delay
     const index=lyrics.activeLine(visibleLines,time)
     const changed=index!==active
+    const jump=audio.seeking||lastTime==null||time<lastTime-100||time-lastTime>650*audio.playbackRate||Math.abs(index-active)>1
+    lastTime=time
+    clearTimeout(wake)
+    wake=0
     const line=list.children[index]
-    const singing=!!line&&(mode()!=='karaoke'||lyrics.vocalAt(lines[index],time))
+    const singing=!!line&&(mode()!=='karaoke'||!audio.ended&&lyrics.vocalAt(lines[index],time))
     if(changed||lit!==singing){
+      const old=list.children[active]
       if(span){
-        for(const w of span.children){
-          w.classList.remove('singing')
-          w.classList.toggle('sung',singing&&index===active+1)
+        // Keep only the words actually heard pink during the release,
+        // including the last syllable when the next cue is a rest.
+        const release=lit&&!jump&&(!audio.paused||audio.ended)&&!document.documentElement.classList.contains('still')
+        for(let i=0;i<span.children.length;i++){
+          const w=span.children[i]
+          w.classList.toggle('releasing',release&&i<=word)
+          w.classList.remove('singing','sung')
         }
       }
-      const old=list.children[active]
       if(old){old.classList.remove('now');old.tabIndex=-1}
       active=index
       lit=singing
       if(mode()==='karaoke')prepareWords(list,lines,index)
       if(singing){
+        line.querySelectorAll('.releasing').forEach(w=>w.classList.remove('releasing'))
         line.classList.add('now')
         line.tabIndex=0
       }
@@ -103,18 +266,31 @@ const lyricView=(()=>{
     if((changed||force)&&mode()!=='focus'){
       const y=$('lyricViewport').clientHeight/2-(line?line.offsetTop+line.offsetHeight/2:0)
       const interval=(lines[index+1]?.at-time)/audio.playbackRate
-      list.style.setProperty('--glide',(Number.isFinite(interval)?Math.max(90,Math.min(430,interval*.65)):430)+'ms')
+      list.style.setProperty('--glide',(instant||jump?0:Number.isFinite(interval)?Math.max(90,Math.min(430,interval*.65)):430)+'ms')
       list.style.setProperty('--shift',y+'px')
     }
     if(parts&&singing)highlight(time)
-    // Audio events are sufficient in a break. Resume frame-precise updates
-    // near the next cue, including a new word in the same line.
+    // Follow the source clock directly. A delayed timeupdate must never
+    // enqueue a series of stale cue changes. Wake just before the next
+    // boundary, using continuous frames only for explicit word sweeps.
+    if(audio.paused||audio.seeking||frame)return
+    const smooth=!document.documentElement.classList.contains('still')
+    const sweep=smooth&&singing&&!!parts&&!!lines[index].words
+    if(sweep){
+      frame=requestAnimationFrame(()=>{frame=0;tick()})
+      return
+    }
     const cues=visibleLines.cues
     const next=cues?cues[lyrics.position(cues,time)+1]?.at:lines[index+1]?.at
-    const nextWord=!singing&&parts?parts[lyrics.position(parts,time)+1]?.at:undefined
-    const animate=singing||((nextWord??next)-time<=500*audio.playbackRate)
-    if(animate&&!frame&&mode()==='karaoke'&&!audio.paused&&!document.documentElement.classList.contains('still')){
+    const currentPart=parts?.[word]
+    let edge=next??Infinity
+    for(const t of [parts?.[lyrics.position(parts,time)+1]?.at,currentPart?.end,lines[index]?.end])
+      if(t>time)edge=Math.min(edge,t)
+    const delay=(edge-time)/audio.playbackRate
+    if(smooth&&delay<=45){
       frame=requestAnimationFrame(()=>{frame=0;tick()})
+    }else if(Number.isFinite(delay)){
+      wake=setTimeout(()=>{wake=0;tick()},Math.max(16,delay-(smooth?40:0)))
     }
   }
   function timingLabel(){
@@ -173,6 +349,7 @@ const lyricView=(()=>{
       const frag=document.createDocumentFragment()
       visibleLines.lines.forEach((row,i)=>{
         const line=tag('div')
+        line.dir='auto'
         line.append(tag('span',row.text||'♪'))
         if(row.secondary)line.append(tag('small',row.secondary))
         if((synced&&Number.isFinite(row.at))||marking){
@@ -204,18 +381,22 @@ const lyricView=(()=>{
     const id=request
     $('lyricSearch').disabled=true
     status('Ищем текст…')
-    const result=await player.lyrics(source,'lookup',{duration:duration()/1000,backup:$('lyricBackup').checked}).catch(()=>null)
+    const options={duration:duration()/1000,backup:$('lyricBackup').checked}
+    if(online?.id==='local'||local())options.skipCompanion=true
+    const result=await player.lyrics(source,'lookup',options).catch(()=>null)
     if(id!==request||!showing())return
     $('lyricSearch').disabled=false
     const messages={busy:'Слишком много запросов. Попробуйте позже.',missing:'Подходящий текст не найден.',
       unsupported:'Не хватает данных о записи.',instrumental:'Инструментальная запись.'}
     if(!result?.matches?.length)return status(messages[result?.status]||'LRCLIB недоступен. Попробуйте позже.')
-    matches=result.matches
+    matches=result.matches.slice()
+    if(online&&!matches.some(m=>m.id===online.id))matches.push(online)
     const select=$('lyricMatch')
     select.replaceChildren(new Option(tr(local()?'Мой текст':'Выберите версию'),''),...matches.map(m=>
-      new Option(m.title+' · '+(m.provider||'LRCLIB')+' · '+(m.data.synced?'LRC':'TXT'),m.id)))
+      new Option([m.artist,m.title,m.duration&&clock(Math.round(m.duration)),m.provider||'LRCLIB',
+        m.data.synced?'LRC':'TXT'].filter(Boolean).join(' · '),m.id)))
     select.hidden=false
-    status(matches.length===1&&!matches[0].exact&&matches[0].provider==='Lyrics.ovh'?
+    status(!online&&!matches[0].exact?
       'Версия не подтверждена. Выберите текст или откройте LRC с таймкодами.':'')
     // An edition suffix alone is never permission to switch recordings.
     if(!local()&&!online&&!$('lyricPaste').open&&matches[0].exact){
@@ -274,6 +455,7 @@ const lyricView=(()=>{
     }
   }
   function reset(){
+    hideStyle()
     token++
     cancelSearch()
     stop()
@@ -290,6 +472,7 @@ const lyricView=(()=>{
     reset()
     $('lyricPanel').hidden=true
     $('theaterRoot').classList.remove('withLyrics')
+    theater.lyricModeChanged()
     $('lyricToggle').setAttribute('aria-pressed','false')
     $('lyricLines').replaceChildren()
     source=''
@@ -318,14 +501,19 @@ const lyricView=(()=>{
       const seconds=Math.max(0,(Number(line.dataset.cue)+data.delay)/1000)
       if(seconds<audio.duration)audio.currentTime=seconds
     }
+    $('lyricLines').onanimationcancel=$('lyricLines').onanimationend=e=>{
+      if(e.animationName==='lyricRelease')e.target.classList.remove('releasing')
+    }
     $('lyricLines').onclick=jump
     $('lyricLines').onkeydown=e=>{
       if(e.key==='Enter'||e.key===' '){e.preventDefault();jump(e)}
     }
     $('lyricToggle').onclick=()=>{
       if(showing())return close()
+      setupStyle()
       $('lyricPanel').hidden=false
       $('theaterRoot').classList.add('withLyrics')
+      theater.lyricModeChanged()
       $('lyricToggle').setAttribute('aria-pressed','true')
       load()
     }
@@ -395,7 +583,8 @@ const lyricView=(()=>{
       $('lyricWarning').textContent=tr('Убрать эту версию текста из плеера?')
       $('lyricWarning').hidden=false
     }
-    for(const ev of ['timeupdate','seeked','playing','pause'])audio.addEventListener(ev,()=>tick())
+    audio.addEventListener('seeking',()=>{stop();$('lyricLines').querySelectorAll('.releasing').forEach(w=>w.classList.remove('releasing'))})
+    for(const ev of ['timeupdate','seeked','playing','pause','ratechange','ended'])audio.addEventListener(ev,()=>tick())
     for(const ev of ['durationchange','loadedmetadata'])audio.addEventListener(ev,()=>{
       if(!showing()||!loaded||!duration())return
       autoSearch()
@@ -404,8 +593,11 @@ const lyricView=(()=>{
         tick(true)
       }
     })
+    // On minimal Linux desktops a bundled CJK face may arrive after the
+    // first cue. Re-measure wrapped lines once the actual glyphs are ready.
+    if(player.platform==='linux')document.fonts?.addEventListener('loadingdone',()=>tick(true,true))
     window.addEventListener('resize',()=>tick(true))
     window.addEventListener('wave-visibility',()=>surface.hidden()?stop():tick(true))
   }
-  return {init,track,close}
+  return {init,track,close,reflow:()=>tick(true,true)}
 })()

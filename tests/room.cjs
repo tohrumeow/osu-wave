@@ -41,12 +41,39 @@ test('room downloads reject mismatched recordings, validate host charts and reus
   assert.equal(await mirror.fetch(ref,'0'.repeat(64)),undefined)
   assert.equal(await mirror.fetch({...ref,mapId:20}),undefined)
   assert.deepEqual(await fs.readdir(dir),['fixture.osz'])
-  const result=await mirror.fetch(ref)
+  const beforeFetch=requests
+  const first=mirror.fetch(ref)
+  assert.equal(first,mirror.fetch({...ref}))
+  const result=await first
+  assert.equal(requests,beforeFetch+1)
   assert.equal(result.title,'Demo')
   const before=requests
   assert.equal((await mirror.fetch(ref,hash)).audio,result.audio)
   assert.equal(requests,before)
   assert.deepEqual(await fs.readFile(new URL(result.audio)),data)
+})
+test('room retries after cancellation and does not fall through HTTP 429',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'room-cancel-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  let count=0
+  const started=Promise.withResolvers()
+  const mirror=require('../src/room-mirror.cjs').create(dir,async(_,options)=>{
+    if(++count===1){
+      started.resolve()
+      await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))
+      options.signal.throwIfAborted()
+    }
+    return new Response(null,{status:429})
+  })
+  const a=mirror.fetch({setId:1})
+  await started.promise
+  assert.equal(mirror.fetch({setId:1}),a)
+  mirror.cancel()
+  const b=mirror.fetch({setId:1})
+  assert.notEqual(a,b)
+  assert.deepEqual(await Promise.all([a,b]),[undefined,undefined])
+  assert.equal(count,2)
+  assert.deepEqual(await fs.readdir(dir),[])
 })
 test('TURN overrides are local to a single room and relay-only excludes direct candidates',()=>{
   const config={iceServers:[{urls:'stun:example.org'},{urls:['turn:relay.example.org:3478']}]}
@@ -103,6 +130,8 @@ async function until(fn,timeout=2000){
 
 test('Listen Together transmits only a strict allowlist, including the actual next recording',()=>{
   const data=rules.frame(state)
+  assert.equal(rules.frame({...state,hitMapId:125}).hitMapId,125)
+  for(const hitMapId of [0,-1,'file:///local',NaN,2147483648])assert.deepEqual(rules.frame({...state,hitMapId}),data)
   assert.equal(data.next.setId,2)
   assert.deepEqual(Object.keys(data.song),['setId','mapId','artist','title'])
   assert.doesNotMatch(JSON.stringify(data),/private|volume|queue|user|file:/)
@@ -116,6 +145,36 @@ test('Listen Together transmits only a strict allowlist, including the actual ne
   assert.ok(rules.validCode(code.replace('ow1-','ow2-')))
   for(const bad of [code+'x',code+'\n','file:///tmp','ow1-111',42])assert.ok(!rules.validCode(bad))
   assert.deepEqual(rules.frame({...state,song:null}),{song:null,seq:0})
+})
+test('room cursor follows the visible slot of a repeated song across 2,202 tracks',()=>{
+  const queue=require('../src/play-order.js')()
+  const songs=Array.from({length:2202},(_,i)=>({...song,setId:i+1,audio:'file:///'+i}))
+  songs[2201]=songs[2198]
+  queue.start(songs,songs[2198],{kind:'playlist'})
+  queue.jump(2)
+  const list=queue.roomList(false,rules.ref)
+  assert.equal(list.current,2201)
+  const at=index=>rules.frame({...state,song:songs[2201],upcoming:rules.page(list.tracks,index,list.current)}).upcoming
+  assert.deepEqual([at().start,at().current,at().items.length],[2200,2201,2])
+  assert.deepEqual([at(0).start,at(0).current,at(0).items.length],[0,2201,4])
+  assert.ok(Buffer.byteLength(JSON.stringify(at(0)))<1024)
+  const filtered=queue.roomList(false,t=>t.setId>2&&rules.ref(t))
+  assert.equal(filtered.current,2199)
+  assert.equal(rules.page(filtered.tracks,undefined,filtered.current).start,2196)
+  queue.start(songs,songs[12])
+  queue.enqueue(songs[20],true,true)
+  assert.deepEqual(queue.roomList(false,rules.ref),{current:-1,tracks:[rules.ref(songs[20])]})
+  assert.equal(queue.roomList(true,rules.ref).current,12)
+})
+test('room cursor is optional for older clients and cannot point outside the list',()=>{
+  const original=rules.page([song],0)
+  const read=cursor=>rules.frame({...state,upcoming:{...original,current:cursor}}).upcoming
+  for(const cursor of [undefined,null,1,-2,.25,'0',Infinity]){
+    assert.equal(read(cursor).current,undefined)
+    assert.equal(read(cursor).items.length,1)
+  }
+  assert.equal(read(0).current,0)
+  assert.equal(read(-1).current,-1)
 })
 test('manual queue pages share bounded map references, never paths, user data or remote links',()=>{
   const songs=Array.from({length:9},(_,i)=>({...song,setId:i+1,artist:'夢'.repeat(160),title:'星'.repeat(160)}))
@@ -179,7 +238,7 @@ test('only approved library files can be fingerprinted and mismatched versions a
   assert.equal(await digest('https://example.com'),undefined)
 })
 
-function fixture(t,otherCode=code){
+function fixture(t,otherCode=code,dropPacket=()=>false,callbacks={},links=[createLink,createLink]){
   const peers=new Map(),events=[[],[]],frames=[],packets=[]
   let wire
   const factory=id=>{
@@ -193,6 +252,7 @@ function fixture(t,otherCode=code){
         return Object.assign(new EventEmitter(),options,{open:true,
           send(data){
             packets.push(data)
+            if(dropPacket(data))return
             setImmediate(()=>{if(this.other.open)this.other.emit('data',data)})
           },
           close(){
@@ -210,11 +270,58 @@ function fixture(t,otherCode=code){
     }
     return peer
   }
-  const [owner,listener]=[0,1].map(i=>createLink({host:i===0,code:i?otherCode:code,peerFactory:factory,
+  const [owner,listener]=links.map((link,i)=>link({...callbacks,host:i===0,code:i?otherCode:code,peerFactory:factory,
     profile:{id:i+1,username:i?'Guest':'Host',token:'private'},snapshot:()=>state,
     onFrame:s=>frames.push(s),change:(name,digits,member)=>events[i].push([name,digits,member])}))
   t.after(()=>{owner.finish();listener.finish()})
-  return {owner,listener,events,frames,packets,drop:()=>wire.close(),status:i=>events[i].at(-1)?.[0]}
+  return {owner,listener,events,frames,packets,guestSend:msg=>wire.send(msg),drop:()=>wire.close(),status:i=>events[i].at(-1)?.[0]}
+}
+test('only an approved listener with explicit queue rights can send map IDs, independent of skipping',async t=>{
+  let permit=false
+  const received=[],answers=[]
+  const f=fixture(t,code,undefined,{canQueue:()=>permit,onQueue:(s,m)=>{received.push([s,m]);return 'added'},
+    onQueueResult:value=>answers.push(value)})
+  await f.owner.start()
+  await f.listener.start()
+  await until(()=>f.status(1)==='pending')
+  assert.equal(f.listener.enqueue(1),false)
+  f.owner.accept()
+  await until(()=>f.frames.length)
+  assert.equal(f.listener.enqueue(1),false)
+  f.guestSend({type:'enqueue',setId:1,mapId:2})
+  await until(()=>answers.length===1)
+  permit=true
+  f.owner.pulse()
+  await until(()=>f.frames.length>1)
+  assert.equal(f.listener.skip(1),false)
+  assert.equal(f.listener.enqueue(-1),false)
+  assert.equal(f.listener.enqueue(1,'file:///test'),false)
+  f.guestSend({type:'enqueue',setId:5,mapId:-1})
+  assert.equal(f.listener.enqueue(3,4),true)
+  assert.equal(f.listener.enqueue(4,5),true)
+  await until(()=>answers.length===4)
+  permit=false
+  f.guestSend({type:'enqueue',setId:6,mapId:7})
+  await until(()=>answers.length===5)
+  assert.deepEqual(received,[[3,4]])
+  assert.deepEqual(answers,['denied','denied','added','busy','denied'])
+})
+if(process.env.WAVE_ROOM_COMPAT){
+  const legacy=require(path.resolve(process.env.WAVE_ROOM_COMPAT,'room-link.js'))
+  for(const oldHost of [true,false])test('mixed versions keep playback with the old '+(oldHost?'host':'guest'),async t=>{
+    const f=fixture(t,code,undefined,{canQueue:()=>true,onQueue:()=>assert.fail('unexpected queue request')},
+      oldHost?[legacy,createLink]:[createLink,legacy])
+    await f.owner.start()
+    await f.listener.start()
+    await until(()=>f.status(1)==='pending')
+    f.owner.accept()
+    await until(()=>f.frames.length)
+    if(oldHost)assert.equal(f.listener.enqueue(1),false)
+    else assert.equal(f.listener.enqueue,undefined)
+    f.owner.pulse()
+    await until(()=>f.frames.length>1)
+    assert.equal(f.status(1),'live')
+  })
 }
 test('room sign-in requires a valid profile and only uses the osu! ID and name',()=>{
   for(const profile of [null,{}, {id:0,username:'A'}, {id:1,username:' '},{id:1,username:'<img>'}]){
@@ -242,6 +349,19 @@ test('approval gates state, temporary disconnect recovers the same listener, roo
   await until(()=>f.frames.length>1&&f.status(0)==='live'&&f.status(1)==='live',5200)
   f.owner.finish()
   await until(()=>f.status(1)==='ended')
+})
+test('lost admission is repeated only until the approved guest answers',async t=>{
+  let admits=0
+  const f=fixture(t,code,data=>data.type==='accept'&&++admits===1)
+  await f.owner.start()
+  await f.listener.start()
+  await until(()=>f.status(1)==='pending')
+  assert.equal(admits,0)
+  f.owner.accept()
+  await until(()=>f.status(1)==='live'&&f.frames.length,4500)
+  await wait(2400)
+  assert.equal(admits,2)
+  assert.equal(f.status(0),'live')
 })
 test('a refused request receives no playback state and the host can still invite',async t=>{
   const f=fixture(t)

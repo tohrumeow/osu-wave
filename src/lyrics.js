@@ -140,7 +140,7 @@ const lyrics=(()=>{
     })
     return {synced:true,approximate:true,lines}
   }
-  // Japanese karaoke and TV edits need actual cue starts, not character counts.
+  // Only actual LRC or manual cue starts may advance karaoke, in any script.
   function strictTiming(parsed,duration,marks){
     if(parsed.synced)return {...estimate(parsed,duration,marks),strict:true}
     const cues=marks.filter(([i,at])=>parsed.lines[i]&&at<duration).map(([index,at])=>({index,at}))
@@ -148,11 +148,11 @@ const lyrics=(()=>{
     for(const {index,at} of cues)lines[index]={...lines[index],at}
     return {strict:true,synced:cues.length>0,lines,cues}
   }
-  const rest=/^(?:[\s♪♫♬🎵🎶…·.~-]*|[\[(【]\s*(?:instrumental(?: break)?|music|interlude|intro|outro|solo|break|проигрыш|инструментал|間奏|前奏|後奏)\s*[\])】])$/iu
+  const rest=/^(?:[\s♪♫♬🎵🎶…·.~-]*|[\[(【]\s*(?:instrumental(?: break)?|music|interlude|intro|outro|solo|break|проигрыш|инструментал|вступление|пауза|музыка|間奏|前奏|後奏|演奏|间奏|纯音乐|간주|موسيقى|instrumental solo|solo instrumental)\s*[\])】])$/iu
   function timeline(parsed,duration,marks=[],mode,title){
+    if(parsed?.unverified&&!marks.length&&mode!=='karaoke')return parsed
     if(!parsed||mode!=='karaoke')return estimate(parsed,duration,marks)
-    const strict=tvBase(title)||parsed.lines.some(l=>/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(l.text))
-    const data=strict?strictTiming(parsed,duration,marks):estimate(parsed,duration,marks)
+    const data=strictTiming(parsed,duration,marks)
     if(!data.synced)return data
     // Keep the scrolling position on the last cue while its highlight is off.
     // Never invent an earlier start for the next lyric. Infer a missing end
@@ -172,7 +172,11 @@ const lyrics=(()=>{
         continue
       }
       const start=last?.at??row.at
-      if(data.approximate||next-start<6500)continue
+      // Bound the estimated end of a phrase before an instrumental gap.
+      const letters=row.text.match(/[\p{L}\p{N}]/gu)?.length||1
+      const dense=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(row.text)
+      const cap=last?1500:Math.min(7600,Math.max(1700,800+letters*(dense?310:130)))
+      if(next-start<cap+720&&next-start<6500)continue
       const nearby=[]
       for(let j=Math.max(0,i-5);j<=Math.min(i+5,sequence.length-2);j++){
         if(j===i||rest.test(lines[data.cues?sequence[j].index:j].text.trim()))continue
@@ -181,9 +185,8 @@ const lyrics=(()=>{
       }
       nearby.sort((a,b)=>a-b)
       const typical=nearby[Math.floor(nearby.length/2)]??3000
-      if(next-start<typical*2.35)continue
-      const length=last?1500:Math.min(6500,Math.max(2000,typical,row.text.length*85))
-      if(start+length+1200<=next)lines[index]={...row,end:start+length,estimatedEnd:true}
+      const length=last?cap:Math.min(cap,Math.max(2000,typical,letters*(dense?230:95)))
+      if(start+length+720<=next)lines[index]={...row,end:start+length,estimatedEnd:true}
     }
     return {...data,lines}
   }
@@ -198,7 +201,35 @@ const lyrics=(()=>{
     return data.cues[position(data.cues,time)]?.index??-1
   }
   let segmenter
-  function words(row,end){
+  // Line-synced lyrics lack word boundaries. Use a small, bounded window
+  // of the existing waveform to weight estimated parts away from silence.
+  // Never move the line start, override explicit words or decode audio here.
+  function phraseClock(start,end,peaks,duration,delay){
+    const span=end-start,linear=f=>start+span*f
+    if(!peaks?.length||!(duration>0)||span<450||start+delay<0||end+delay>duration)return linear
+    const scale=peaks.length/duration
+    const count=Math.min(96,Math.floor(span*scale))
+    if(count<4)return linear
+    const weights=new Float32Array(count+1)
+    let max=0
+    for(let i=0;i<count;i++){
+      const n=peaks[Math.floor((linear((i+.5)/count)+delay)*scale)]||0
+      weights[i+1]=n
+      max=Math.max(max,n)
+    }
+    if(!max)return linear
+    for(let i=1;i<=count;i++)weights[i]=weights[i-1]+.08+Math.sqrt(weights[i]/max)
+    return f=>{
+      if(f<=0||f>=1)return linear(f)
+      const target=f*weights[count]
+      let i=1
+      while(i<count&&weights[i]<target)i++
+      const position=(i-1+(target-weights[i-1])/(weights[i]-weights[i-1]))/count
+      const limit=Math.min(.18,420/span)
+      return linear(Math.max(f-limit,Math.min(f+limit,position)))
+    }
+  }
+  function words(row,end,peaks,duration,delay=0){
     if(row.words?.length)return row.words
     if(!row.text)return []
     segmenter??=new Intl.Segmenter(undefined,{granularity:'word'})
@@ -210,14 +241,14 @@ const lyrics=(()=>{
     // Huge lines can be prose. Avoid building thousands of inline elements.
     if(chunks.length>256)return [{text:row.text,at:row.at,end}]
     // Do not race to the end of long lines with few words.
-    const span=Math.max(1,end-row.at)
+    const clock=phraseClock(row.at,Math.max(row.at+1,end),peaks,duration,delay)
     const weight=s=>Math.sqrt(s.trim().length+1)
     const total=chunks.reduce((n,s)=>n+weight(s),0)
     let sum=0
     return chunks.map(text=>{
-      const at=row.at+span*sum/total
+      const at=clock(sum/total)
       sum+=weight(text)
-      return {text,at,end:row.at+span*sum/total}
+      return {text,at,end:clock(sum/total)}
     })
   }
   return {parse,position,pair,words,estimate,mark,tvBase,timeline,activeLine,vocalAt}

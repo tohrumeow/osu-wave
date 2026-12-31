@@ -17,7 +17,7 @@ import static com.tohrumeow.osuwave.preview.Maps.*;
 
 final class WaveConnect {
     static final class Item {
-        final int id;
+        final int id,sourceBytes;
         final boolean chunks;
         volatile int bytes,length;
         synchronized void prepare(ConnectLink link)throws Exception{
@@ -36,7 +36,7 @@ final class WaveConnect {
         final Track track,stream;
         final String label;
         Item(JSONObject row)throws Exception{
-            id=row.getInt("id");bytes=row.getInt("bytes");length=row.getInt("length");
+            id=row.getInt("id");sourceBytes=bytes=row.getInt("bytes");length=row.getInt("length");
             chunks=length==0;
             if(id<1||id>999999||bytes<=0||bytes>144*MB||length<0||length>128*MB)throw new IOException();
             track=new Track(row.getString("title"),row.getString("artist"),null);
@@ -102,10 +102,110 @@ final class WaveConnect {
         if(inboxEnabled)main.postDelayed(inbox,500);
     }
     private final Library app;
-    private final AudioManager audio;
-    private final AudioFocusRequest focus;
+    private AudioManager audio;
+    private AudioFocusRequest focus;
     private final Handler main=new Handler(Looper.getMainLooper());
     private ConnectLink link;
+    private boolean allowRename;
+    boolean playlistSync,favoriteSync;
+    private final Map<String,Boolean> favoriteQueue=new LinkedHashMap<>();
+    private boolean sendingHeart;
+    private final Runnable sendHeart=this::flushHeart;
+    void setFavorite(Track track,boolean liked){
+        if(!favoriteSync||live()==null||catalog==null)return;
+        Item item=sources.get(track.file);
+        if(item==null){
+            Track ref=new Track(track.title,track.artist,null);
+            ref.ids.putAll(track.ids);
+            Track remote=catalog.recording(ref);
+            if(remote!=null)item=sources.get(remote.file);
+            if(item==null&&track.file!=null){
+                for(Item candidate:sources.values()){
+                    Track local=app.index.recording(candidate.stream);
+                    if(local!=null&&track.file.equals(local.file)){item=candidate;break;}
+                }
+            }
+        }
+        if(item==null)return;
+        favoriteQueue.put(item.stream.file,liked);
+        main.removeCallbacks(sendHeart);main.postDelayed(sendHeart,180);
+    }
+    private void flushHeart(){
+        if(sendingHeart||favoriteQueue.isEmpty()||!favoriteSync||live()==null)return;
+        String key=favoriteQueue.keySet().iterator().next();
+        Item item=sources.get(key);
+        if(item==null){favoriteQueue.remove(key);main.post(sendHeart);return;}
+        boolean on=favoriteQueue.get(key);int snapshot=version;
+        ConnectLink session=live();sendingHeart=true;
+        new Thread(()->{
+            boolean ok=false;
+            try{
+                byte[] bytes=new JSONObject().put("op","favorite").put("version",snapshot).put("trackId",item.id)
+                    .put("liked",on).toString().getBytes("UTF-8");
+                ok="saved".equals(session.upload("/device/playlist-edit",new ByteArrayInputStream(bytes),bytes.length));
+            }catch(Exception ignored){}
+            boolean accepted=ok;
+            main.post(()->{
+                if(session!=live())return;
+                sendingHeart=false;
+                if(accepted){
+                    favoriteQueue.remove(key,on);
+                    Item current=sources.get(key);
+                    if(current!=null){
+                        if(on)hearts.add(current.id);else hearts.remove(current.id);
+                        // A later catalog can already contain another edit. Acknowledge only this recording.
+                        android.content.SharedPreferences prefs=home.getSharedPreferences("favorites",0);
+                        String owner="paired/"+session.fingerprint;
+                        Set<String> known=new HashSet<>(prefs.getStringSet(owner,Collections.emptySet()));
+                        if(on?known.add(key):known.remove(key))prefs.edit().putStringSet(owner,known).apply();
+                    }
+                    main.post(sendHeart);
+                }else if(!session.closed){
+                    if(heartRetries++<2){updateList();main.postDelayed(sendHeart,1400);return;}
+                    favoriteQueue.remove(key,on);
+                    home.toast(TrackOptions.lang("Saved locally. PC sync failed.","Сохранено на устройстве. ПК не ответил."));
+                    main.post(sendHeart);
+                }
+                heartRetries=0;
+            });
+        },"connect-heart").start();
+    }
+    private int heartRetries;
+    private void applyPCFavorites(){
+        android.content.SharedPreferences prefs=home.getSharedPreferences("favorites",0);
+        String owner="paired/"+link.fingerprint;
+        Set<String> now=new HashSet<>();
+        for(int id:hearts){Item song=songs.get(id);if(song!=null)now.add(song.stream.file);}
+        Set<String> prior=prefs.getStringSet(owner,Collections.emptySet());
+        app.updateDesktopLikes(prior,now,sources,favoriteQueue.keySet());
+        if(!now.equals(prior))prefs.edit().putStringSet(owner,now).apply();
+    }
+    int catalogVersion(){return version;}
+    Item item(int id){return songs.get(id);}
+    Item coverSource(Track song){return backgrounds?sources.get(song.file):null;}
+    Collection<Item> libraryItems(){return sources.values();}
+    void checkVersion(){updateList();}
+    boolean hasPlaylists(){return groupTypes!=null&&groupTypes.contains("playlist");}
+    boolean editable(PlaylistGrid.DesktopList list){
+        return allowRename&&link!=null&&list.members!=null&&current(list.members)&&list.kind.equals("playlist");
+    }
+    void rename(PlaylistGrid.DesktopList list,String name){
+        if(!editable(list)){home.toast(t(R.string.pc_offline));return;}
+        ConnectLink client=link;int snapshot=version;
+        new Thread(()->{
+            boolean ok=false;
+            try{
+                byte[] data=new JSONObject().put("version",snapshot).put("from",list.name).put("to",name).toString().getBytes("UTF-8");
+                ok="saved".equals(client.upload("/device/playlist-name",new ByteArrayInputStream(data),data.length));
+            }catch(Exception ignored){}
+            boolean saved=ok;
+            main.post(()->{
+                if(link!=client||app.home!=home)return;
+                home.toast(saved?TrackOptions.lang("Saved on PC","Сохранено на ПК"):TrackOptions.lang("Refresh the PC list or check the name","Обнови список с ПК или проверь имя"));
+                main.postDelayed(()->{if(link==client)updateList();},850);
+            });
+        },"rename-playlist").start();
+    }
     // Opt in for this connection only. Never accept a path or a filename from the PC.
     private Thread sharing;
     private boolean shareV2;
@@ -253,12 +353,19 @@ final class WaveConnect {
     private ImageButton toggle;
     private String restoreProgress="";
     private SeekBar seek;
-    private CheckBox control;
+    private Switch control;
     private boolean ready,drag;
     private int rev,epoch,playID,version,retries;
     private long lastControl;
     private boolean syncing,preparing;
     private float volume=1;
+    private final MusicFocus.Ramp ramp=new MusicFocus.Ramp(this::applyVolume);
+    private void applyVolume(){
+        if(ready&&player!=null){
+            float level=ramp.level(volume);
+            player.setVolume(level,level);
+        }
+    }
     private final Map<Integer,Item> songs=new LinkedHashMap<>();
     private Map<String,Item> sources=Collections.emptyMap();
     private Index catalog;
@@ -288,7 +395,7 @@ final class WaveConnect {
                         total+=n;largest=Math.max(largest,n);sizes[i]=n;
                     }
                     String detail=Words.tracks(data.getInt("tracks"))+" · "+size(total);
-                    long required=total+2*largest+RESERVE;
+                    long required=total+largest+RESERVE;
                     main.post(()->{
                         if(client!=live()||!app.visible||app.busy||offered.equals(id)||app.home!=home)return;
                         offered=id;
@@ -296,7 +403,7 @@ final class WaveConnect {
                         if(home.getCacheDir().getUsableSpace()<required){
                             home.toast(t(R.string.low_space));respond(client,route,"failed");return;
                         }
-                        incoming=new AlertDialog.Builder(home).setTitle(t(R.string.incoming_music)).setMessage(detail)
+                        incoming=new WaveDialog.Builder(home).setTitle(t(R.string.incoming_music)).setMessage(detail)
                             .setNegativeButton(t(R.string.cancel),(d,w)->respond(client,route,"declined"))
                             .setOnCancelListener(d->respond(client,route,"declined"))
                             .setPositiveButton(t(R.string.import_action),(d,w)->{
@@ -402,14 +509,16 @@ final class WaveConnect {
 
     WaveConnect(Home home,Library app){
         this.home=home;this.app=app;
-        audio=home.getSystemService(AudioManager.class);
-        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setOnAudioFocusChangeListener(change->{
-                if(change<0 && player!=null){
-                    if(control!=null)control.setChecked(false);
-                    stop();
-                }
-            }).build();
+    }
+    private void prepareFocus(){
+        if(focus!=null)return;
+        audio=app.getSystemService(AudioManager.class);
+        focus=MusicFocus.request(ramp::set,()->{
+            if(player!=null){
+                if(control!=null)control.setChecked(false);
+                stop();
+            }
+        });
     }
     Object mediaToken(){return player;}
     Track streamingTrack(){return current==null?null:current.track;}
@@ -449,6 +558,7 @@ final class WaveConnect {
         publish();
     }
     private void startAudio(){
+        prepareFocus();
         if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED)player.start();
     }
     private NearbyPC searchPC;
@@ -465,13 +575,13 @@ final class WaveConnect {
         close();
         searchPC=new NearbyPC(home,profile(),invite->{
             dialog.dismiss();
-            if(invite==null)new AlertDialog.Builder(home).setTitle(t(R.string.pc_music)).setMessage(t(R.string.pc_guide))
+            if(invite==null)new WaveDialog.Builder(home).setTitle(t(R.string.pc_music)).setMessage(t(R.string.pc_guide))
                 .setPositiveButton(t(R.string.pc_music),(d,w)->findPC())
                 .setNeutralButton(t(R.string.pc_qr),(d,w)->paste(""))
                 .setNegativeButton(t(R.string.pc_profile),(d,w)->open("")).show();
             else pair(invite);
         });
-        dialog=new AlertDialog.Builder(home).setTitle(t(R.string.pc_music)).setMessage(t(R.string.pc_guide))
+        dialog=new WaveDialog.Builder(home).setTitle(t(R.string.pc_music)).setMessage(t(R.string.pc_guide))
             .setNegativeButton(t(R.string.cancel),(d,w)->close()).setOnCancelListener(d->close()).show();
         searchPC.start();
     }
@@ -509,7 +619,7 @@ final class WaveConnect {
         actions.add(()->ProfileMusic.site(home,0));
         if(saved!=null){
             options.add(t(R.string.pc_forget));
-            actions.add(()->new AlertDialog.Builder(home).setTitle(t(R.string.pc_forget))
+            actions.add(()->new WaveDialog.Builder(home).setTitle(t(R.string.pc_forget))
                 .setNegativeButton(t(R.string.cancel),null).setPositiveButton(t(R.string.pc_forget),(d,w)->{
                     PairedPC.forget(home);home.refreshPairing();home.refresh();
                 }).show());
@@ -544,7 +654,7 @@ final class WaveConnect {
         input.setSingleLine();
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         input.setText(invitation);
-        new AlertDialog.Builder(home).setTitle("osu!wave Connect").setMessage(t(R.string.pc_guide)+"\n"+t(R.string.link_hint))
+        new WaveDialog.Builder(home).setTitle("osu!wave Connect").setMessage(t(R.string.pc_guide)+"\n"+t(R.string.link_hint))
             .setView(input).setNegativeButton(t(R.string.cancel),null)
             .setPositiveButton("Connect",(d,w)->pair(input.getText().toString().trim())).show();
     }
@@ -561,15 +671,27 @@ final class WaveConnect {
         paused=false;
         link=client;
         String code=remote!=null?null:String.valueOf(new SecureRandom().nextInt(900000)+100000);
-        dialog=new AlertDialog.Builder(home).setTitle(code==null?t(R.string.pc_music)+"…":code)
-            .setMessage(code==null?"":client.fingerprint.substring(0,12)+"\n"+t(R.string.link_confirm)+"\n"+t(R.string.pc_bidirectional)).setNegativeButton(t(R.string.cancel),(d,w)->close())
+        LinearLayout instructions=line(home,true);
+        if(code!=null){
+            TextView digits=text(home,code.substring(0,3)+"  "+code.substring(3),34,WHITE);
+            digits.setGravity(Gravity.CENTER);digits.setTypeface(android.graphics.Typeface.MONOSPACE,android.graphics.Typeface.BOLD);
+            digits.setLetterSpacing(.08f);digits.setBackground(bg(home,0x14ffffff,10));digits.setTextIsSelectable(true);
+            instructions.addView(digits,-1,dp(home,68));
+            TextView steps=text(home,TrackOptions.lang(
+                "On your PC, open osu!wave Connect. Enter these six digits in the phone code field, then click Allow.",
+                "На ПК открой osu!wave Connect. Введи эти шесть цифр в поле «Код с телефона» и нажми «Разрешить»."),15,WHITE);
+            steps.setSingleLine(false);steps.setPadding(0,dp(home,14),0,dp(home,10));instructions.addView(steps);
+            TextView detail=text(home,TrackOptions.lang("PC fingerprint","Отпечаток ПК")+" · "+client.fingerprint.substring(0,12)+"\n"+t(R.string.pc_bidirectional),12,MUTED);detail.setSingleLine(false);instructions.addView(detail);
+        }
+        dialog=new WaveDialog.Builder(home).setTitle(code==null?t(R.string.pc_music)+"…":TrackOptions.lang("Pairing code","Код для подключения"))
+            .setView(instructions).setNegativeButton(t(R.string.cancel),(d,w)->close())
             .setOnCancelListener(d->close()).show();
         new Thread(()->{
             try{
                 client.pair(code);
                 if(code!=null&&!client.closed){
-                    main.post(()->{if(link==client&&dialog instanceof AlertDialog){
-                        dialog.setTitle(t(R.string.pc_music));((AlertDialog)dialog).setMessage(t(R.string.pc_reading)+"…");
+                    main.post(()->{if(link==client&&dialog instanceof WaveDialog){
+                        instructions.setVisibility(View.GONE);dialog.setTitle(t(R.string.pc_music));((WaveDialog)dialog).setMessage(t(R.string.pc_reading)+"…");
                     }});
                     JSONObject info=new JSONObject(new String(client.read("/binding",1024),"UTF-8"));
                     if(!client.closed)PairedPC.remember(home,client,info,profile());
@@ -579,7 +701,7 @@ final class WaveConnect {
             }catch(Exception e){main.post(()->{if(link==client){
                 close();
                 if(fallback!=null)fallback.run();
-                else if(direct)new AlertDialog.Builder(home).setMessage(t(R.string.pc_offline))
+                else if(direct)new WaveDialog.Builder(home).setMessage(t(R.string.pc_offline))
                     .setPositiveButton(t(R.string.pc_music),(d,w)->open(""))
                     .setNegativeButton(t(R.string.done),null).show();
                 else home.toast(t(R.string.link_error));
@@ -612,6 +734,7 @@ final class WaveConnect {
     }
     private void readCatalog(ConnectLink client,boolean initial,boolean silent)throws Exception{
                 JSONObject data=new JSONObject(new String(client.read("/list",32*MB),"UTF-8"));
+                client.originals=client.local&&client.peer==null&&data.optBoolean("originals");
                 JSONArray entries=data.getJSONArray("songs"),lists=data.getJSONArray("groups");
                 Map<Integer,Item> index=new LinkedHashMap<>();
                 if(entries.length()>50000||lists.length()>3001)throw new IOException();
@@ -640,7 +763,11 @@ final class WaveConnect {
                 Index lookup=new Index(tracks);
                 Set<Integer> favorites=new HashSet<>();
                 List<List<Item>> items=new ArrayList<>();
-                List<String> names=new ArrayList<>();
+                List<String> names=new ArrayList<>(),types=new ArrayList<>();
+                types.add("library");
+                boolean hasLibrary=false;
+                for(int i=0;i<lists.length();i++)if("osu!wave · PC".equals(lists.getJSONObject(i).optString("name")))hasLibrary=true;
+                boolean beforeLibrary=hasLibrary;
                 names.add(t(R.string.all_music)+" · "+byFile.size()+" · "+data.getInt("rate")+" kbps");
                 items.add(new ArrayList<>(byFile.values()));
                 for(int i=0;i<lists.length();i++){
@@ -651,12 +778,19 @@ final class WaveConnect {
                         Item item=index.get(ids.getInt(j));
                         if(item!=null)members.add(byFile.get(item.stream.file));
                     }
-                    boolean liked=i==0&&list.getString("name").equals("♥");
+                    String title=list.getString("name");
+                    boolean liked="favorites".equals(list.optString("kind"))||(!list.has("kind")&&i==0&&title.equals("♥"));
+                    if(title.equals("osu!wave · PC"))beforeLibrary=false;
+                    String fallback=liked?"favorites":beforeLibrary?"frequent":title.equals("osu!wave · PC")?"library":title.startsWith("osu! · ")?"collection":"playlist";
+                    types.add(list.optString("kind",fallback));
                     if(liked)for(Item member:members)favorites.add(member.id);
                     items.add(new ArrayList<>(members));names.add(liked?t(R.string.pc_favorites):list.getString("name"));
                 }
                 main.post(()->{
                     if(link!=client)return;
+                    allowRename=client.local&&client.peer==null&&data.optBoolean("renamePlaylists")&&PairedPC.read(home)!=null;
+                    playlistSync=allowRename&&data.optBoolean("playlistSync");
+                    favoriteSync=allowRename&&data.optBoolean("favoriteSync");
                     version=data.optInt("version");
                     int next=version;
                     restoreProgress="";
@@ -673,18 +807,22 @@ final class WaveConnect {
                     })),"pc-index").start();
                     hearts.clear();hearts.addAll(favorites);
                     songs.clear();groups.clear();
-                    songs.putAll(index);groups.addAll(items);titles=names;
+                    songs.putAll(index);groups.addAll(items);titles=names;groupTypes=types;
                     catalog=lookup;sources=byFile;
                     app.connectedPC=this;
                     backgrounds=data.optBoolean("backgrounds");
                     missedBG.clear();
                     refreshBackground();
-                    Set<String> likedKeys=new HashSet<>();
-                    for(int id:favorites){
-                        Track song=index.get(id).stream,local=app.index.recording(song);
-                        likedKeys.add(local==null?song.file:local.file);
+                    if(favoriteSync)applyPCFavorites();
+                    else{
+                        Set<String> likedKeys=new HashSet<>();
+                        for(int id:favorites){
+                            Track song=index.get(id).stream,local=app.index.recording(song);
+                            likedKeys.add(local==null?song.file:local.file);
+                        }
+                        app.desktopHearts(likedKeys);
                     }
-                    app.desktopHearts(likedKeys);
+                    app.reconcilePC(entries());
                     if(initial){
                         backoff=3000;
                         if(!silent&&dialog!=null){dialog.dismiss();dialog=null;}
@@ -703,7 +841,25 @@ final class WaveConnect {
                     if(app.home==home)home.catalogReady(initial&&!silent);
                 });
     }
-    private List<String> titles;
+    private List<String> titles,groupTypes;
+    Object playlistVersion(){return titles;}
+    void appendLists(List<PlaylistGrid.DesktopList> result){
+        if(titles==null||groupTypes==null)return;
+        for(int i=1;i<groups.size();i++){
+            String kind=groupTypes.get(i);
+            if(!kind.equals("playlist")&&!kind.equals("collection"))continue;
+            List<Item> members=groups.get(i);
+            List<Track> refs=new AbstractList<Track>(){
+                public Track get(int at){return members.get(at).stream;}
+                public int size(){return members.size();}
+            };
+            result.add(new PlaylistGrid.DesktopList(titles.get(i),kind,refs,members));
+        }
+    }
+    boolean current(List<Item> members){
+        for(List<Item> list:groups)if(list==members)return true;
+        return false;
+    }
     void listen(){
         if(app.activeRoom!=null){home.toast(t(R.string.leave));return;}
         if(link!=null){open("");return;}
@@ -781,8 +937,17 @@ final class WaveConnect {
                     title.setPadding(dp(home,10),0,0,0);row.addView(title,stretch());
                     row.addView(text(home,"",20,PINK),dp(home,46),dp(home,50));
                     row.addView(home.mapButton(),dp(home,44),dp(home,36));
+                    ImageButton heart=WaveUI.icon(home,R.drawable.glyph_heart,19,MUTED,"",()->{});
+                    heart.setFocusable(false);heart.setTag("pcHeart");heart.setBackground(null);
+                    row.addView(heart,dp(home,42),dp(home,48));
                 }
                 Track t=getItem(i).stream,local=app.index.recording(t);
+                ImageButton heart=(ImageButton)row.getChildAt(4);
+                boolean marked=app.liked(t);
+                heart.setColorFilter(marked?PINK:MUTED);
+                heart.setImageResource(marked?R.drawable.glyph_liked:R.drawable.glyph_heart);
+                heart.setContentDescription(t(marked?R.string.unlike:R.string.like));
+                heart.setOnClickListener(v->{app.toggleHeart(t);notifyDataSetChanged();});
                 home.thumbnail((ImageView)row.getChildAt(0),local==null?t:local,t.title);
                 LinearLayout title=(LinearLayout)row.getChildAt(1);
                 ((TextView)title.getChildAt(0)).setText(t.title);
@@ -857,8 +1022,8 @@ final class WaveConnect {
         restoreStatus=text(home,restoreProgress,12,MUTED);
         restoreStatus.setSingleLine(false);restoreStatus.setGravity(Gravity.CENTER);
         content.addView(restoreStatus,-1,-2);
-        control=new CheckBox(home);control.setText(t(R.string.link_control));control.setTypeface(face(home,false));
-        control.setTextSize(14);control.setMinHeight(dp(home,46));control.setButtonTintList(tint);
+        control=Solid.toggle(home,"");control.setText(t(R.string.link_control));control.setTypeface(face(home,false));
+        control.setTextSize(14);control.setMinHeight(dp(home,46));
         content.addView(control,-1,-2);
         // Keep tracks reachable when a keyboard or a split window takes up most of the height.
         content.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -925,33 +1090,54 @@ final class WaveConnect {
         rows.notifyDataSetChanged();
     }
     private String size(long n){return ((n+MB-1)/MB)+" MiB";}
-    private void download(List<Item> items){
-        if(app.busy){home.toast(t(R.string.loading));return;}
+    WaveDialog download(List<Item> items){return download(items,null);}
+    WaveDialog download(List<Item> items,String batchKey){return download(items,batchKey,false);}
+    WaveDialog download(List<Item> items,String batchKey,boolean shared){
+        int baseVersion=version;
+        if(app.busy){home.toast(t(R.string.loading));return null;}
         Set<Item> batch=new LinkedHashSet<>();
         long bytes=0,largest=0;
         for(Item s:items)if(app.index.recording(s.stream)==null&&batch.add(s)){
-            bytes+=s.bytes;largest=Math.max(largest,s.bytes);
+            int estimate=link!=null&&link.originals&&items.size()>1?Math.max(s.sourceBytes,s.bytes):s.bytes;
+            bytes+=estimate;largest=Math.max(largest,estimate);
         }
-        if(batch.isEmpty()){home.toast("✓");return;}
+        if(batch.isEmpty()){home.toast("✓");return null;}
         long free=home.getCacheDir().getUsableSpace();
-        if(bytes+largest*2+RESERVE>free){home.toast(t(R.string.low_space));return;}
+        if(bytes+largest*2+RESERVE>free){home.toast(t(R.string.low_space));return null;}
         if(items.size()==1){
-            if(link==null||link.closed){home.toast(t(R.string.pc_offline));return;}
-            app.fromPC(link,new ArrayList<>(batch));
+            if(link==null||link.closed){home.toast(t(R.string.pc_offline));return null;}
+            app.fromPC(link,new ArrayList<>(batch),false,false,batchKey);
             if(dialog!=null)dialog.dismiss();
-            return;
+            return null;
         }
-        AlertDialog.Builder choice=new AlertDialog.Builder(home).setTitle(t(R.string.pc_saveone)+" · "+batch.size())
+        ConnectLink source=link;
+        Switch original=Solid.toggle(home,"");
+        if(source!=null&&source.originals){
+            original.setTag("original-audio");
+            original.setText(t(R.string.pc_original_audio));
+            original.setTextSize(14);
+            original.setTypeface(face(home,false));
+            original.setChecked(true);
+        }
+        WaveDialog.Builder choice=new WaveDialog.Builder(home).setTitle(t(R.string.pc_saveone)+" · "+batch.size())
          .setMessage("↓ ≈ "+size(bytes)+" · "+t(R.string.link_free)+" "+size(free))
          .setNegativeButton(t(R.string.cancel),null).setPositiveButton(t(R.string.pc_saveone),(d,w)->{
-            if(link!=null){app.fromPC(link,new ArrayList<>(batch));if(dialog!=null)dialog.dismiss();}
+            if(source==null||source!=link||source.closed||batchKey!=null&&(shared?version!=baseVersion:!current(items))){home.toast(t(R.string.pc_offline));return;}
+            app.fromPC(source,new ArrayList<>(batch),original.isChecked(),true,batchKey);
+            if(dialog!=null)dialog.dismiss();
          });
+        if(source!=null&&source.originals){
+            FrameLayout options=new FrameLayout(home);
+            options.setPadding(dp(home,16),0,dp(home,16),0);
+            options.addView(original,-1,-2);
+            choice.setView(options);
+        }
         int set=batch.size()==1?MapArt.set(batch.iterator().next().stream):0;
         if(set>0)choice.setNeutralButton("osu! · .osz",(d,i)->{
             if(dialog!=null)dialog.dismiss();
             home.officialMap(set);
         });
-        choice.show();
+        return choice.show();
     }
     private void stop(){
         releaseAudio();
@@ -964,9 +1150,9 @@ final class WaveConnect {
         }
     }
     private void releaseAudio(){
-        playID++;preparing=false;ready=false;
+        playID++;preparing=false;ready=false;ramp.reset();
         if(player!=null){
-            audio.abandonAudioFocusRequest(focus);
+            if(focus!=null)audio.abandonAudioFocusRequest(focus);
             MediaPlayer old=player;
             player=null;
             new Thread(old::release).start();
@@ -1004,6 +1190,7 @@ final class WaveConnect {
         MediaPlayer p=player=new MediaPlayer();
         try{
             p.setWakeMode(home,PowerManager.PARTIAL_WAKE_LOCK);
+            p.setAudioAttributes(MusicFocus.MUSIC);
             p.setDataSource(new Audio(link,song));
             p.setOnCompletionListener(m->{
                 if(player!=m)return;
@@ -1015,7 +1202,7 @@ final class WaveConnect {
             p.setOnSeekCompleteListener(m->{if(player==m)publish();});
             p.setOnPreparedListener(m->{
                 if(player!=m)return;
-                ready=true;m.setVolume(volume,volume);seek.setMax(m.getDuration());m.seekTo(desired);
+                ready=true;applyVolume();seek.setMax(m.getDuration());m.seekTo(desired);
                 if(start)startAudio();
                 publish();
             });
@@ -1057,7 +1244,7 @@ final class WaveConnect {
                         else if(current==null||current.id!=id||(player==null&&!preparing))play(song,ms,on);
                         else{
                             desired=ms;start=on;
-                            if(ready){player.setVolume(volume,volume);player.seekTo(ms);if(on)startAudio();else if(player.isPlaying())player.pause();publish();}
+                            if(ready){applyVolume();player.seekTo(ms);if(on)startAudio();else if(player.isPlaying())player.pause();publish();}
                         }
                     }
                     main.postDelayed(()->poll(generation),650);
@@ -1082,6 +1269,7 @@ final class WaveConnect {
         main.removeCallbacks(inbox);checkingInbox=false;inboxEnabled=false;offered="";
         if(incoming!=null){incoming.dismiss();incoming=null;}
         main.removeCallbacks(monitor);missed=0;syncing=false;
+        main.removeCallbacks(sendHeart);favoriteQueue.clear();sendingHeart=favoriteSync=false;heartRetries=0;
         catalog=null;sources=Collections.emptyMap();
         if(searchPC!=null){searchPC.cancel();searchPC=null;}
         epoch++;

@@ -31,6 +31,19 @@ test('power saver defers recording comparisons without forgetting pending candid
   await new Promise(resolve=>setTimeout(resolve,410))
   assert.equal(decodes,2)
 })
+test('scrolling drops stale pending comparisons but keeps playback, next and returning rows',async()=>{
+  const pairs=[a,b,c].map(t=>[t,{...t,audio:t.audio+'-copy'}].map(row=>({...row,audioBytes:300000})))
+  const decoded=[]
+  const engine=recordings.create({},async row=>{decoded.push(row.title)},()=>{})
+  engine.prepare(pairs.flat())
+  for(const [t] of pairs)engine.request(t)
+  engine.leaveViewport(a,b)
+  await new Promise(resolve=>setTimeout(resolve,820))
+  assert.deepEqual(decoded,[a.title,a.title,b.title,b.title])
+  engine.request(c)
+  await new Promise(resolve=>setTimeout(resolve,420))
+  assert.deepEqual(decoded.slice(4),[c.title,c.title])
+})
 test('hiding a featured artist preview persists and leaves unrelated map previews available',()=>{
   const storage={}
   const t=music.featuredTrack({title:'Aragami',artist:'xi',artistId:727,featureId:1,audio:'https://assets.ppy.sh/artists/727/xi.mp3'})
@@ -64,6 +77,8 @@ test('recording comparison checks the full overlap, ignoring level, padding and 
   const hit=await recordings.check(group,t=>[sound,later,edit][t.setId-1],()=>true)
   assert.deepEqual(hit.groups,[[0,1]])
   assert.deepEqual(hit.seconds,[18,18.05,18])
+  const compact=await recordings.check(group,t=>({signature:recordings.signature([sound,later,edit][t.setId-1])}),()=>true)
+  assert.deepEqual(compact,hit)
   const cache=recordings.create({waveRecordings:JSON.stringify([[group.name,hit]])})
   assert.deepEqual(cache.prepare(rows.reverse())[0].map(t=>t.setId),[1,2])
   rows[0].audioModified=8
@@ -397,4 +412,31 @@ test('exclude removes past, future, shuffled and explicitly queued copies, respe
   q.start([a,b,c],c)
   q.clear()
   assert.equal(q.exclude(t=>t===c),undefined)
+})
+test('lazer play history aggregates across versions and recordings and feeds smart mixes',()=>{
+  const slow={...a,audio:'file:///slow',mapId:11,rate:{id:'song',bpm:150,preferred:true},lazerPlays:2,lazerPlayed:100}
+  const fast={...a,audio:'file:///fast',mapId:12,rate:{id:'song',bpm:200},lazerPlays:5,lazerPlayed:300}
+  const copy={...b,audio:'file:///copy',lazerPlays:4,lazerPlayed:500}
+  const onlyPlayed={...c,lazerPlayed:800}
+  const deduped=music.dedupe([slow,fast,copy,onlyPlayed])
+  assert.equal(deduped.unique[0].lazerPlays,7)
+  assert.equal(deduped.unique[0].lazerPlayed,300)
+  const mergedTracks=music.mergeRecordings(deduped,[[deduped.unique[0],copy]]).unique
+  const combined=mergedTracks.find(t=>t.lazerPlays===11)
+  assert.ok(combined)
+  assert.equal(combined.lazerPlayed,500)
+  const j=create({},music)
+  j.sync(mergedTracks)
+  const m=j.mixes({tracks:{}})
+  assert.deepEqual(m.lazerFrequent,[combined])
+  assert.deepEqual(m.lazerRecent,[onlyPlayed,combined])
+  j.hide(onlyPlayed)
+  assert.deepEqual(j.mixes({tracks:{}}).lazerRecent,[combined])
+  j.sync([a,b])
+  assert.equal('lazerFrequent' in j.mixes({tracks:{}}),false)
+  assert.equal('lazerRecent' in j.mixes({tracks:{}}),false)
+  const many=Array.from({length:88},(_,i)=>({...a,audio:'file:///set-'+i,lazerPlays:i+1,lazerPlayed:1000-i}))
+  j.sync(many)
+  assert.deepEqual(j.mixes({tracks:{}}).lazerFrequent,many.slice(-50).reverse())
+  assert.deepEqual(j.mixes({tracks:{}}).lazerRecent,many.slice(0,50))
 })

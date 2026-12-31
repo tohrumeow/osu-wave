@@ -6,6 +6,13 @@ const rates=require('./rates.cjs')
 const chartTags=require('./chart-tags.cjs')
 const {media}=require('./media-index.cjs')
 
+// Keep only distinct extra backgrounds, never one copy per difficulty.
+function addCover(track,image){
+  if(!image||track.cover===image||track.otherCovers?.includes(image))return
+  if(!track.cover)track.cover=image
+  else track.otherCovers=[...(track.otherCovers||[]),image]
+}
+
 function names(artist,title,originalArtist,originalTitle){
   const out={artist:artist||originalArtist,title:title||originalTitle}
   if(originalTitle&&originalTitle!==out.title)out.titleUnicode=originalTitle
@@ -64,7 +71,7 @@ function stable(root, add, warnings,skipped,skins,index) {
       if(collections.active)collections.match(checksum,track.audio)
       add({...track,charts:[...track.charts],...(installed.has(checksum)?{installed:true}:{})})
     }
-    if(previous&&!index.changed.has(dir.name.toLowerCase())&&(!index.warm||matchesFolder(base,previous))){
+    if(previous&&((!index.warm&&!index.changed.has(dir.name.toLowerCase()))||matchesFolder(base,previous))){
       index.next.set(base,previous)
       for(const row of previous)emit(row)
       continue
@@ -123,6 +130,48 @@ function stable(root, add, warnings,skipped,skins,index) {
   return collections.finish()
 }
 
+function lazerHistory(db){
+  const byHash=new Map()
+  try{
+    const schema=db.schema.find(s=>!s.embedded&&['Score','ScoreInfo'].includes(s.name))
+    if(schema){
+      for(const score of db.objects(schema.name)){
+        if(score.DeletePending)continue
+        const raw=score.BeatmapHash||score.BeatmapInfo?.Hash||score.BeatmapInfo?.MD5Hash
+        if(typeof raw!=='string')continue
+        const hash=raw.trim().toLowerCase()
+        if(!hash)continue
+        const date=Number(score.Date)
+        const played=Number.isFinite(date)&&date>0?date:0
+        const entry=byHash.get(hash)
+        if(entry){
+          entry.plays++
+          if(played>entry.played)entry.played=played
+        }else byHash.set(hash,{plays:1,played})
+      }
+    }
+  }catch{byHash.clear()}
+  function beat(b){
+    let plays=0
+    const last=Number(b.LastPlayed)
+    let played=Number.isFinite(last)&&last>0?last:0
+    if(!byHash.size)return [0,played]
+    const seen=new Set()
+    for(const raw of [b.Hash,b.MD5Hash,b.OnlineMD5Hash]){
+      if(typeof raw!=='string'||!raw)continue
+      const hash=raw.trim().toLowerCase()
+      if(seen.has(hash))continue
+      seen.add(hash)
+      const hit=byHash.get(hash)
+      if(!hit)continue
+      plays+=hit.plays
+      if(hit.played>played)played=hit.played
+    }
+    return [plays,played]
+  }
+  return {beat}
+}
+
 function lazer(root,add,warnings,skipped,skins,index){
   const Realm=require('realm')
   const temp=fs.mkdtempSync(join(os.tmpdir(),'beatloop-'))
@@ -133,6 +182,7 @@ function lazer(root,add,warnings,skipped,skins,index){
     db=new Realm({path:file,readOnly:true})
     // Skin support is optional. Unknown schemas must not hide a music library.
     try{for(const item of require('./skin-index.cjs').collect(db))skins.push(item)}catch{}
+    const history=lazerHistory(db)
     const collections=collectionIndex(root,db,warnings)
     const type=db.schema.some(s=>s.name==='BeatmapSet')?'BeatmapSet':'BeatmapSetInfo'
     for(const set of db.objects(type)){
@@ -142,13 +192,17 @@ function lazer(root,add,warnings,skipped,skins,index){
       // snapshot before opening metadata, file lists or local audio.
       const id=set.ID?.toString()
       const key=index&&JSON.stringify([id,set.OnlineID,added,Number(set.LastLocalUpdate),
-        set.Files.length,Array.from(set.Beatmaps,b=>[b.Hash,b.MD5Hash,b.OnlineMD5Hash,b.OnlineID,b.StarRating,b.BPM])])
+        set.Files.length,Array.from(set.Beatmaps,b=>[b.Hash,b.MD5Hash,b.OnlineMD5Hash,b.OnlineID,b.StarRating,b.BPM,...history.beat(b)])])
       function emit({track,hashes,difficulties}){
         if(collections.active)for(const [hash,original] of hashes)collections.match(hash,track.audio,original)
         add({...track,charts:[...track.charts]},difficulties)
       }
       const cached=index?.previous.get(key)
       if(cached&&cached.every(row=>{
+        // Old indexes kept the first difficulty's background only. Revisit
+        // just sets that could have a second one, once, on verification.
+        if(row.difficulties>1&&row.track.assetIndex&&!row.coversIndexed&&
+           row.track.assetIndex.match(/\.(?:jpe?g|png|gif|webp)$/gim)?.length>1)return false
         if(!index.warm&&!index.changed.has('files')&&!index.changed.has(path.basename(row.track.audio).toLowerCase()))return true
         const info=fs.statSync(row.track.audio,{throwIfNoEntry:false})
         return info?.isFile()&&(!index.warm||stamp(info)===row.audioStamp)
@@ -170,8 +224,13 @@ function lazer(root,add,warnings,skipped,skins,index){
           ...(beat.OnlineID>0?{mapId:beat.OnlineID}:{}),
           ...(beat.BPM>0?{bpm:Math.round(beat.BPM*100)/100}:{}),
           ...(beat.StarRating>0?{stars:Math.round(beat.StarRating*100)/100}:{})}
+        const [plays,played]=history.beat(beat)
         if(wanted.has(key)){
-          wanted.get(key).difficulties++
+          const entry=wanted.get(key),bg=m.BackgroundFile?.toLowerCase()
+          if(bg&&bg!==entry.image)(entry.images??=new Set()).add(bg)
+          if(plays)entry.lazerPlays=(entry.lazerPlays||0)+plays
+          if(played>(entry.lazerPlayed||0))entry.lazerPlayed=played
+          entry.difficulties++
           wanted.get(key).charts.push(chart)
           if(index||collections.active)wanted.get(key).hashes.push([beat.MD5Hash,beat.OnlineMD5Hash])
           continue
@@ -179,13 +238,14 @@ function lazer(root,add,warnings,skipped,skins,index){
         const h=beat.Hash
         const map=/^[a-f0-9]{64}$/i.test(h)?join(root,'files',h[0],h.slice(0,2),h):undefined
         wanted.set(key,{expected:m.AudioFile,...(set.OnlineID>0?{setId:set.OnlineID}:{localSet:String(set.ID)}),...(beat.OnlineID>0?{mapId:beat.OnlineID}:{}),
-          charts:[chart],
+          charts:[chart],...(plays?{lazerPlays:plays}:{}),...(played?{lazerPlayed:played}:{}),
           ...names(m.Artist,m.Title,m.ArtistUnicode,m.TitleUnicode),mapper:m.Author?.Username,map,difficulties:1,
           hashes:index||collections.active?[[beat.MD5Hash,beat.OnlineMD5Hash]]:[],
           image:m.BackgroundFile?.toLowerCase(),source:'lazer',installed:true,added})
       }
       const files=new Map(),assets=[],samples=[]
       const covers=new Set([...wanted.values()].map(item=>item.image))
+      for(const entry of wanted.values())if(entry.images)for(const bg of entry.images)covers.add(bg)
       for(const item of set.Files){
         const name=item.Filename.toLowerCase()
         if(!wanted.has(name)&&/\.(wav|ogg|mp3)$/i.test(name)&&samples.length<1024){
@@ -200,17 +260,22 @@ function lazer(root,add,warnings,skipped,skins,index){
         if(!wanted.has(name)&&assets.length<6000)assets.push([name,h])
       }
       const resources=media(assets,samples)
-      for(const [key,{expected,image,hashes,difficulties,...track}] of wanted){
+      for(const [key,{expected,image,images,hashes,difficulties,...track}] of wanted){
         const audio=files.get(key)
         const stat=audio&&fs.statSync(audio,{throwIfNoEntry:false})
         if(!stat?.isFile()){
-          for(const chart of track.charts)missingChart(skipped,track,chart,expected,chart.file)
+          for(const chart of track.charts){
+            missingChart(skipped,track,chart,expected,chart.file)
+            if(audio)skipped.missing.at(-1).audioHash=path.basename(audio)
+          }
           continue
         }
         const onlyCover=assets.length===1&&assets[0][0]===image
         const {sampleIndex}=resources
         const extra=onlyCover?(sampleIndex?{sampleIndex}:{}):resources
         const row={track:{...track,audio,audioBytes:stat.size,cover:files.get(image),...extra},hashes,difficulties,audioStamp:stamp(stat)}
+        if(difficulties>1&&row.track.assetIndex)row.coversIndexed=true
+        if(images)for(const bg of images)addCover(row.track,files.get(bg))
         records.push(row)
         emit(row)
       }
@@ -240,7 +305,13 @@ function scan(roots,report,index){
         if(!tracks.has(t.audio))tracks.set(t.audio,t)
         else{
           const first=tracks.get(t.audio)
-          if(t.installed&&!first.installed){t.charts.push(...first.charts);tracks.set(t.audio,t);return}
+          const promote=t.installed&&!first.installed
+          const primary=promote?t:first,secondary=promote?first:t
+          if(secondary.lazerPlays)primary.lazerPlays=(primary.lazerPlays||0)+secondary.lazerPlays
+          if(secondary.lazerPlayed>(primary.lazerPlayed||0))primary.lazerPlayed=secondary.lazerPlayed
+          addCover(primary,secondary.cover)
+          for(const image of secondary.otherCovers||[])addCover(primary,image)
+          if(promote){t.charts.push(...first.charts);tracks.set(t.audio,t);return}
           // lazer stores identical audio by hash, including files used by other sets.
           if(t.setId!==first.setId)t.charts=t.charts.map(chart=>({...chart,setId:t.setId||null}))
           first.charts.push(...t.charts)
@@ -270,7 +341,7 @@ function loadGroups(file,root){
       for(const row of rows){
         const {track}=row
         if(!track.audio)return
-        for(const name of [track.audio,track.map,track.cover].filter(Boolean)){
+        for(const name of [track.audio,track.map,track.cover,...(track.otherCovers||[])].filter(Boolean)){
           if(directory){
             if(track.source!=='stable'||path.dirname(key)!==songs||path.dirname(name)!==key||
               resolve(name)!==name||!files.some(([f,info])=>f===path.basename(name)&&info))return
@@ -288,16 +359,45 @@ function loadGroups(file,root){
     return {groups,positions:new Map()}
   }catch{return undefined}
 }
-function storeGroups(file,root,index){
+// Keep the on-disk JSON and its checksum byte-compatible with older builds.
+// The scanner can write a group at a time instead of holding both the full
+// UTF-16 document and an encoded copy of the entire index.
+function writeGroups(temp,root,groups){
+  const fd=fs.openSync(temp,'w',0o600)
+  try{
+    const hash=createHash('sha256')
+    function append(text){
+      const bytes=Buffer.from(text)
+      hash.update(bytes)
+      fs.writeFileSync(fd,bytes)
+    }
+    fs.writeFileSync(fd,' '.repeat(64)+'\n')
+    append('{"root":'+JSON.stringify(root)+',"groups":[')
+    let first=true,part=''
+    for(const [key,rows] of groups){
+      const records=rows.map(row=>({...row,signature:rates.saveSignature(row.track.charts[0])}))
+      part+=(first?'':',')+JSON.stringify([key,records,rows.directory,rows.files])
+      first=false
+      if(part.length>=131072){append(part);part=''}
+    }
+    append(part+']}')
+    const digest=Buffer.from(hash.digest('hex'))
+    if(fs.writeSync(fd,digest,0,digest.length,0)!==digest.length)throw Error('Incomplete index header')
+  }finally{fs.closeSync(fd)}
+}
+function storeGroups(file,root,index,compact){
   const temp=file+'.'+process.pid+'.tmp'
   try{
-    const groups=[]
-    for(const [key,rows] of index.next){
-      const records=rows.map(row=>({...row,signature:rates.saveSignature(row.track.charts[0])}))
-      groups.push([key,records,rows.directory,rows.files])
+    if(compact)writeGroups(temp,root,index.next)
+    else{
+      const groups=[]
+      for(const [key,rows] of index.next){
+        const records=rows.map(row=>({...row,signature:rates.saveSignature(row.track.charts[0])}))
+        groups.push([key,records,rows.directory,rows.files])
+      }
+      const data=JSON.stringify({root,groups})
+      fs.writeFileSync(temp,createHash('sha256').update(data).digest('hex')+'\n'+data,{mode:0o600})
     }
-    const data=JSON.stringify({root,groups})
-    fs.writeFileSync(temp,createHash('sha256').update(data).digest('hex')+'\n'+data,{mode:0o600})
     fs.renameSync(temp,file)
   }catch{
     try{fs.unlinkSync(temp)}catch{}
@@ -310,14 +410,24 @@ const indexes=new Map()
 if(require.main===module)process.once('disconnect',()=>process.exit())
 
 module.exports=scan
-if(require.main===module) process.on('message',({roots,active,changes,indexFile,warm,report:track})=>{
+if(require.main===module) process.on('message',async({roots,active,changes,indexFile,warm,report:track,compact})=>{
   for(const root of indexes.keys())if(!active.includes(root))indexes.delete(root)
   let maps=0,tracks=0
-  process.send(roots.map((root,i)=>{
+  const results=roots.map((root,i)=>{
     const publish=track?row=>process.send({progress:{type:row.type,source:i+1,sources:roots.length,
       maps:maps+row.maps,tracks:tracks+row.tracks}}):null
     const file=indexPath(indexFile,root)
-    const cache=warm[i]&&file?loadGroups(file,root):changes[i]&&indexes.get(root)
+    const events=warm[i]==='folders'
+    const cache=warm[i]&&!events&&file?loadGroups(file,root):changes[i]&&indexes.get(root)
+    // Repeated notifications for an already indexed set need no DB read,
+    // map parsing, IPC snapshot or disk rewrite. Unknown paths fall through.
+    if(events&&cache&&changes[i]?.length){
+      const songs=fs.existsSync(join(root,'Songs'))?join(root,'Songs'):root
+      if(changes[i].every(name=>{
+        const base=join(resolve(songs),name),rows=cache.groups.get(base)
+        return rows&&matchesFolder(base,rows)
+      }))return {unchanged:true,tracks:[]}
+    }
     const index={warm:warm[i]===true,previous:cache?.groups||new Map(),next:new Map(),
       changed:new Set((changes[i]||[]).map(name=>name.toLowerCase()))}
     const result=scan([root],publish,index)
@@ -339,8 +449,22 @@ if(require.main===module) process.on('message',({roots,active,changes,indexFile,
       })
       indexes.set(root,{groups:index.next,positions})
       if(file&&(!cache||result.reused!==index.next.size||result.reused!==index.previous.size))
-        storeGroups(file,root,index)
+        storeGroups(file,root,index,compact)
     }
     return result
-  }))
+  })
+  // Large IPC messages otherwise duplicate the complete library in both
+  // processes. Wait for each write before serializing the next batch.
+  if(compact){
+    for(const [source,result] of results.entries()){
+      if(result.tracks.length<=128)continue
+      const tracks=result.tracks
+      result.tracks=[]
+      for(let i=0;i<tracks.length;i+=128){
+        const batch=tracks.slice(i,i+128)
+        await new Promise((resolve,reject)=>process.send({source,batch},error=>error?reject(error):resolve()))
+      }
+    }
+  }
+  process.send(results)
 })

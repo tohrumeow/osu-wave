@@ -110,4 +110,4 @@ async function resources(name,load=false,request=fetch){
   if(!links.some(t=>t.label==='YouTube'))add('YouTube','https://www.youtube.com/results?search_query='+query,'search')
   return {links,canLoad:!!url&&!profiles.has(artist)&&!more.has(id)}
 }
-module.exports={resources,readProfiles,readAlbums,songs}
+module.exports={resources,readProfiles,readAlbums,songs,maps:require('./artist-catalogue.cjs').tracks}

@@ -79,7 +79,7 @@ struct RestoreList: Codable {
     }
 }
 
-private final class MirrorLimits: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+final class MirrorLimits: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -156,7 +156,7 @@ enum MirrorRestore {
         return result
     }
 
-    // Only the matched audio goes through the normal importer. Never hand a
+    // Only matched audio, sanitized timing and a re-encoded preview go to the importer. Never hand a
     // third-party ZIP with extra files or playlists to the pending import queue.
     static func verifiedArchive(_ file: URL, _ song: RestoreTrack) throws -> URL {
         let fm = FileManager.default
@@ -169,10 +169,15 @@ enum MirrorRestore {
         if report.lowSpace { throw Catalog.Problem.lowSpace }
         guard song.valid, hits.count == 1, let name = hits.first?.file,
               name.hasPrefix(song.hash + ".") else { throw Catalog.Problem.invalid }
-        let audio = dir.appendingPathComponent(name)
+        return try pack(dir.appendingPathComponent(name),track: song,in: dir,sourceMap:hits.first?.mapId)
+    }
+    static func pack(_ audio: URL, track song: RestoreTrack, in dir: URL, sourceMap: Int? = nil) throws -> URL {
+        let fm = FileManager.default
         let entry = "audio." + audio.pathExtension
+        let preview = audio.appendingPathExtension("jpg")
+        let hasCover = fm.fileExists(atPath: preview.path)
         func clean(_ s: String) -> String { s.components(separatedBy: .newlines).joined(separator: " ") }
-        let chart = Data("""
+        var chart = Data("""
         osu file format v14
         [General]
         AudioFilename: \(entry)
@@ -181,8 +186,31 @@ enum MirrorRestore {
         Artist:\(clean(song.artist))
         BeatmapSetID:\(song.setId)
         BeatmapID:\(song.mapId ?? 0)
-        WaveCompact:1
         """.utf8)
+        // Recreate only validated timing values. Never forward a raw third-party chart.
+        let timings = audio.appendingPathExtension("hits-\(sourceMap ?? song.mapId ?? 0)")
+        var words = Data()
+        if let handle = try? FileHandle(forReadingFrom:timings) {
+            defer { try? handle.close() }
+            if let data = try? handle.read(upToCount:262145), data.count <= 262144, data.count % 4 == 0 { words = data }
+        }
+        if words.isEmpty { chart.append(Data("\nWaveCompact:1".utf8)) }
+        if hasCover { chart.append(Data("\n[Events]\n0,0,\"cover.jpg\",0,0\n".utf8)) }
+        if !words.isEmpty {
+            chart.append(Data("\n[HitObjects]\n".utf8))
+            var value = 0, last = -1
+            for (index,byte) in words.enumerated() {
+                value = (value << 8) | Int(byte)
+                if index % 4 == 3 {
+                    let ms = value >> 4
+                    if ms >= last && ms <= 86400000 {
+                        chart.append(contentsOf:"0,0,\(ms),1,\(value & 15)\n".utf8)
+                        last = ms
+                    }
+                    value = 0
+                }
+            }
+        }
         let temp = dir.appendingPathComponent("verified.zip")
         do {
             let zip = try Archive(url: temp, accessMode: .create)
@@ -190,6 +218,7 @@ enum MirrorRestore {
                 chart.subdata(in: Int(start)..<(Int(start)+length))
             }
             try zip.addEntry(with: entry, fileURL: audio)
+            if hasCover { try zip.addEntry(with: "cover.jpg", fileURL: preview) }
         }
         try Task.checkCancellation()
         try fm.createDirectory(at: PCTransport.staging, withIntermediateDirectories: true)
@@ -323,7 +352,7 @@ struct RestoreView: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(saved)
                         .listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 8,leading: 8,bottom: 8,trailing: 8))
-                        .listRowBackground(RoundedRectangle(cornerRadius: 11).fill(selected.contains(song.id) ? WaveDesign.accent.opacity(0.10) : Color.clear).padding(.vertical,2))
+                        .listRowBackground(WaveGraphite(selected: selected.contains(song.id),radius: 11).padding(.vertical,2))
                 }.listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.immediately).padding(.horizontal,-8)
             }
             HStack {
@@ -346,8 +375,8 @@ struct RestoreView: View {
                     WaveGlyph("import")
                     Text(PCText.saveone + (total > 0 ? String(format: " · %.1f MB",Double(total)/1000000) : ""))
                 }.font(WaveDesign.font(15,790)).frame(maxWidth: .infinity,minHeight: 54)
-                    .background(WaveDesign.accent,in: RoundedRectangle(cornerRadius: vinyl ? 9 : 15))
-            }.foregroundStyle(WaveDesign.base).disabled(selected.isEmpty || !fits).opacity(selected.isEmpty || !fits ? 0.45 : 1)
+                    .background(WaveGraphite(selected: true,radius: vinyl ? 9 : 15))
+            }.foregroundStyle(.white).disabled(selected.isEmpty || !fits).opacity(selected.isEmpty || !fits ? 0.45 : 1)
         }
     }
     var body: some View {

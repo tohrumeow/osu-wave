@@ -142,6 +142,21 @@ public final class RoomDevices extends Instrumentation {
         case "accept":
             button("accept");button("permit");break;
         case "hide":button("hide");break;
+        case "openqueue":button("queueSwitch");break;
+        case "addqueue":{
+            waitFor(()->RoomDevices.<Boolean>get(app.activeRoom,"guestQueue"));
+            runOnMainSync(()->{
+                android.webkit.WebView web=get(app.activeRoom,"engine");
+                web.evaluateJavascript("mobileRoom.enqueue(320118,320119)",null);
+            });
+            break;
+        }
+        case "queued":{
+            waitFor(()->RoomDevices.<Integer>get(app.player,"requested")==1);
+            if(!playing(73))throw new AssertionError("Queue action interrupted playback");
+            break;
+        }
+        case "lockedqueue":waitFor(()->!RoomDevices.<Boolean>get(app.activeRoom,"guestQueue"));break;
         case "select":
             click(Integer.parseInt(arg));break;
         case "missing":{

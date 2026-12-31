@@ -29,10 +29,9 @@ const recordings=(()=>{
   function sample(pcm){
     if(pcm.length<8000*12||pcm.length>8000*600)return
     const wave=new Float32Array(Math.floor(pcm.length/4))
-    let power=0,sum=0
-    for(let i=0;i<wave.length;i++){
-      const n=i*4
-      const x=wave[i]=(pcm[n]+pcm[n+1]+pcm[n+2]+pcm[n+3])*.25
+    let power=0,sum=0,i=0
+    for(const block of pcm.pages||[pcm])for(let n=0;n+3<block.length;n+=4){
+      const x=wave[i++]=(block[n]+block[n+1]+block[n+2]+block[n+3])*.25
       power+=x*x
       sum+=x
     }
@@ -91,10 +90,19 @@ const recordings=(()=>{
   // differences and averages. Remove local gain to ignore mastering levels.
   function bands(pcm){
     const frames=Math.floor(pcm.length/160)
-    const energy=new Float32Array(frames*6),tmp=new Float32Array(160)
-    for(let i=0;i<frames;i++){
-      for(let j=0;j<160;j++)tmp[j]=pcm[i*160+j]
-      for(let k=0,n=160;k<6;k++,n>>=1){
+    const energy=new Float32Array(frames*6),tmp=new Float32Array(80)
+    let i=0
+    for(const block of pcm.pages||[pcm])for(let start=0;start+160<=block.length;start+=160,i++){
+      // Read the first level straight from the signal. As before, store
+      // each pair average in float32 before using it for the next band.
+      let high=0
+      for(let j=0,n=start;j<80;j++,n+=2){
+        const x=block[n],y=block[n+1]
+        high+=(x-y)**2
+        tmp[j]=(x+y)*.5
+      }
+      energy[i*6]=Math.log(.000001+high/160)
+      for(let k=1,n=80;k<6;k++,n>>=1){
         let sum=0
         if(k===5){
           // Retain the remaining low bass after five downsampling steps.
@@ -204,14 +212,17 @@ const recordings=(()=>{
   function candidates(tracks){
     const labels=new Map()
     for(const t of tracks){
+      if(!t.audioBytes||t.audioBytes>33554432)continue
       const name=label(t)
-      if(!name||!t.audioBytes||t.audioBytes>33554432)continue
-      if(!labels.has(name))labels.set(name,[])
-      labels.get(name).push(t)
+      if(!name)continue
+      const old=labels.get(name)
+      if(!old)labels.set(name,t)
+      else if(!Array.isArray(old))labels.set(name,[old,t])
+      else if(old.length<=16)old.push(t)
     }
     const result=new Map()
     for(const [name,rows] of labels){
-      if(rows.length<2||rows.length>16)continue
+      if(!Array.isArray(rows)||rows.length>16)continue
       rows.sort((a,b)=>a.audio<b.audio?-1:a.audio>b.audio?1:0)
       // Include rate metadata and algorithm version to invalidate results
       // from earlier previews, even if all the audio files are unchanged.
@@ -220,16 +231,20 @@ const recordings=(()=>{
     }
     return result
   }
+  function signature(pcm){
+    const wave=sample(pcm)
+    return {seconds:pcm.length/8000,wave,bands:wave?bands(pcm):undefined}
+  }
   async function check(group,decode,valid){
     const samples=[],matches=[],seconds=[]
     for(const [i,t] of group.rows.entries()){
       if(!valid())return
-      const pcm=await decode(t)
+      const data=await decode(t,true)
       if(!valid())return
-      if(!pcm){seconds.push(0);continue}
-      const wave=sample(pcm)
-      seconds.push(pcm.length/8000)
-      if(wave)samples.push({...info(t),wave,bands:bands(pcm),i})
+      if(!data){seconds.push(0);continue}
+      const result=data.signature||signature(data)
+      seconds.push(result.seconds)
+      if(result.wave)samples.push({...info(t),wave:result.wave,bands:result.bands,i})
     }
     // Compare each member directly to the shortest recording in the
     // group. Extra silence often varies between otherwise identical cuts.
@@ -271,10 +286,17 @@ const recordings=(()=>{
   function create(storage,decode,changed){
     let cache=new Map()
     try{cache=new Map(JSON.parse(storage.waveRecordings))}catch{}
-    let pending=new Map(),timer,running=false,paused=false
+    let pending=new Map(),timer,running=false,paused=false,deferred
     const priority=new Set()
     function prepare(tracks){
       const matches=[]
+      // With no saved matches the initial list is already final. Build the
+      // candidate index when the scheduled background comparison starts.
+      deferred=!cache.size&&tracks.length>512?tracks:null
+      if(deferred){
+        pending=new Map()
+        return matches
+      }
       pending=candidates(tracks)
       for(const [name,group] of pending){
         const hit=cache.get(name)
@@ -301,13 +323,24 @@ const recordings=(()=>{
     // A library with thousands of songs must not decode them on startup.
     // Only check candidates near the viewport or being played, one at a time.
     function request(t){
-      if(!pending.size)return
+      if(!pending.size&&!deferred)return
       const name=label(t)
-      if(!pending.has(name))return
+      if(!name||!deferred&&!pending.has(name))return
       priority.delete(name)
       priority.add(name)
-      while(priority.size>12)priority.delete(priority.values().next().value)
+      while(priority.size>(deferred?64:12))priority.delete(priority.values().next().value)
       if(!paused&&!running&&!timer)timer=setTimeout(run,350)
+    }
+    // Only future work for the old viewport is stale. An in-flight
+    // comparison can finish, and playback keeps its two priority slots.
+    function leaveViewport(current,next){
+      if(!priority.size)return
+      const keep=label(current),upcoming=label(next)
+      for(const name of priority)if(name!==keep&&name!==upcoming)priority.delete(name)
+      if(!priority.size){
+        clearTimeout(timer)
+        timer=null
+      }
     }
     function pause(value){
       paused=value
@@ -321,7 +354,15 @@ const recordings=(()=>{
       if(running)return
       running=true
       try{
-        while(!paused&&priority.size){
+        if(deferred){
+          pending=candidates(deferred)
+          deferred=null
+          for(const name of priority)if(!pending.has(name))priority.delete(name)
+          while(priority.size>12)priority.delete(priority.values().next().value)
+        }
+        // A rescan or a version change can invalidate the index while a
+        // decoder is running. Leave new requests for the next prepared index.
+        while(!paused&&!deferred&&priority.size){
           const name=priority.values().next().value
           priority.delete(name)
           const group=pending.get(name)
@@ -346,8 +387,8 @@ const recordings=(()=>{
         if(!paused&&priority.size)timer=setTimeout(run,350)
       }
     }
-    return {prepare,request,pause}
+    return {prepare,request,pause,leaveViewport}
   }
-  return {create,label,candidates,sample,same,check}
+  return {create,label,candidates,sample,signature,same,check}
 })()
 if(typeof module!=='undefined')module.exports=recordings

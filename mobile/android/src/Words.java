@@ -1,6 +1,6 @@
 package com.tohrumeow.osuwave.preview;
 
-import android.app.AlertDialog;
+
 import android.content.*;
 import android.content.res.*;
 import android.os.LocaleList;
@@ -52,7 +52,7 @@ final class Words {
         }
         SharedPreferences prefs=home.getSharedPreferences("wave",0);
         String lang=prefs.getString("language","");
-        new AlertDialog.Builder(home).setTitle(t(R.string.language))
+        new WaveDialog.Builder(home).setTitle(t(R.string.language))
             .setSingleChoiceItems(new String[]{t(R.string.system_language),"English","Русский","日本語","简体中文",
                     "Español","Français","Português (Brasil)","Deutsch"},
                 Math.max(0,Arrays.asList(codes).indexOf(lang)),(d,i)->{

@@ -43,6 +43,16 @@ final class Peaks {
             result[i]=(byte)Math.round(255*Math.pow(energy[i]/counts[i]/max,.85));
         return result;
     }
+    static byte[] vorbis(File audio,File cache){
+        File wave=null;
+        try(DataInputStream data=new DataInputStream(new FileInputStream(audio))){
+            if(data.readInt()!=0x4f676753)return null;
+            wave=File.createTempFile("wave-vorbis-",".wav",cache);
+            VorbisAudio.decode(audio,wave);
+            return decoded(wave,audio.getName(),cache);
+        }catch(IOException|RuntimeException|LinkageError unavailable){return null;}
+        finally{if(wave!=null)wave.delete();}
+    }
     static byte[] read(File audio,File cache,int duration,java.util.function.Consumer<byte[]> progress)throws Exception{
         return read(audio,null,cache,duration,progress);
     }
@@ -66,7 +76,7 @@ final class Peaks {
                 decoder.start();break;
             }
             if(decoder==null)return null;
-            boolean eof=false;
+            boolean eof=false,hasSamples=false;
             int channels=1,hz=44100,encoding=AudioFormat.ENCODING_PCM_16BIT;
             double[] energy=new double[COUNT];
             int[] counts=new int[COUNT];
@@ -74,16 +84,17 @@ final class Peaks {
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             long deadline=android.os.SystemClock.elapsedRealtime()+90000;
             while(!Thread.currentThread().isInterrupted()&&android.os.SystemClock.elapsedRealtime()<deadline){
+                boolean queued=false;
                 if(!eof){
                     int ix=decoder.dequeueInputBuffer(3000);
                     if(ix>=0){
                         int n=input.readSampleData(decoder.getInputBuffer(ix),0);
                         eof=n<0;
                         decoder.queueInputBuffer(ix,0,Math.max(0,n),Math.max(0,input.getSampleTime()),eof?MediaCodec.BUFFER_FLAG_END_OF_STREAM:0);
-                        if(!eof)input.advance();
+                        if(!eof)input.advance();queued=true;
                     }
                 }
-                int out=decoder.dequeueOutputBuffer(info,3000);
+                int out=decoder.dequeueOutputBuffer(info,queued&&!eof?0:3000);
                 if(out==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
                     MediaFormat f=decoder.getOutputFormat();
                     channels=f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);hz=f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
@@ -103,16 +114,18 @@ final class Peaks {
                         for(int frame=0;frame<samples;frame+=stride){
                             int bin=(int)Math.min(COUNT-1,Math.max(0,info.presentationTimeUs+frame*1000000L/hz)*COUNT/(duration*1000L));
                             b.position(info.offset+frame*bytes);
-                            double mono=0;
-                            for(int c=0;c<channels;c++)mono+=encoding==4?32767*b.getFloat():b.getShort();
-                            mono/=channels;
-                            energy[bin]+=mono*mono;counts[bin]++;
+                            for(int c=0;c<channels;c++){
+                                double sample=encoding==4?32767*b.getFloat():b.getShort();
+                                energy[bin]+=sample*sample;counts[bin]++;
+                            }
+                            hasSamples=true;
                         }
                         long now=android.os.SystemClock.elapsedRealtime();
                         if(now>=nextUpdate){progress.accept(levels(energy,counts));nextUpdate=now+350;}
                     }
                 }finally{decoder.releaseOutputBuffer(out,false);}
                 if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0){
+                    if(!hasSamples)return null;
                     byte[] data=levels(energy,counts);
                     save(cache,audio.getName(),data);
                     return data;

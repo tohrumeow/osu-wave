@@ -55,7 +55,20 @@ function songsDirectory(game,user){
 // folder by itself. Custom folders can also be added with the system picker.
 function discover({appData,home,platform=process.platform,env=process.env,installations=[]},connected=[]){
   const candidates=[{root:join(appData,'osu'),type:'lazer'}]
-  if(platform==='linux')candidates.push({root:join(env.XDG_DATA_HOME||join(home,'.local','share'),'osu'),type:'lazer'})
+  if(platform==='linux'){
+    const flatpak=join(home,'.var','app','sh.ppy.osu')
+    for(const dir of [env.XDG_DATA_HOME||join(home,'.local','share'),join(flatpak,'data'),join(flatpak,'config')]){
+      candidates.push({root:join(dir,'osu'),type:'lazer'})
+    }
+    // Known prefixes only. No recursive search through the home directory.
+    const user=env.USER||env.LOGNAME
+    const wine=env.WINEPREFIX||join(home,'.wine')
+    if(user&&!/[\\/]/.test(user)&&!['.','..'].includes(user)&&isAbsolute(wine)){
+      const account=join(wine,'drive_c','users',user)
+      for(const path of [join(account,'AppData','Local','osu!'),join(wine,'drive_c','osu!')])
+        candidates.push({root:join(path,'Songs'),type:'stable'})
+    }
+  }
   if(platform==='win32'){
     const games=new Set(installations)
     if(env.LOCALAPPDATA)games.add(join(env.LOCALAPPDATA,'osu!'))

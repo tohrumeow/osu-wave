@@ -41,6 +41,7 @@ struct RoomPage: Codable, Equatable {
 
 struct RoomFrame: Codable {
     var seq = 0
+    var hitMapId: Int?
     var song: RoomTrack
     var hash: String
     var duration, time: Double
@@ -125,6 +126,32 @@ final class RoomWire {
     var follow: (RoomFrame?,Double,Bool) -> Void = { _,_,_ in }
     var step: (Int) -> Void = { _ in }
     var selectTrack: ((RoomTrack) -> Bool)?
+    var enqueueTrack: ((RoomTrack) -> String)?
+    var queueReply: ((String) -> Void)?
+    var allowQueue = false
+    private var lastQueue = -1.0
+    private(set) var acceptsQueue = false
+    @discardableResult func enqueue(_ track: RoomTrack) -> Bool {
+        guard !host, phase == .live, acceptsQueue, track.valid else { return false }
+        send(["type":"enqueue","setId":track.setId,"mapId":track.mapId])
+        return true
+    }
+    var changeRate: ((Double, Bool, Bool) -> Void)?
+    private var acceptsRate = false
+    private var lastRateAt = -1.0
+    private var queuedRate: DispatchWorkItem?
+    var canRequestRate: Bool { !host && phase == .live && allowed && acceptsRate && previousFrame != nil }
+    func requestRate(_ value: Double, preserve: Bool, all: Bool) {
+        guard canRequestRate, let hash = previousFrame?.hash, (0.25...2).contains(value) else { return }
+        // Coalesce slider changes. Keep the final value and reject stale requests.
+        queuedRate?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.canRequestRate, self.previousFrame?.hash == hash else { return }
+            self.send(["type":"rate", "value":value, "preserve":preserve, "all":all, "hash":hash])
+        }
+        queuedRate = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: work)
+    }
     var declined: () -> Void = {}
     private var selectable = false
     var permit = false
@@ -136,6 +163,7 @@ final class RoomWire {
     private var sentAt = 0.0
     private var confirmShift = false
     private var lastConnect = 0.0, attached = 0.0, expiry = 0.0, lastPush = 0.0
+    private var parkAt = 0.0, resumeAt = 0.0, receivedJoin = false
     private var attempts = 0, ready = false, closed = false, everReady = false
     private var timer: Timer?
     private var socket: URLSessionWebSocketTask?
@@ -143,7 +171,7 @@ final class RoomWire {
     private let endpoint: URL
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    init?(host: Bool, invitation: String, profile: RoomMember, endpoint: URL = URL(string:"wss://connect.osuwave.app/api/room")!) {
+    init?(host: Bool, invitation: String, profile: RoomMember, endpoint: URL = URL(string:"wss://rooms.osuwave.app/api/room")!) {
         guard let code = RoomCode.parse(invitation), profile.valid else { return nil }
         self.host = host
         self.me = profile
@@ -153,7 +181,7 @@ final class RoomWire {
     deinit { timer?.invalidate(); session.invalidateAndCancel() }
     private func state(_ next: Phase) {
         phase = next
-        if next != .live { allowed = false; selectable = false }
+        if next != .live { allowed = false; acceptsQueue = false; selectable = false; queuedRate?.cancel(); acceptsRate = false }
         changed()
     }
     func start() {
@@ -167,7 +195,13 @@ final class RoomWire {
     private func open() {
         guard !closed, socket == nil else { return }
         lastConnect = now
-        var request = URLRequest(url: endpoint)
+        var target = endpoint
+        if endpoint.host == "connect.osuwave.app" && host && !receivedJoin && phase == .waiting,
+           var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "wait", value: "1")]
+            target = parts.url ?? endpoint
+        }
+        var request = URLRequest(url: target)
         request.setValue("null", forHTTPHeaderField: "Origin")
         let task = session.webSocketTask(with: request)
         task.maximumMessageSize = 8192
@@ -202,8 +236,13 @@ final class RoomWire {
                     self.ready = true
                     self.everReady = true
                     self.attempts = 0
-                    if self.host && self.phase == .connecting { self.state(.waiting) }
+                    if self.host && !self.receivedJoin {
+                        self.parkAt = self.now + (self.phase == .connecting ? 5 : 1.5)
+                        if self.phase == .connecting { self.state(.waiting) }
+                    }
                     if !self.host && self.local.isEmpty { self.attach("") }
+                } else if text == "idle" && self.ready && self.host && !self.receivedJoin && self.phase == .waiting {
+                    self.park(task, resume: max(self.lastConnect + 4.5, self.now + 2.9))
                 } else if self.ready && text != "ok", let packet = try? self.cipher.read(text) {
                     self.receive(packet)
                 }
@@ -302,7 +341,10 @@ final class RoomWire {
             if let bytes = try? JSONEncoder().encode(frame),
                let json = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any] { data = json }
         }
-        send(["type":"sync","frame":data,"skip":permit,"pick":selectTrack != nil])
+        var packet: [String:Any] = ["type":"sync","frame":data,"skip":permit,"pick":selectTrack != nil]
+        packet["queue"] = allowQueue && enqueueTrack != nil
+        if changeRate != nil { packet["mods"] = true }
+        send(packet)
     }
     @discardableResult func pick(_ track: RoomTrack) -> Bool {
         guard !host, phase == .live, allowed, selectable, track.valid else { return false }
@@ -314,13 +356,24 @@ final class RoomWire {
         send(["type":"skip","delta":delta])
         return true
     }
+    private func park(_ task: URLSessionWebSocketTask, resume: Double) {
+        guard socket === task else { return }
+        socket = nil
+        ready = false
+        resumeAt = resume
+        task.cancel(with: .normalClosure, reason: nil)
+    }
     private func tick() {
         let t = now
         if approved.isEmpty && t > expiry { return finish(.expired) }
         if (phase == .connecting || phase == .reconnecting) && t > deadline { return finish(.failed) }
         if let task = socket {
             if (!ready && t-lastConnect > 9) || (ready && t-lastPacket > 14) { disconnect(task) }
-        } else if t-lastConnect >= min(4, Double(attempts)) { open() }
+            // A guest repeats join each second. Keep live rooms continuously attached.
+            if endpoint.host == "connect.osuwave.app" && host && !receivedJoin && phase == .waiting && ready && t >= parkAt {
+                park(task, resume: t + 2.9)
+            }
+        } else if t >= resumeAt && t-lastConnect >= min(4, Double(attempts)) { open() }
         if phase == .live {
             if t-lastSync > 7.5 { return lose() }
             if !host && ready { ping() }
@@ -332,7 +385,7 @@ final class RoomWire {
     private func receive(_ packet: [Any]) {
         guard let src = packet[0] as? String, RoomCode.hex(src,32), let dst = packet[1] as? String,
               let n = packet[2] as? Int, n > 0, n <= 9007199254740991, let kind = packet[3] as? String else { return }
-        if kind == "join", host, dst.isEmpty, local.isEmpty { attach(src); return }
+        if kind == "join", host, dst.isEmpty, local.isEmpty { receivedJoin = true; attach(src); return }
         guard !local.isEmpty, dst == local, n > incoming, remote.isEmpty || src == remote else { return }
         if kind == "close" && !remote.isEmpty { lose(); return }
         guard kind == "data", let msg = packet[4] as? [String:Any], let type = msg["type"] as? String else { return }
@@ -377,10 +430,27 @@ final class RoomWire {
             let requested = msg["page"] as? Int ?? 0
             guestPage = (0...536870911).contains(requested) ? requested : 0
             if now-lastPush >= 0.04 { pulse(seq) }
+        } else if host, type == "rate", permit, phase == .live, let changeRate,
+                  let hash = msg["hash"] as? String, hash == snapshot()?.hash,
+                  let value = msg["value"] as? Double, (0.25...2).contains(value),
+                  let preserve = msg["preserve"] as? Bool, let all = msg["all"] as? Bool,
+                  now - lastRateAt >= 0.04 {
+            lastRateAt = now
+            changeRate(value,preserve,all)
         } else if host, type == "skip", permit, let delta = msg["delta"] as? Int,
                   delta == 1 || delta == -1, now-lastSkip >= 0.5 {
             lastSkip = now
             step(delta)
+        } else if host, type == "enqueue", phase == .live {
+            var result = "denied"
+            if allowQueue, let enqueueTrack, let set = msg["setId"] as? Int, let map = msg["mapId"] as? Int {
+                let ref = RoomTrack(setId:set,mapId:map,title:"",artist:"")
+                if now-lastQueue < 0.5 { result = "busy" }
+                else if ref.valid { lastQueue = now; result = enqueueTrack(ref) }
+            }
+            send(["type":"queueResult","result":result])
+        } else if !host, type == "queueResult", phase == .live, let result = msg["result"] as? String {
+            queueReply?(result)
         } else if host, type == "pick", permit, let selectTrack {
             guard let set = msg["setId"] as? Int, let map = msg["mapId"] as? Int,
                   now-lastSkip >= 0.5 else { send(["type":"pickFailed"]); return }
@@ -425,6 +495,8 @@ final class RoomWire {
             confirmShift = suspect
             previousFrame = frame
             sentAt = sent
+            acceptsRate = msg["mods"] as? Bool == true
+            acceptsQueue = msg["queue"] as? Bool == true
             selectable = msg["pick"] as? Bool == true
             allowed = msg["skip"] as? Bool == true
             follow(frame,latency,allowed)

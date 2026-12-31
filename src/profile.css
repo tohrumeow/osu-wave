@@ -5,7 +5,7 @@ nav{justify-content:flex-start;gap:clamp(12px,2vw,40px)}
   nav svg{width:14px}
 }
 @media(max-width:980px){nav svg{display:none}}
-#profileMenu{display:flex;align-items:center;gap:7px;max-width:152px;white-space:nowrap;margin-right:3px;padding:0 6px}
+#profileMenu{display:flex;align-items:center;gap:7px;max-width:152px;white-space:nowrap;margin-right:3px;padding:0}
 #profileName{overflow:hidden;text-overflow:ellipsis}
 #smallAvatar{display:grid;place-items:center;flex:none;width:29px;height:29px;border:1px solid #fff3;border-radius:50%;overflow:hidden}
 #smallAvatar svg{width:15px}
@@ -29,7 +29,149 @@ nav{justify-content:flex-start;gap:clamp(12px,2vw,40px)}
 .avatar img{display:block;position:absolute;inset:4px;width:calc(100% - 8px);height:calc(100% - 8px);border-radius:50%;object-fit:cover;object-position:center}
 .profileHero .identity{margin-right:auto}
 .profileSupporter{font-size:11px;color:#dfcfd7;margin:3px 0}
-.profileSupporter.verifiedSupport{width:fit-content;max-width:100%;padding:2px 8px;border:1px solid #ff80ab55;border-radius:12px;background:#1a0d18b3;color:var(--pink);font-weight:800;font-size:12px}
+.identityLine{display:flex;align-items:center;gap:6px}
+.identityLine h2{min-width:0}
+.profileAwards{display:flex;align-items:center;gap:4px}
+.profileAwards img{display:block;width:25px;height:25px;margin:2px 0;object-fit:contain}
+@media(max-width:980px){.profileAwards img{width:22px;height:22px}}
+.listeningProgress{border-bottom:1px solid var(--line);font-size:13px}
+.listeningProgress summary{cursor:pointer;padding:11px 0;font-weight:700}
+.listeningProgress summary::marker,.listeningProgress summary:hover,.awardRule.earned b{color:var(--pink)}
+.listeningProgress small{display:block;font-size:12px;line-height:1.45;color:#c6bec8}
+.listeningProgress p{line-height:1.45;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--line)}
+.listeningProgress button{padding:5px 0;color:var(--pink);font-weight:700}
+.awardStrip{display:flex;align-items:center;gap:12px;margin:12px 0}
+.awardRule{display:grid;place-items:center;position:relative;cursor:help}
+.awardRule img{width:32px;height:32px;object-fit:contain;opacity:.72}
+.awardRule.mystery img{filter:grayscale(1) brightness(.35)}
+.awardRule.mystery:after{content:"?";font-size:18px;font-weight:800;position:absolute;color:white}
+.awardRule.earned img{opacity:1}
+#listeningStatus{margin-bottom:12px}
+.profileStyle{width:min(498px,calc(100vw - 32px));padding:20px;overflow:auto;scrollbar-width:thin}
+#landing .profileStyle>h2{font-size:19px;margin:0 36px 15px 0}
+.profileStyle .exit{top:14px;right:13px}
+#landing .profileStyle h3{margin:17px 0 8px;font-size:13px;font-weight:650;color:#ede9ee}
+.profileStyle .stylePreview{min-height:94px;padding:12px 18px;gap:15px}
+.stylePreview .identityLine{min-width:0}
+#landing .stylePreview .identityLine h2{margin:0;font-size:23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.styleRow{display:grid;gap:5px}
+.styleRow.frame{grid-template-columns:repeat(6,1fr);max-height:clamp(170px,36vh,340px);overflow-y:auto;scrollbar-width:thin;padding:2px 6px 2px 2px}
+.styleRow.glow{grid-template-columns:repeat(8,1fr)}
+.styleRow.motion{display:flex;flex-wrap:wrap}
+.styleRow .styleSample{background:#12121588;min-width:0;border:1px solid #ffffff18;color:#eee9ef;padding:0 5px;font-size:12px}
+.styleRow.frame .styleSample{flex-direction:column;gap:5px;font-size:11px;height:63px;font-weight:550}
+.styleRow.glow .styleSample:not(:first-child){font-size:16px;font-weight:750}
+.styleRow.motion .styleSample{flex:1 0 auto;min-width:65px}
+.styleRow .styleSample:hover{background:#ffffff0c;border-color:#fff5}
+.styleRow .styleSample[aria-pressed=true]{border-color:var(--pink);background-color:#ff84ac14}
+.styleActions{display:flex;gap:8px;align-items:center;padding-top:14px;margin-top:18px;border-top:1px solid var(--line)}
+.styleActions button{padding:0 14px}
+.styleActions button:first-child{margin-right:auto;padding-left:4px}
+.styleActions .primary{background:var(--pink);color:#19141b}
+.styleMotionHint{display:none;margin-top:8px;color:var(--muted)}
+.still .profileStyle:has(.stylePreview:not([data-motion=still])) .styleMotionHint:not(:empty){display:block;font-size:12px;line-height:1.4}
+@media(max-height:650px){
+  .profileStyle{padding:13px 18px}
+  .profileStyle .exit{top:7px}
+  .profileStyle .stylePreview{min-height:72px;padding:8px 14px}
+  #landing .profileStyle h3{margin-top:11px}
+  .styleRow.frame .styleSample{height:56px}
+  .styleActions{margin-top:12px;padding-top:9px}
+}
+[data-frame=classic]{--rim:linear-gradient(var(--pink),var(--pink))}
+[data-frame=orbit]{--rim:conic-gradient(from 25deg,#ff8fbc 22%,transparent 22% 25%,#ffb18b 25% 47%,transparent 47% 50%,#ff8fbc 50% 72%,transparent 72% 75%,#ffe8df 75% 97%,transparent 97%)}
+[data-frame=prism]{--rim:conic-gradient(from 45deg,#acf4ff,#728bff 23%,#ddd8ff 24%,#a979ff 49%,#8aafff 74%,#c2fffa 75%,#acf4ff)}
+[data-frame=crown]{--rim:repeating-conic-gradient(#ffdc86 0deg 8deg,#d58936 8deg 10deg,#fff1b7 10deg 18deg)}
+[data-frame=aurora]{--rim:conic-gradient(#83efc5,#4f8abc,#baf6ff,#4a99bd,#83efc5)}
+[data-frame=pulse]{--rim:repeating-conic-gradient(#ff4669 0deg 5deg,#0000 5deg 8deg);--edge:5px}
+[data-frame=eclipse]{--rim:conic-gradient(from 25deg,#f7834f,#ffcf96 17%,#402622 32% 61%,#fec38c 76%,#f7834f)}
+[data-frame=vinyl]{--rim:repeating-conic-gradient(#eeeaf5 0deg 2deg,#39363e 2deg 5deg);--edge:5px}
+[data-frame=halo]{--rim:repeating-conic-gradient(from -7deg,#f0d7ff,#ac82ff 40deg,#643e99 65deg,#0000 66deg 72deg);--edge:4px}
+[data-frame=petal]{--rim:repeating-conic-gradient(#ffeef6,#ff70a9 13deg,#ffdbeb 27deg,#0000 28deg 30deg);--edge:5px}
+[data-frame=comet]{--rim:repeating-conic-gradient(from 60deg,#fff,#84b8ff 12deg,#4588fd 50deg,#5872ed00 175deg,transparent 180deg);--edge:4px}
+[data-frame=frost]{--rim:repeating-conic-gradient(from 10deg,#aff3ff 0deg 4deg,#508897 4deg 9deg,#e1faff 9deg 13deg,#89b8c5 13deg 24deg)}
+.styleSample[data-frame]:before,.profileHero[data-frame] .avatar:after,.profileHero[data-frame] .avatar:before{
+  content:"";border:none;border-radius:50%;background:var(--rim);padding:var(--edge,3px);
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude
+}
+.styleSample[data-frame]:before{width:30px;height:30px;padding:min(3px,var(--edge,2px))}
+.profileHero[data-frame] .avatar:before{display:none;position:absolute;inset:0;pointer-events:none;z-index:1}
+.profileHero[data-frame=classic] .avatar:after{padding:2px}
+.profileHero[data-frame=crown] .avatar{box-shadow:0 0 0 2px #19151f,0 0 0 3px #ffd476}
+.profileHero[data-frame=aurora] .avatar{box-shadow:0 0 12px #61eac752}
+.profileHero[data-frame=vinyl] .avatar{box-shadow:0 0 0 2px #0e0e11,0 0 0 3px #aaa7bb}
+.profileHero[data-frame=petal] .avatar{box-shadow:0 0 0 1px #ff82b7}
+.profileHero[data-frame=eclipse] .avatar{box-shadow:2px -2px 6px #ff813453}
+[data-frame=snowfall]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:0%}
+[data-frame=candy]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:9.09091%}
+[data-frame=laurel]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:18.18182%}
+[data-frame=ace]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:27.27273%}
+[data-frame=diamond]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:36.36364%}
+[data-frame=orbitals]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:45.45455%}
+[data-frame=valentine]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:54.54545%}
+[data-frame=abyss]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:63.63636%}
+[data-frame=imp]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:72.72727%}
+[data-frame=sprite]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:81.81818%}
+[data-frame=bamboo]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:90.90909%}
+[data-frame=pixel]{--art-file:url(assets/frame-collection.svg);--art-size:1200%;--art-x:100%}
+[data-frame=neko]{--art-x:0%}
+[data-frame=sakura]{--art-x:20%}
+[data-frame=seraph]{--art-x:40%}
+[data-frame=volt]{--art-x:60%}
+[data-frame=headset]{--art-x:80%}
+[data-frame=lunar]{--art-x:100%}
+.profileHero.ornament .avatar{overflow:visible;margin-right:7px}
+.profileStyle .stylePreview.ornament{padding-block:14px}
+@media(max-width:980px){
+  .profileHero.ornament .avatar{margin-left:3px;margin-right:11px}
+}
+.profileHero.ornament .avatar img{inset:2px;width:calc(100% - 4px);height:calc(100% - 4px)}
+.styleRow.frame .ornament{height:81px;gap:8px;padding-top:5px}
+.styleSample.ornament:before{display:none}
+.frameThumb{display:grid;place-items:center;position:relative;background:#211e28;border-radius:50%;width:41px;height:41px}
+.frameThumb img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.frameThumb svg{width:20px;color:#aca4b4}
+.profileHero.ornament[data-frame] .avatar:after,.frameThumb:after{
+  content:"";position:absolute;inset:-17%;background:var(--art-file,url(assets/profile-frames.svg)) var(--art-x) center/var(--art-size,600%) 100% no-repeat;
+  pointer-events:none;mask:none;padding:0;border-radius:0;z-index:2
+}
+@media(max-height:700px){
+  .styleRow.frame .ornament{height:66px;gap:7px}
+  .frameThumb{width:32px;height:32px}
+}
+[data-glow=rose]{--ink:#ff8aba}
+[data-glow=ice]{--ink:#94d6ff}
+[data-glow=gold]{--ink:#ffd47d}
+[data-glow=mint]{--ink:#84f3d0}
+[data-glow=iris]{--ink:#c2a1ff}
+[data-glow=ember]{--ink:#ff956d}
+[data-glow=pearl]{--ink:#fff5ed}
+#landing .profileHero[data-glow]:not([data-glow=off]) .identityLine h2,.styleRow [data-glow]:not([data-glow=off]){
+  color:var(--ink);text-shadow:0 0 9px color-mix(in srgb,var(--ink) 45%,transparent),0 1px 3px #151118
+}
+@keyframes profileTurn{to{transform:rotate(1turn)}}
+@keyframes profileFade{50%{opacity:.55}}
+@keyframes profileColour{to{filter:hue-rotate(360deg)}}
+@keyframes profileGlint{0%,12%{background-position:100% 0}76%,100%{background-position:0 0}}
+/* surface.js resolves the OS motion preference, explicit overrides and performance modes. */
+:root:not(.still,.windowHidden) #landing .profileHero:is(.stylePreview,.motionVisible):not(.editingStyle){
+    &[data-motion=fade] .avatar:after{animation:profileFade 3.6s ease-in-out infinite}
+    &[data-motion=fade]:not([data-glow=off]) .identityLine h2{animation:profileFade 3.6s ease-in-out infinite}
+    &[data-motion=spectrum] .avatar:after,
+    &[data-motion=spectrum]:not([data-glow=off]) .identityLine h2{animation:profileColour 10s linear infinite}
+    &[data-motion=spin]:not(.ornament) .avatar:after{animation:profileTurn 9s linear infinite}
+    &[data-motion=shimmer] .avatar:before,&[data-motion=spin] .avatar:before{
+      display:block;background:conic-gradient(from 25deg,transparent 62%,#fff 86%,transparent 91%);animation:profileTurn 4s linear infinite
+    }
+    &[data-motion=shimmer]:not([data-glow=off]) .identityLine h2{
+      text-shadow:0 0 8px color-mix(in srgb,var(--ink) 26%,transparent);
+      background:linear-gradient(106deg,var(--ink) 38%,white 48%,var(--ink) 58%) 100% 0/300% 100%;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;animation:profileGlint 4s ease-in-out infinite
+    }
+}
+.identityLine .verifiedSupport{display:grid;place-items:center;flex:none;width:30px;height:15px;border-radius:9px;background:#ff66aa;color:white}
+.identityLine .verifiedSupport svg,#supportBadge svg{display:block;width:12px;height:12px;fill:currentColor;stroke:none}
 .profileHero button:not(.linkProfile){flex:none;width:34px}
 .profileHero button+button{margin-left:-7px}
 .ranking img.thumb{object-fit:cover}
@@ -72,7 +214,7 @@ nav{justify-content:flex-start;gap:clamp(12px,2vw,40px)}
 #sceneView canvas{width:100%;height:100%;cursor:var(--aim)}
 @media(max-width:1290px){header #online,header #settings{font-size:0;gap:0}}
 @media(max-width:1150px){#profileMenu{max-width:112px}#profileMenu span:last-child{display:none}}
-@media(max-width:1030px){#profileName{display:none}#profileMenu{padding:0 4px}}
+@media(max-width:1030px){#profileName{display:none}}
 @media(max-width:980px){
   .profileHero{padding:10px;gap:9px}
   .avatar{width:56px;height:56px}
@@ -110,6 +252,82 @@ nav{justify-content:flex-start;gap:clamp(12px,2vw,40px)}
 #miniPane output{min-width:60px;text-align:right;font-variant-numeric:tabular-nums;color:var(--pink)}
 #miniPane label:has(:disabled){opacity:.42}
 .settingsHead{display:flex;align-items:center;justify-content:space-between;margin-right:36px}
+/* Use the library column, leaving the full deck and the title bar accessible. */
+#preferences[open]:not(:modal){
+  position:fixed;inset:60px 0 0 auto;z-index:9;margin:0;width:48%;max-width:none;
+  height:calc(100% - 60px);max-height:none;overflow:auto;overscroll-behavior:contain;contain:layout paint;
+  border:0;border-left:1px solid var(--line);border-radius:0;box-shadow:none;
+  background:var(--panel);animation:none;
+  padding:0 clamp(16px,2vw,40px) 24px
+}
+#preferences:not(:modal) .settingsHead{
+  position:sticky;top:0;z-index:2;background:var(--panel);margin:0;
+  padding:17px 40px 15px 0;border-bottom:1px solid var(--line)
+}
+#preferences:not(:modal) .settingsHead>.exit{top:17px;right:0}
+#seekMarkers{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;font-weight:650;margin-top:14px}
+#markerGrid{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(39px,1fr));gap:5px;align-content:start;
+  padding:9px;max-height:clamp(196px,37vh,320px);overflow-y:auto;scrollbar-width:thin;
+  background:#08060d38;border:1px solid var(--line);border-radius:8px}
+#seekMarkers button{width:100%;min-width:0;height:auto;aspect-ratio:1;padding:2px;border-radius:7px;
+  border:1px solid transparent;background:#faf0ff07}
+#seekMarkers button:hover{background:#ffffff16;border-color:#fff3}
+#seekMarkers [aria-pressed=true]{border-color:var(--pink);background:#ff80ab22;box-shadow:inset 0 0 0 .5px var(--pink)}
+#seekMarkers button img{width:100%;height:100%;object-fit:contain;pointer-events:none}
+#markerGrid button:empty:before,#seekHead{content:"";width:100%;height:100%;background:url(assets/seek-stickers.png) var(--tile,0 0)/300% 200% no-repeat}
+#markerGrid [data-marker=line]:empty:before{width:2px;height:76%;background:var(--pink)}
+[data-marker=headphones],[data-sticker=headphones]{--tile:50% 0}
+[data-marker=whitecat],[data-sticker=whitecat]{--tile:100% 0}
+[data-marker=pekora],[data-sticker=pekora]{--tile:0 100%}
+[data-marker=frog],[data-sticker=frog]{--tile:50% 100%}
+[data-marker=luna],[data-sticker=luna]{--tile:100% 100%}
+#seekHead{position:absolute;top:-8px;left:0;width:54px;height:54px;pointer-events:none}
+#seekHead.single{background-size:contain;background-position:center}
+@media(max-height:650px){#seekHead{top:-7px;width:42px;height:42px}}
+@media(min-width:601px){
+  .gaming #wave.withSticker+#seek::-webkit-slider-thumb{opacity:0}
+  .gaming #wave.withSticker+#seek{margin-bottom:11px}
+}
+#playerPane h3{margin:18px 0 0;font-size:12px;color:var(--muted)}
+#playerPane h3:not(:first-child){border-top:1px solid var(--line);padding-top:16px}
+#playerPane #recordSettings{color:var(--pink);gap:7px;padding-inline:0}
+#preferences:not(:modal) #capsuleTrack{top:72px;z-index:1}
+#capsuleRail #pill{clip-path:none}
+#capsuleRail .sampleGlow{display:none}
+#capsuleRail #pill[data-theme=cover]:not(.composed) #barGlow{display:none}
+#capsuleRail #pill[data-theme=cover]:not(.composed) .sampleGlow{
+  display:block;position:absolute;z-index:-1;left:-18px;top:-28px;opacity:.45;pointer-events:none
+}
+/* The 24px swatches only need the base palette. The live sample and
+   taskbar still use the full-size textures and custom composition. */
+#capsuleThemes button[data-theme=pulse]:before{background:linear-gradient(115deg,#c475a6,#241d32)}
+#capsuleThemes button[data-theme=groove]:before{background:linear-gradient(120deg,#121215,#49484e 55%,#19191e)}
+#capsuleThemes button[data-theme=duet]:before{background:linear-gradient(110deg,#83a6bf,#162337)}
+#capsuleThemes button[data-theme=caption]:before{background:linear-gradient(110deg,#b57450,#4e302a)}
+#capsuleControls :is(#capsuleFinishes,#capsuleParts) button[aria-pressed=true]{background-color:#39383d;background-image:none}
+#preferences:not(:modal) #capsuleControls :is(input,select,button){scroll-margin-top:144px}
+#preferences:not(:modal) .tabs{flex-wrap:wrap;gap:0 10px;justify-content:flex-start}
+#preferences:not(:modal) .tabs button{flex:none}
+/* Keep the existing grain from body:after. A second translucent sheet and
+   a full-height animation for each pane require new raster surfaces. */
+#preferences:not(:modal)>[id$=Pane]{animation:none}
+@keyframes settingsUnderline{from{border-bottom-color:transparent}}
+#preferences:not(:modal) .tabs button.active{animation:settingsUnderline .15s ease-out}
+#preferences:not(:modal) :is(input,select,button,summary){scroll-margin-top:80px}
+#preferences:not(:modal) .settingsSearch{min-width:0}
+#preferences:not(:modal) #settingQuery{min-width:0}
+#preferences:not(:modal) label{gap:10px}
+#preferences:not(:modal) label select{max-width:57%;min-width:0}
+#appearance[aria-expanded=true]{color:var(--pink);border-color:var(--pink)}
+@media(max-width:980px){#preferences[open]:not(:modal){width:50%}}
+@media(max-width:1100px){
+  #preferences:not(:modal) .settingsHead h2{font-size:20px}
+  #preferences:not(:modal) .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 6px}
+  #preferences:not(:modal) label{font-size:13px}
+  #preferences:not(:modal) .capsuleSetting{flex-wrap:wrap;gap:7px}
+  #preferences:not(:modal) #capsuleThemes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #preferences:not(:modal) .buildInfo{align-items:flex-start;flex-wrap:wrap}
+}
 .settingsSearch{display:flex;align-items:center;gap:8px;width:47%;color:var(--muted);background:#101012;border:1px solid var(--line);border-radius:7px;padding:0 10px}
 .settingsSearch:focus-within{border-color:var(--pink)}
 .settingsSearch svg{width:15px}
@@ -191,3 +409,27 @@ nav{justify-content:flex-start;gap:clamp(12px,2vw,40px)}
   #flashWarning button{font-size:12px;height:29px}
   #art:has(#artModes:not([hidden])) .deck{width:100%;margin:0}
 }
+
+header #winter{width:32px;min-width:28px;padding:0;flex:none}
+#winter svg{width:19px;height:19px}
+#winter:is(.lit,:hover,:focus-visible){color:var(--pink);background:#ff80ab14}
+#winterPanel{margin:0;inset:auto;width:282px;max-width:calc(100vw - 16px);color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px;box-shadow:0 10px 24px #0007}
+#winterPanel b{display:block;color:var(--pink);font-size:13px;margin-bottom:5px}
+#winterPanel label{display:flex;align-items:center;justify-content:space-between;height:36px;font-weight:600;cursor:var(--aim)}
+.snowModes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:3px 0 7px}
+.snowModes button{display:grid;justify-items:center;height:56px;align-content:center;line-height:15px;gap:4px;padding:8px 0 7px;color:var(--muted);font-size:12px;font-weight:600;background:#ffffff06;border:1px solid var(--line);border-radius:7px}
+.snowModes svg{width:21px;height:21px;fill:currentColor}
+.snowModes button:hover{color:inherit;background:#ffffff0d}
+.snowModes button[aria-pressed=true]{color:var(--pink);border-color:var(--pink);background:color-mix(in srgb,var(--pink) 10%,transparent)}
+.snowModes button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+#winterPanel small{display:none;color:var(--muted);margin-top:5px}
+.still #winterPanel:has(#snowSwitch:checked) small{display:block}
+#garland,#snow:not(:empty){position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:11;contain:strict}
+#garland i{position:absolute;background:url(assets/garland.svg) repeat-x;background-size:162px 16.5px;width:100%;height:17px}
+#garland i:nth-child(2){bottom:0;transform:rotate(180deg)}
+#garland i:nth-child(n+3){width:100vh;transform-origin:top left;background-size:144px 14.67px}
+#garland i:nth-child(3){transform:translateY(100vh) rotate(-90deg)}
+#garland i:nth-child(4){left:100%;transform:rotate(90deg)}
+#snow canvas{position:absolute;top:0;display:block}
+#snow.falling canvas{will-change:transform}
+@media(max-width:600px){#garland,#snow{display:none}}

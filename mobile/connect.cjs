@@ -206,34 +206,40 @@ function create(root,host,approve,cert=identity(host),trust={}){
   let ticket=binding?'':secret(), token='', pending=false, expires=Date.now()+120000
   // Transfers are scoped to one authenticated session. Only numeric part
   // indices and bounded offsets can be requested, never arbitrary file names.
-  let parcel,lastInbox=0
+  let parcel,lastInbox=0,androidInbox=false
   function cancelParcel(){parcel?.finish('offline');lastInbox=0}
   function receiver(){
     if(!token||Date.now()-lastInbox>30000)return
     const session=token
-    return (out,parts,state)=>new Promise(resolve=>{
+    const deliver=(out,parts,state,source)=>new Promise(resolve=>{
       if(!token||session!==token||parcel)return resolve({error:'offline'})
-      const files=Array.from({length:parts},(_,i)=>path.join(out,'Phone-'+String(i+1).padStart(4,'0')+'.zip'))
-      const sizes=files.map(file=>fs.statSync(file).size)
+      const files=source?null:Array.from({length:parts},(_,i)=>path.join(out,'Phone-'+String(i+1).padStart(4,'0')+'.zip'))
+      const sizes=source?.sizes||files.map(file=>fs.statSync(file).size)
+      const starts=[0]
+      for(const size of sizes)starts.push(starts.at(-1)+size)
       const id=randomBytes(12).toString('hex')
       state.waiting=true
-      state.bytes=sizes.reduce((a,b)=>a+b,0)
+      state.bytes=starts.at(-1)
       state.sent=0
       let touched=Date.now()
       const guard=setInterval(()=>{
         if(state.cancelled||Date.now()-touched>180000)parcel?.finish(state.cancelled?'cancel':'timeout')
       },300)
-      parcel={id,files,sizes,state,info:JSON.stringify({id,sizes,tracks:state.total}),touch(){touched=Date.now()},
+      parcel={id,files,sizes,state,source,starts,info:JSON.stringify({id,sizes,tracks:state.total}),touch(){touched=Date.now()},
         finish(reason){
           clearInterval(guard)
           parcel=null
           resolve(reason==='ok'?{delivered:true}:reason==='cancel'?{cancelled:true}:{error:reason})
         }}
     })
+    deliver.virtual=true
+    deliver.android=androidInbox
+    return deliver
   }
   const local=secret()
   let command={rev:0,id:0,ms:0,play:false}, lastRequest=0,lastSeen=0, position=0, acknowledged=0
   function reply(res,status,data=''){res.writeHead(status,{'Cache-Control':'no-store'});res.end(data)}
+  let originalRequests=0
   let mobileActive=false
   function clearActivity(){if(mobileActive)trust.presence?.(null);mobileActive=false}
   const server=https.createServer(cert.tls,async(req,res)=>{
@@ -243,6 +249,21 @@ function create(root,host,approve,cert=identity(host),trust={}){
       if(req.method==='POST'&&url.startsWith('/device/')){
         const valid=()=>!!token&&auth==='Bearer '+token
         if(!valid())return reply(res,403)
+        if(url==='/device/playlist-name'||url==='/device/playlist-edit'){
+          const edit=url==='/device/playlist-edit'
+          if(!binding||!db.requestRename)return reply(res,403)
+          const parts=[]
+          let size=0
+          for await(const part of req){
+            size+=part.length
+            if(size>(edit?524288:2048))return reply(res,413)
+            parts.push(part)
+          }
+          if(!binding||!valid())return reply(res,403)
+          const change=JSON.parse(Buffer.concat(parts).toString('utf8'))
+          const result=await (edit?db.requestEdit:db.requestRename)(change,()=>!!binding&&valid()&&!res.destroyed)
+          return reply(res,200,result)
+        }
         const result=await device.receive(req,valid)
         if(!valid())return reply(res,403)
         lastRequest=Date.now()
@@ -294,6 +315,7 @@ function create(root,host,approve,cert=identity(host),trust={}){
       }
       if(url==='/inbox'){
         lastInbox=Date.now()
+        androidInbox=req.headers['x-wave-inbox']==='android-1'
         return reply(res,200,parcel?.info||'{}')
       }
       const transfer=/^\/inbox\/([a-f0-9]{24})\/(?:(ok|declined|failed)|(\d{1,5})\/(\d{1,9}))$/.exec(url)
@@ -301,12 +323,41 @@ function create(root,host,approve,cert=identity(host),trust={}){
         if(!parcel||parcel.id!==transfer[1])return reply(res,404)
         if(transfer[2]){parcel.finish(transfer[2]);return reply(res,200,'OK')}
         const i=+transfer[3],offset=+transfer[4]
-        if(i>=parcel.files.length||offset>=parcel.sizes[i])return reply(res,416)
-        const end=Math.min(offset+MB,parcel.sizes[i])
-        parcel.touch()
-        parcel.state.waiting=false
-        parcel.state.sent=parcel.sizes.slice(0,i).reduce((a,b)=>a+b,0)+end
-        return db.send(res,{dest:parcel.files[i],users:0},offset,end-1,'application/zip')
+        const current=parcel
+        if(i>=current.sizes.length||offset>=current.sizes[i])return reply(res,416)
+        const block=req.headers['x-wave-block']==='8'?8*MB:MB
+        const end=Math.min(offset+block,current.sizes[i])
+        current.touch()
+        if(current.state.waiting){
+          current.state.waiting=false
+          current.started=performance.now()
+        }
+        res.once('finish',()=>{
+          if(res.statusCode!==200||parcel!==current)return
+          current.state.sent=Math.max(current.state.sent,current.starts[i]+end)
+          const ms=performance.now()-current.started
+          if(ms>=1000)current.state.speed=current.state.sent*1000/ms
+        })
+        if(current.source){
+          // Hold a single transferable ZIP. A retry or a seek within that
+          // part uses the same bytes. Never queue arbitrary concurrent reads.
+          if(current.index!==i){
+            if(current.loading)return reply(res,409)
+            current.index=i
+            current.loading=true
+            current.part=current.source.read(i).finally(()=>{current.loading=false})
+          }
+          let buffer
+          try{buffer=await current.part}catch{
+            if(parcel===current)current.finish(current.state.cancelled?'cancel':'file')
+            return reply(res,409)
+          }
+          if(parcel!==current||current.state.cancelled||auth!=='Bearer '+token||res.destroyed)return reply(res,409)
+          current.touch()
+          res.writeHead(200,{'Content-Type':'application/zip','Content-Length':end-offset,'Cache-Control':'no-store'})
+          res.end(buffer.subarray(offset,end))
+        }else db.send(res,{dest:current.files[i],users:0},offset,end-1,'application/zip')
+        return
       }
       if(url==='/binding')return reply(res,200,JSON.stringify(binding||{}))
       const page=/^\/restore\/(\d{1,10})\/(\d{1,6})$/.exec(url)
@@ -317,6 +368,22 @@ function create(root,host,approve,cert=identity(host),trust={}){
         return reply(res,200,JSON.stringify(result))
       }
       if(url==='/version')return reply(res,200,String(db.version||0))
+      const account=/^\/profile\/([1-9]\d{0,9})$/.exec(url)
+      if(account){
+        const owner=+account[1],paired=binding
+        if(!paired||paired.remote||paired.owner&&paired.owner!==owner||!db.readProfile||owner!==await trust.profile?.())return reply(res,403)
+        const data=await db.readProfile(owner)
+        if(!data||paired!==binding||auth!=='Bearer '+token)return reply(res,403)
+        return reply(res,200,data)
+      }
+      const lists=/^\/playlists\/(\d{1,10})$/.exec(url)
+      const artKey=/^\/playlist-art\/([a-f0-9]{32})$/.exec(url)
+      if(lists||artKey){
+        if(!binding)return reply(res,403)
+        const content=lists?db.playlists?.(+lists[1]):db.artwork?.(artKey[1])
+        return content?reply(res,200,content):reply(res,404)
+      }
+      if(url==='/list'||url==='/catalog')db.legacy?.()
       if(url==='/list')return reply(res,200,db.list)
       const activity=/^\/presence\/(\d{1,6})\/(\d{1,9})\/(\d{1,9})$/.exec(url)
       if(activity&&trust.presence){
@@ -345,6 +412,23 @@ function create(root,host,approve,cert=identity(host),trust={}){
         token=''
         lastSeen=0
         return reply(res,200,'OK')
+      }
+      const original=/^\/import\/(\d{1,6})$/.exec(url)
+      if(original&&db.original&&!trust.remote){
+        const id=+original[1]
+        if(!db.files.has(id))return reply(res,404)
+        if(originalRequests>=2)return reply(res,429)
+        originalRequests++
+        // Include backpressure in the bound. A slow reader must not pin
+        // an arbitrary number of finished audio archives.
+        res.once('close',()=>{originalRequests--})
+        const data=await db.original(id)
+        if(res.destroyed)return
+        if(auth!=='Bearer '+token)return reply(res,403)
+        if(!data)return reply(res,204)
+        res.setHeader('Content-Type','application/zip')
+        res.setHeader('Content-Length',data.length)
+        return res.end(data)
       }
       const prepare=/^\/(prepare|art|wave)\/(\d{1,6})$/.exec(url)
       if(prepare){

@@ -44,13 +44,30 @@ struct PCSong: Decodable, Identifiable {
     var bytes, length: Int
     let title, artist: String
     let setId, mapId: Int?
+    var maps: [Int]? = nil
     var modes: Int? = nil
     var reference: Song { Song(title: title, artist: artist, setId: setId, mapId: mapId) }
 }
 struct PCList: Decodable {
-    struct Group: Decodable { let name: String; let ids: [Int] }
+    struct Group: Decodable {
+        let name: String
+        let ids: [Int]
+        var kind: String? = nil
+        var key: String? = nil
+        var art: String? = nil
+        var tag: String? = nil
+        var identity: String { key ?? name }
+    }
+    struct PlaylistIndex: Decodable {
+        let version, cursor: Int
+        let groups: [Group]?
+    }
+    var playlistSync: Bool? = nil
+    var favoriteSync: Bool? = nil
+    var renamePlaylists: Bool? = nil
     let songs: [PCSong]
-    let groups: [Group]
+    var groups: [Group]
+    var backgrounds: Bool? = nil
     let inbox: Bool?
     let rate: Int
     let version: Int?
@@ -87,6 +104,36 @@ final class PCTransport {
         token = value
         return try await catalog()
     }
+    func edit(_ group: PCList.Group, version: Int, changes: [String:Any]) async throws {
+        guard localBackgrounds, let key=group.key, let tag=group.tag, group.kind == "playlist" else { throw URLError(.unsupportedURL) }
+        var data=changes
+        data["key"]=key
+        data["tag"]=tag
+        data["version"]=version
+        try await postChange(data)
+    }
+    func updateHeart(_ id:Int,liked:Bool,version:Int) async throws {
+        guard localBackgrounds else { throw URLError(.unsupportedURL) }
+        try await postChange(["version":version,"op":"favorite","trackId":id,"liked":liked])
+    }
+    private func postChange(_ data:[String:Any]) async throws {
+        var req=try request("/device/playlist-edit")
+        req.httpMethod="POST"
+        req.httpBody=try JSONSerialization.data(withJSONObject:data)
+        guard (req.httpBody?.count ?? 0) <= 524288 else { throw URLError(.dataLengthExceedsMaximum) }
+        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        let (bytes,response) = try await session.data(for:req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,bytes == Data("saved".utf8) else { throw URLError(.badServerResponse) }
+    }
+    func rename(_ name:String,to:String,version:Int) async throws {
+        guard localBackgrounds else { throw URLError(.unsupportedURL) }
+        var req = try request("/device/playlist-name")
+        req.httpMethod = "POST"
+        req.httpBody = try JSONSerialization.data(withJSONObject:["from":name,"to":to,"version":version])
+        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        let (data,response) = try await session.data(for:req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data == Data("saved".utf8) else { throw URLError(.badServerResponse) }
+    }
     func catalog() async throws -> PCList {
         let bytes = try await read("/list", limit: 32 << 20)
         let list = try JSONDecoder().decode(PCList.self, from: bytes)
@@ -111,6 +158,7 @@ final class PCTransport {
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         return req
     }
+    var localBackgrounds: Bool { direct == nil && URL(string: invite.origin)?.host == invite.host }
     func read(_ route: String, limit: Int) async throws -> Data {
         if let direct { return try await direct.read(route, token: token, limit: limit) }
         let (data, response) = try await session.data(for: request(route))

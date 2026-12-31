@@ -38,8 +38,23 @@ function createPlayOrder(random=Math.random){
   }
   // Share an active playlist in playback order, including earlier songs.
   // An ordinary library view stays private unless the host opts in.
+  function roomList(includeLibrary=false,project=t=>t){
+    const full=includeLibrary||origin?.kind==='playlist'
+    const tracks=[]
+    let current=full?undefined:-1
+    // Count only shareable entries. A repeated recording may occupy several slots.
+    for(let i=full?0:cursor+1;i<entries.length;i++){
+      const entry=entries[i]
+      if(!full&&!entry.requested)continue
+      const song=project(entry.track)
+      if(!song)continue
+      if(i===cursor)current=tracks.length
+      tracks.push(song)
+    }
+    return {tracks,current}
+  }
   function roomTracks(includeLibrary=false){
-    return includeLibrary||origin?.kind==='playlist'?entries.map(e=>e.track):requested()
+    return roomList(includeLibrary).tracks
   }
   function choose(track){
     const index=entries.findIndex(e=>same(e.track,track))
@@ -138,9 +153,11 @@ function createPlayOrder(random=Math.random){
   }
   // Store references only. Never assign an arbitrary saved path or URL to the audio element.
   function snapshot(alternate){
-    const rows=entries.map(({track:t,rank,fixed,requested})=>[
-      t.setId||0,t.mapId||0,t.setId&&t.mapId?'':t.audio,t.source,rank,+fixed,...(requested?[1]:[])
-    ])
+    const rows=entries.map(({track:t,rank,fixed,requested})=>{
+      const row=[t.setId||0,t.mapId||0,t.setId&&t.mapId?'':t.audio,t.source,rank,+fixed]
+      if(requested)row.push(1)
+      return row
+    })
     const t=active()
     return {rows,cursor,mixed,stopAtEnd,origin,activeAudio:t?.source==='превью'?undefined:t?.audio,
       alternate:t?.stableCopy?.audio||alternate}
@@ -187,7 +204,27 @@ function createPlayOrder(random=Math.random){
     stopAtEnd=saved.stopAtEnd===true
     return collapseVersions()
   }
-  return {start,active,remaining,at,nextTrack,enqueue,requested,roomTracks,choose,move,remove,clear,step,jump,refresh,exclude,snapshot,restore,origin:()=>origin,
+  // In-memory handoff only. Never hydrate playable URLs from persisted data.
+  function transfer(background=false){
+    // The full library is rejoined by audio path on return. A sleeping queue
+    // needs chart identities for hearts, but not difficulty files, tags or
+    // artwork sources for the chart editor. Keep grouped versions intact.
+    const rows=background?entries.map(e=>{
+      const t=e.track
+      if(!t.charts||t.versions||t.recordings||t.stableCopy||t.lazerCopy)return e
+      const {charts,map,localSet,...track}=t
+      if(t.setId){
+        for(const c of charts)if(c.mapId>0&&c.mapId!==t.mapId&&(c.setId===undefined||c.setId===t.setId)){
+          (track.charts??=[]).push({mapId:c.mapId})
+        }
+      }
+      return {...e,track}
+    }):entries
+    return {entries:rows,cursor,mixed,stopAtEnd,origin}
+  }
+  function resume(data){({entries,cursor,mixed,stopAtEnd,origin}=data)}
+  return {transfer,resume,start,active,remaining,at,nextTrack,enqueue,requested,roomTracks,roomList,choose,move,remove,clear,step,jump,refresh,exclude,snapshot,restore,origin:()=>origin,
+    forEachTrack(fn){for(const entry of entries)fn(entry.track)},
     shuffle(on){mixed=on;arrange()},shuffled:()=>mixed}
 }
 if(typeof module!=='undefined')module.exports=createPlayOrder

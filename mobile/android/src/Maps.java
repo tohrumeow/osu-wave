@@ -53,6 +53,7 @@ final class Maps {
         int mirrorSet,mirrorMap,mirrorSize;
         int modes;
         String chartLabel;
+        int chosenMap;
         volatile byte[] waveform;
         int tint;
         final Map<Integer, Set<Integer>> ids = new LinkedHashMap<>();
@@ -200,11 +201,38 @@ final class Maps {
             String mode=data.getOrDefault("Mode",data.containsKey("WaveCompact")?"":"0");
             if(mode.length()==1&&"0123".contains(mode))track.modes|=1<<(mode.charAt(0)-'0');
             chartData(dir,track.file,data);
+            if(!"1".equals(data.get("WaveCompact")))saveHits(entry.getValue(),dir,track.file,map);
             track.add(set,map);
         }
         return new ArrayList<>(found.values());
     }
 
+    // One big-endian word per object: source milliseconds and four sample flags.
+    static void saveHits(Source source,File dir,String file,int map){
+        if(map<0)return;
+        File dest=new File(dir,file+".hits-"+map);
+        if(dest.isFile())return;
+        try(BufferedReader lines=new BufferedReader(new InputStreamReader(new Limited(source.open(),8*MB),StandardCharsets.UTF_8))){
+            boolean objects=false;
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            DataOutputStream out=new DataOutputStream(bytes);
+            int last=-1;
+            for(String line;(line=lines.readLine())!=null;){
+                String s=line.trim();
+                if(!objects){objects=s.equals("[HitObjects]");continue;}
+                if(s.startsWith("[")||bytes.size()>=256*1024)break;
+                if(s.startsWith("//")||s.length()>4096)continue;
+                String[] parts=s.split(",",6);
+                if(parts.length<5)continue;
+                try{
+                    int ms=Integer.parseInt(parts[2]),flags=Integer.parseInt(parts[4]);
+                    if(ms<0||ms<last||ms>86400000||flags<0||flags>15)continue;
+                    out.writeInt((ms<<4)|flags);last=ms;
+                }catch(NumberFormatException ignored){}
+            }
+            if(bytes.size()>0)Files.write(dest.toPath(),bytes.toByteArray());
+        }catch(IOException ignored){dest.delete();}
+    }
     private static void chartData(File dir,String file,Map<String,String> m){
         if(!m.containsKey("Version")&&!m.containsKey("BPM"))return;
         File dest=new File(dir,file+".chart");
@@ -245,6 +273,9 @@ final class Maps {
                 String match=save(()->zip.getInputStream(e),dir,hash);
                 if(match!=null){
                     chartData(dir,match,m);
+                    // Persistent restore only. Streaming scratch files have no local track.
+                    if(colors!=null&&!"1".equals(m.get("WaveCompact")))
+                        saveHits(()->zip.getInputStream(item.getValue()),dir,match,Math.max(0,map));
                     if(colors!=null&&m.containsKey("cover")&&!"1".equals(m.get("WaveCompact"))){
                         ZipEntry cover=entries.get(item.getKey().substring(0,item.getKey().lastIndexOf('/')+1)+m.get("cover"));
                         if(cover!=null&&cover.getSize()>0&&cover.getSize()<=12*MB)
@@ -286,7 +317,23 @@ final class Maps {
     static List<Track> archive(Source source, File cache, File dir, ColorReader colors) throws IOException {
         return archive(source,cache,dir,colors,new ImportReport());
     }
+    // Each archive is committed separately. Keep only recording keys and a
+    // few failure labels, even for long folder imports.
+    static final class Batch {
+        volatile boolean cancelled;
+        final Set<String> added = new HashSet<>();
+        final List<String> errors = new ArrayList<>();
+        int duplicates;
+        void record(List<Track> rows,Map<String,Track> previous) {
+            for (Track row:rows)
+                if (previous.containsKey(row.file)||!added.add(row.file)) duplicates++;
+        }
+        void failed(String label){
+            if(errors.size()<5) errors.add(label.substring(0,Math.min(96,label.length())));
+        }
+    }
     static final class ImportReport {
+        Batch batch;
         Index existing;
         boolean alreadyLocal;
         // Only explicitly selected ZIP bundles may carry playlists, never beatmaps.
@@ -309,6 +356,14 @@ final class Maps {
             try (InputStream in = source.open(); OutputStream out = new FileOutputStream(tmp)) {
                 copy(in,out,256*MB,cache.getUsableSpace());
             }
+            return archiveFile(tmp,cache,dir,colors,report,bundle);
+        } finally { tmp.delete(); }
+    }
+
+    // Only the private Connect download is already a complete local ZIP.
+    // Documents and nested maps retain the bounded copy above.
+    static List<Track> archiveFile(File tmp, File cache, File dir, ColorReader colors, ImportReport report, boolean bundle) throws IOException {
+            if (!tmp.isFile() || tmp.length() > 256L*MB) throw new IOException("Archive size");
             try (ZipFile zip = new ZipFile(tmp)) {
                 if (zip.size() > 4096) throw new IOException("Entry count");
                 Map<String,Source> entries = new LinkedHashMap<>();
@@ -357,8 +412,10 @@ final class Maps {
                 List<Track> songs=charts(entries,dir,colors,report);
                 int current = 0;
                 for(String name:nested){
-                    if (report.lowSpace) break;
+                    if (report.lowSpace || report.batch!=null&&report.batch.cancelled) break;
                     if (report.progress != null) report.progress.update(++current,nested.size());
+                    if(report.batch!=null&&report.batch.cancelled)break;
+                    int before=report.skipped;
                     try {
                         List<Track> tracks=archive(entries.get(name),cache,dir,colors,report,false);
                         if(tracks.isEmpty() && !report.lowSpace)report.skipped++;
@@ -367,10 +424,10 @@ final class Maps {
                         report.lowSpace = true;
                         break;
                     } catch(IOException | IllegalArgumentException badMap) { report.skipped++; }
+                    if(report.batch!=null&&report.skipped>before)report.batch.failed(name);
                 }
                 return songs;
             }
-        } finally { tmp.delete(); }
     }
 
     static final class Index {

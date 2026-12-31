@@ -488,7 +488,7 @@ final class Capsule {
             body.addView(slider,FULL,dp(home,40));
         }
         private void toggle(String label,boolean checked,Runnable action) {
-            Switch s=new Switch(home);
+            Switch s=Solid.toggle(home,"");
             s.setText(label);
             s.setTag(label);
             s.setTextSize(narrow?12:14);s.setTypeface(face(home,true));s.setSingleLine(false);
@@ -496,8 +496,8 @@ final class Capsule {
             s.setBackground(bg(home,0x0dffffff,12));
             s.setTextColor(WHITE);
             s.setChecked(checked);
-            s.setThumbTintList(ColorStateList.valueOf(checked ? PINK : MUTED));
-            s.setTrackTintList(ColorStateList.valueOf(checked ? 0xff944669 : 0xff47454f));
+
+
             s.setOnClickListener(v -> action.run());
             s.setMinHeight(px(50));
             body.addView(s,FULL,WRAP);body.addView(new Space(home),1,px(6));

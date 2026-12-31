@@ -14,26 +14,58 @@ const release=process.argv.includes('--release')
 if(release&&smoke)throw Error('Release builds must not contain test instrumentation')
 const devices=smoke && process.argv.includes('--room-devices')
 const localRelay=devices&&!process.argv.includes('--live-room')
-const roomEndpoint=localRelay?'ws://127.0.0.1:37821/api/room':'wss://connect.osuwave.app/api/room'
+const roomEndpoint=localRelay?'ws://127.0.0.1:37821/api/room':'wss://rooms.osuwave.app/api/room'
 const from43=smoke && process.argv.includes('--from-43')
 fs.mkdirSync('out',{recursive:true})
 const zxing='libs/zxing-core-3.5.3.jar'
 if(require('node:crypto').createHash('sha256').update(fs.readFileSync(zxing)).digest('hex')!=='8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82')throw Error('Unexpected ZXing Core')
 const tmp=fs.mkdtempSync('out/build-')
-const key=path.resolve(process.env.OSUWAVE_ANDROID_KEYSTORE||'out/preview.keystore')
+const key=path.resolve('out/preview.keystore')
 try {
   if(release&&!fs.existsSync(key))throw Error('Restore the original Android signing key to keep installed copies updatable')
   const assets=tmp+'/assets'
   fs.mkdirSync(assets)
+  require('./wrapped.cjs')(assets)
   fs.copyFileSync('libs/ZXING-LICENSE.txt',assets+'/ZXING-LICENSE.txt')
   fs.copyFileSync('res/raw/manrope.ttf',assets+'/manrope.ttf')
   fs.copyFileSync('../../src/gallery.json',assets+'/gallery.json')
+  fs.copyFileSync('../RoomFriends.html',assets+'/RoomFriends.html')
+  fs.copyFileSync('../Community.html',assets+'/Community.html')
+  fs.copyFileSync('../../docs/site/manifest.js',assets+'/manifest.js')
+  fs.copyFileSync('../markers.json',assets+'/markers.json')
+  fs.copyFileSync('../../docs/library.png',assets+'/connect-pc.png')
+  fs.copyFileSync('../../docs/site/v221/phone-player.png',assets+'/connect-mobile.png')
+  fs.copyFileSync('../../src/assets/seek-stickers.png',assets+'/seek-stickers.png')
+  // aapt2 on Windows can leave literal backslashes in nested asset names.
+  // jar normalizes paths on both hosts. Keep the directory out of -A.
+  const markerRoot = '../../src/assets/markers'
+  const ids = JSON.parse(fs.readFileSync('../markers.json','utf8')).flatMap(group=>group.items.map(item=>item.id))
+  if(ids.length !== new Set(ids).size || !ids.includes('line')) throw Error('Invalid marker catalog')
+  for(const id of ids.slice(7)) for(const prefix of ['', 'thumb/']){
+    if(!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(markerRoot+'/'+prefix+id+'.png')) throw Error('Missing marker '+id)
+  }
+  fs.mkdirSync(tmp+'/packs/assets',{recursive:true})
+  fs.cpSync(markerRoot,tmp+'/packs/assets/markers',{recursive:true})
+  fs.cpSync('../profile-icons',tmp+'/packs/assets/profile-icons',{recursive:true})
+  for(let n=0;n<4;n++)fs.copyFileSync('../room-hit'+n+'.wav',assets+'/room-hit'+n+'.wav')
   for(const name of ['connect-peer.html','connect-peer.js'])fs.copyFileSync('../../src/'+name,assets+'/'+name)
   const scripts=['room.js','room-link.js','room-relay.js','room-client.js']
   for(const name of scripts)fs.copyFileSync(name==='room-client.js'?name:'../../src/'+name,assets+'/'+name)
+  // Android 8/9 images may still have pre-80 WebView. Keep desktop sources intact.
+  for(const name of ['room-link.js','connect-peer.js']){
+    const file=assets+'/'+name
+    const code=fs.readFileSync(file,'utf8')
+      // Native library lookups finish on the next bridge tick.
+      .replace("send({type:'queueResult',result})","Promise.resolve(result).then(result=>{if(!closed&&status==='live')send({type:'queueResult',result})})")
+      .replace('onQueueResult?.(msg.result)','onQueueResult && onQueueResult(msg.result)')
+      .replace(/\b(active|negotiating|relay)\?\.(close|destroy)\(\)/g,'$1 && $1.$2()')
+      .replace(/\b(msg|req)\?\.(type|id)/g,'($1 && $1.$2)')
+    if(code.includes('?.')||code.includes('??'))throw Error('Unsupported Android WebView syntax in '+name)
+    fs.writeFileSync(file,code)
+  }
   if(devices){
     const relay=assets+'/room-relay.js'
-    fs.writeFileSync(relay,fs.readFileSync(relay,'utf8').replace('wss://connect.osuwave.app/api/room',roomEndpoint))
+    fs.writeFileSync(relay,fs.readFileSync(relay,'utf8').replace(/wss:\/\/(?:connect|rooms)\.osuwave\.app\/api\/room/g,roomEndpoint))
   }else if(smoke){
     fs.copyFileSync('../../src/assets/owc/2025.jpg',assets+'/art.jpg')
     for(let i=0;i<6;i++)fs.copyFileSync('../../src/assets/owc/'+(2025-i)+'.jpg',assets+'/art'+i+'.jpg')
@@ -57,13 +89,20 @@ try {
     manifest=tmp+'/AndroidManifest.xml'
     fs.writeFileSync(manifest,xml)
   }
+  const appId='com.tohrumeow.osuwave.preview'
   run(tool('aapt2'),'link','--manifest',manifest,'-I',platform,'-A',assets,'--java',tmp,'-o',tmp+'/app.apk',tmp+'/res.zip')
   run('javac','--release','8','-encoding','UTF-8','-classpath',platform+path.delimiter+zxing,'-d',tmp+'/classes',...files,tmp+'/com/tohrumeow/osuwave/preview/R.java')
   run('javac','--release','8','-encoding','UTF-8','-classpath',tmp+'/classes','-d',tmp+'/test','test/MapsTest.java')
   run('java','-ea','-cp',tmp+'/classes'+path.delimiter+tmp+'/test','com.tohrumeow.osuwave.preview.MapsTest')
   run('jar','cf',tmp+'/classes.jar','-C',tmp+'/classes','.')
   run('java','-cp',jar('d8'),'com.android.tools.r8.D8','--min-api','26','--release','--lib',platform,'--output',tmp,tmp+'/classes.jar',zxing)
-  run('jar','uf',tmp+'/app.apk','-C',tmp,'classes.dex')
+  run('jar','uf',tmp+'/app.apk','-C',tmp,'classes.dex','-C',tmp+'/packs','assets/markers','-C',tmp+'/packs','assets/profile-icons')
+  const resources=new Set(execFileSync('jar',['tf',tmp+'/app.apk'],{encoding:'utf8',windowsHide:true}).split(/\r?\n/))
+  for(const [root,dir] of [['../profile-icons','profile-icons'],[markerRoot,'markers'],[markerRoot+'/thumb','markers/thumb']]){
+    for(const name of fs.readdirSync(root).filter(n=>n.endsWith('.png'))){
+      if(!resources.has('assets/'+dir+'/'+name))throw Error('Missing native image '+dir+'/'+name)
+    }
+  }
   require(path.resolve('vorbis.cjs'))(tmp,run,sdk)
   run(tool('zipalign'),'-f','4',tmp+'/app.apk',tmp+'/aligned.apk')
   if(!fs.existsSync(key))run('keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','preview','-keyalg','RSA','-validity','3650','-dname','CN=Local Preview')
@@ -75,7 +114,7 @@ try {
   process.stdout.write(badging)
   if(!smoke){
     const match=badging.match(/^package: name='com\.tohrumeow\.osuwave\.preview' versionCode='(\d+)' versionName='([0-9.]+(?:-preview\d+)?)'/)
-    if(!match || badging.includes('instrumentation:') || release&&match[2]+'.0'!==require('../../package.json').version)throw Error('Unexpected APK metadata')
+    if(!match || !badging.startsWith("package: name='"+appId+"' ") || badging.includes('instrumentation:') || release&&match[2]!==require('../../package.json').version)throw Error('Unexpected APK metadata')
     const output='out/osu-wave-android-v'+match[2]+'-'+match[1]+'.apk'
     fs.copyFileSync(apk,output)
     console.log('Verified APK: '+output)

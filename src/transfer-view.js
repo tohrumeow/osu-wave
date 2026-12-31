@@ -63,7 +63,9 @@
           }
           restoringData=true
           engine.apply(localStorage,values)
-          location.reload()
+          // Imported preferences must replace the audio session as well as the view.
+          if(typeof transport!=='undefined'&&transport)player.window('reloadAfterImport')
+          else location.reload()
         }catch(e){
           restoringData=false
           if(wasPlaying)start()

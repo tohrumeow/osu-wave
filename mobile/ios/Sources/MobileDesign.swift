@@ -17,14 +17,89 @@ enum WaveDesign {
         assertionFailure("Missing artwork " + png)
         return Image(systemName: "photo")
     }
-    static let accent = Color(red: 1, green: 128/255, blue: 171/255)
-    static let base = Color(red: 17/255, green: 17/255, blue: 20/255)
+    static let accent = Color(red: 1, green: 138/255, blue: 177/255)
+    static let base = Color(red: 16/255, green: 16/255, blue: 18/255)
+    static let tile = Color(red: 35/255,green: 35/255,blue: 38/255)
     static let muted = Color(red: 177/255, green: 172/255, blue: 187/255)
     static let copy = Color(red: 195/255, green: 190/255, blue: 203/255)
     static func font(_ size: CGFloat, _ weight: Int = 550) -> Font {
         let descriptor = UIFontDescriptor(name: "Manrope", size: size)
             .addingAttributes([UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [0x77676874: weight]])
         return Font(UIFont(descriptor: descriptor, size: size) as CTFont)
+    }
+}
+
+struct WaveGraphite: View {
+    var selected = false
+    var radius: CGFloat = 17
+    var panel = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: panel ? radius : 11, style: .continuous)
+        shape.fill(selected ? WaveDesign.accent.opacity(0.19) :
+                   panel ? Color(white:0.103).opacity(0.48) : Color.white.opacity(0.083))
+
+            .overlay(shape.strokeBorder(selected ? WaveDesign.accent.opacity(0.52) : Color.white.opacity(0.08)))
+            .allowsHitTesting(false)
+    }
+}
+
+struct WaveAction: ButtonStyle {
+    var selected = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(WaveDesign.font(14,700)).foregroundStyle(selected ? WaveDesign.accent : Color.white)
+            .padding(.horizontal,10).frame(minHeight:46)
+            .background(WaveGraphite(selected:selected))
+            .opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
+// Shared by the library, Connect and appearance preview. iOS renders system Now Playing separately.
+struct WaveIsland: View {
+    let title: String
+    let artist: String
+    let image: UIImage?
+    let style: Int
+    let playing: Bool
+    let position: () -> Double
+    let duration: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let levels: [CGFloat] = [4,8,13,7,5,11,16,9,5,8,4,6,9,5,3]
+    private var waveform: some View {
+        TimelineView(.animation(minimumInterval: 1, paused: !playing || reduceMotion)) { _ in
+            let progress = position() / max(1,duration)
+            HStack(spacing: 1.5) {
+                ForEach(levels.indices, id: \.self) { i in
+                    Capsule().fill(Double(i) < progress * Double(levels.count) ? WaveDesign.accent : .white)
+                        .frame(width: 1.8,height: levels[i])
+                }
+            }
+        }
+    }
+    var body: some View {
+        HStack(spacing: 8) {
+            if style == 1 {
+                ZStack(alignment: .leading) {
+                    WaveDesign.graphic("record_base").resizable().frame(width: 53,height: 40)
+                    Jacket(image: image,edge: 31).padding(.leading,4)
+                }.frame(width: 51,height: 40).clipped()
+            } else if style != 3 {
+                Jacket(image: image,edge: 38)
+            }
+            if style == 0 || style == 1 {
+                waveform
+            } else if style == 2 {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(WaveDesign.font(13,740))
+                    Text(artist).font(WaveDesign.font(11,550)).foregroundStyle(WaveDesign.copy)
+                }.lineLimit(1).frame(maxWidth: .infinity,alignment: .leading)
+            }
+        }.padding(.horizontal,style == 3 ? 0 : 6)
+        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+        .background {
+            if style == 3, let image { Image(uiImage: image).resizable().scaledToFill() }
+            else { WaveGraphite(radius: 12, panel: true) }
+        }.clipShape(RoundedRectangle(cornerRadius: 12,style: .continuous))
+        .accessibilityElement(children: .ignore).accessibilityLabel(Text(title + " · " + artist))
     }
 }
 
@@ -38,18 +113,29 @@ struct WaveGlyph: View {
 }
 
 struct WaveBrand: View {
+    var large = false
     var body: some View {
         HStack(spacing: 8) {
-            WaveDesign.graphic("wave_logo").resizable().frame(width: 32, height: 32)
-            Text("osu!wave").font(WaveDesign.font(24,800)).tracking(-1.1)
-        }.foregroundStyle(.white).frame(height: 34)
+            WaveDesign.graphic("wave_logo").resizable().frame(width: large ? 39 : 32, height: large ? 39 : 32)
+            Text("osu!wave").font(WaveDesign.font(large ? 28 : 24,800)).tracking(-1.1)
+        }.foregroundStyle(.white).frame(height: large ? 40 : 34)
+    }
+}
+
+struct DiscordLink: View {
+    var body: some View {
+        Link(destination: URL(string:"https://discord.gg/FAJURHXqvY")!) {
+            WaveGlyph("discord",22).foregroundStyle(WaveDesign.copy)
+                .frame(width:44,height:44).background(WaveGraphite(radius:9))
+        }.accessibilityLabel("Discord · osu!wave")
     }
 }
 
 struct WaveSocialLinks: View {
+    var tablet = false
     private func link(_ icon: String, _ label: String, _ address: String) -> some View {
         Link(destination: URL(string: address)!) {
-            WaveGlyph(icon, 19).frame(width: 44, height: 44).contentShape(Rectangle())
+            WaveGlyph(icon, tablet ? 24 : 21).frame(width: tablet ? 44 : 40, height: 44).contentShape(Rectangle())
         }.foregroundStyle(WaveDesign.copy).accessibilityLabel(Text(verbatim: label))
     }
 
@@ -57,6 +143,7 @@ struct WaveSocialLinks: View {
         HStack(spacing: 0) {
             link("telegram", "Telegram · @osuwave", "https://t.me/osuwave")
             link("tiktok", "TikTok · @osuwaveuwu", "https://www.tiktok.com/@osuwaveuwu")
+            if tablet { DiscordLink() }
         }.fixedSize()
     }
 }
@@ -68,7 +155,8 @@ struct VinylSurface: View {
         GeometryReader { geo in
             ZStack {
                 if name.hasSuffix("_paper") {
-                    WaveDesign.graphic(name).resizable(resizingMode: .tile)
+                    WaveDesign.base
+                    WaveDesign.graphic("desktop_grain").resizable(resizingMode:.tile).opacity(0.048)
                 } else {
                     WaveDesign.graphic(name).resizable().interpolation(.high).scaledToFill()
                         .frame(width: geo.size.width,height: geo.size.height, alignment: .top).clipped()
@@ -310,8 +398,7 @@ struct WaveGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title).font(WaveDesign.font(12,720)).foregroundStyle(.secondary).padding(.leading, 6)
             VStack(spacing: 0) { content() }
-                .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 17))
-                .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.white.opacity(0.04)).allowsHitTesting(false))
+                .background(WaveGraphite(radius: 17, panel: true))
         }
     }
 }
@@ -343,14 +430,13 @@ struct ConnectRow: View {
     @AppStorage("vinylStyle") private var vinyl = false
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: icon).foregroundStyle(WaveDesign.accent)
-                .frame(width: 38, height: 38).background(WaveDesign.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            Text(title).font(.custom("Manrope",size: 14).weight(.bold)).multilineTextAlignment(.leading).foregroundStyle(.white)
+            Image(systemName: icon).foregroundStyle(primary ? WaveDesign.accent : Color.white)
+                .frame(width: 30, height: 30)
+            Text(title).font(.custom("Manrope",size: 14).weight(.bold)).multilineTextAlignment(.leading).foregroundStyle(primary ? WaveDesign.accent : Color.white)
             Spacer()
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(WaveDesign.accent)
-        }.padding(12).background(primary ? WaveDesign.accent.opacity(0.15) : Color.white.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: vinyl ? 9 : 17))
-            .overlay(RoundedRectangle(cornerRadius: vinyl ? 9 : 17).stroke(primary ? WaveDesign.accent.opacity(0.48) : Color.white.opacity(0.09)))
+        }.padding(.horizontal,12).padding(.vertical,6).frame(minHeight: 48)
+            .background(WaveGraphite(selected: primary, radius: vinyl ? 9 : 15))
     }
 }
 
@@ -366,10 +452,10 @@ struct WaveSearch: View {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
             }
             if let options {
-                Button(action: options) { WaveGlyph("sliders",18).frame(width: 44,height: 44) }.padding(.trailing,-13)
+                Button(action: options) { WaveGlyph("sliders",18).frame(width: 44,height: 44) }
             }
         }.foregroundStyle(WaveDesign.muted).padding(.horizontal, 13).frame(minHeight: 45)
-            .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 13))
+            .background(WaveGraphite(radius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.082)).allowsHitTesting(false))
     }
 }
@@ -425,10 +511,10 @@ struct ThemeSample: View {
             HStack(spacing: 3) {
                 if selected { Image(systemName: "checkmark") }
                 Text(verbatim: name)
-            }.font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(selected ? WaveDesign.accent : .white)
+            }.font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white)
                 .padding(.bottom,9)
-        }.background(Color.white.opacity(0.05)).clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? WaveDesign.accent : Color.white.opacity(0.14), lineWidth: selected ? 2 : 1))
+        }.background(WaveGraphite(selected: selected,radius: 13)).clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? Color.white : Color.white.opacity(0.14), lineWidth: selected ? 2 : 1))
             .task(id: name) {
                 let preferred = name == "Desktop" ? "lsd" : name == "Vinyl" ? "vinyl" : "down"
                 let defaultIndex = name == "Desktop" ? 0 : 1

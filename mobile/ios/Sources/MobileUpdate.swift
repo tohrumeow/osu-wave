@@ -73,7 +73,7 @@ struct UpdateBanner: View {
                     }.accessibilityLabel(L("Скрыть это обновление", "Dismiss this update"))
                 }
                 .padding(.leading, 14).padding(.vertical, 4)
-                .background(Color(red: 0.21, green: 0.14, blue: 0.20), in: RoundedRectangle(cornerRadius: 16))
+                .background(WaveGraphite(radius: 16,panel: true))
             }
         }
         .task(id: phase) {

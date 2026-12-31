@@ -67,6 +67,8 @@ public final class Library extends Application {
     private long nextCheck;
 
     void checkUpdates() {
+        // A separate Preview application cannot install public APKs over itself.
+        if (getPackageName().endsWith(".local")) return;
         if (SystemClock.elapsedRealtime() < nextCheck) return;
         nextCheck = SystemClock.elapsedRealtime()+6*60*60*1000L;
         new Thread(() -> {
@@ -83,6 +85,8 @@ public final class Library extends Application {
     }
     BrowserLogin login;
     String loginMessage;
+    final java.util.Set<Season.Disc> discs=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    final java.util.Set<Spectrum> spectra=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     Player player;
     Listening listening;
     WaveConnect stream;
@@ -116,18 +120,60 @@ public final class Library extends Application {
         Track local=index.roomSong(s.file.substring(s.file.lastIndexOf('-')+1),MapArt.set(s),MapArt.map(s));
         return local!=null&&!local.remote?local:s;
     }
-    boolean liked(Track song) { return song!=null && hearts.contains(localRoomTrack(song).file); }
+    // Only keep metadata for remote likes. The audio hash takes over after import.
+    final Map<String,Track> pcLikes=new LinkedHashMap<>();
+    static boolean pcRef(Track s){return s!=null&&s.remote&&s.file!=null&&s.file.startsWith("pc-");}
+    private Track favoriteKey(Track song){
+        if(!pcRef(song))return localRoomTrack(song);
+        Track local=index.recording(song);
+        return local==null?song:local;
+    }
+    boolean liked(Track song) { return song!=null && hearts.contains(favoriteKey(song).file); }
+    void reconcilePC(Collection<Track> entries){
+        boolean changed=false;
+        for(Track ref:entries){
+            if(!pcRef(ref)||!hearts.contains(ref.file))continue;
+            Track saved=favoriteKey(ref);
+            if(saved!=ref){
+                hearts.remove(ref.file);hearts.add(saved.file);pcLikes.remove(ref.file);
+                changed=true;
+            }else if(!pcLikes.containsKey(ref.file)){
+                Track stub=new Track(ref.title,ref.artist,ref.file);
+                stub.remote=true;stub.modes=ref.modes;stub.add(MapArt.set(ref),MapArt.map(ref));
+                pcLikes.put(ref.file,stub);changed=true;
+            }
+        }
+        if(changed)saveHearts();
+    }
     private void saveHearts(){
         JSONArray refs=new JSONArray();
+        for(Track s:pcLikes.values())refs.put(new JSONArray().put(s.file).put(s.title).put(s.artist).put(MapArt.set(s)).put(MapArt.map(s)).put(s.modes));
         for(Track s:roomLikes.values())refs.put(new JSONArray().put(s.file).put(s.title).put(s.artist).put(MapArt.set(s)).put(MapArt.map(s)));
         getSharedPreferences("favorites",0).edit().putStringSet("files",new HashSet<>(hearts)).putString("roomRefs",refs.toString()).apply();
     }
+    // Only remove hearts previously acknowledged by this paired desktop.
+    void updateDesktopLikes(Set<String> before,Set<String> after,Map<String,WaveConnect.Item> source,Set<String> pending){
+        boolean changed=false;
+        for(String key:before)if(!after.contains(key)&&!pending.contains(key)){
+            WaveConnect.Item item=source.get(key);if(item==null)continue;
+            String saved=favoriteKey(item.stream).file;
+            if(hearts.remove(saved)){pcLikes.remove(key);changed=true;}
+        }
+        for(String key:after)if(!pending.contains(key)){
+            WaveConnect.Item item=source.get(key);
+            if(item!=null&&hearts.add(favoriteKey(item.stream).file))changed=true;
+        }
+        if(changed)saveHearts();
+    }
     void toggleHeart(Track song) {
         if (song==null || song.file==null) return;
-        song=localRoomTrack(song);
-        if (!hearts.add(song.file)) {hearts.remove(song.file);roomLikes.remove(song.file);}
+        Track source=song;
+        song=favoriteKey(song);
+        if (!hearts.add(song.file)) {hearts.remove(song.file);roomLikes.remove(song.file);pcLikes.remove(song.file);}
         else if(roomRef(song))roomLikes.put(song.file,song);
-        saveHearts();
+        if(pcRef(song)&&hearts.contains(song.file))reconcilePC(Collections.singletonList(song));
+        else saveHearts();
+        if(connectedPC!=null&&!roomRef(source))connectedPC.setFavorite(source,hearts.contains(song.file));
         if (home!=null) home.refresh();
         if (player!=null && !visible) player.overlay();
     }
@@ -135,6 +181,10 @@ public final class Library extends Application {
     int start;
     boolean visible;
     boolean busy;
+    volatile Batch importBatch;
+    String importSummary="";
+    private long lastImportProgress;
+    private boolean bulkDownload;
     private final ArrayDeque<Runnable> pendingImports = new ArrayDeque<>();
     String status = "";
 
@@ -155,6 +205,7 @@ public final class Library extends Application {
                 JSONArray row=refs.getJSONArray(i);
                 Track ref=new Track(row.getString(1),row.getString(2),row.getString(0));
                 ref.remote=true;ref.add(row.getInt(3),row.getInt(4));
+                if(pcRef(ref)&&hearts.contains(ref.file)){ref.modes=row.optInt(5);pcLikes.put(ref.file,ref);}
                 if(roomRef(ref)&&hearts.contains(ref.file))roomLikes.put(ref.file,ref);
             }
         }catch(JSONException ignored){}
@@ -165,6 +216,21 @@ public final class Library extends Application {
             cleanParts(dir,false);
             cleanParts(getCacheDir(),true);
             db = openOrCreateDatabase("wave.db",MODE_PRIVATE,null);
+            ensureSchema();
+            return last;
+        });
+    }
+
+    private void ensureSchema(){
+        // Recognize an existing library without changing its user_version.
+        // Old installs may contain only part of the schema. Fill gaps atomically.
+        try(Cursor c=db.rawQuery("SELECT count(*) FROM sqlite_master WHERE "+
+                "(type='table' AND name IN ('tracks','track_modes','colors','ids','lists','songs','imported','desktop_likes'))"+
+                " OR (type='index' AND name='songs_by_list' AND tbl_name='songs')",null)){
+            if(c.moveToFirst()&&c.getInt(0)==9)return;
+        }
+        db.beginTransaction();
+        try{
             db.execSQL("CREATE TABLE IF NOT EXISTS tracks(file TEXT PRIMARY KEY,title TEXT,artist TEXT)");
             db.execSQL("CREATE TABLE IF NOT EXISTS track_modes(file TEXT PRIMARY KEY,mask INTEGER)");
             db.execSQL("CREATE TABLE IF NOT EXISTS colors(file TEXT PRIMARY KEY,tint INTEGER)");
@@ -174,8 +240,8 @@ public final class Library extends Application {
             db.execSQL("CREATE TABLE IF NOT EXISTS imported(tree TEXT,stamp TEXT,PRIMARY KEY(tree,stamp))");
             db.execSQL("CREATE TABLE IF NOT EXISTS desktop_likes(list INTEGER PRIMARY KEY)");
             db.execSQL("CREATE INDEX IF NOT EXISTS songs_by_list ON songs(list)");
-            return last;
-        });
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
 
     interface Job { long run() throws Exception; }
@@ -183,6 +249,7 @@ public final class Library extends Application {
         if (busy) return;
         busy = true;
         progress = "";
+        importSummary = "";
         status = "…";
         if (home != null) home.refresh();
         worker.execute(() -> {
@@ -195,10 +262,11 @@ public final class Library extends Application {
             try { target = job.run(); }
             catch (LowSpace | android.database.sqlite.SQLiteFullException full) { lowSpace = true; }
             catch (Exception e) { skipped++; }
-            finally { batchIndex = null; }
+            finally { batchIndex = null; bulkDownload = false; }
             try { load(target); }
             catch (Exception e) { main.post(() -> {
-                busy = false;
+                busy = false;transferKey=null;
+                importBatch=null;
                 pendingImports.clear();
                 status = t(R.string.library_error);
                 if (home != null) home.refresh();
@@ -213,17 +281,23 @@ public final class Library extends Application {
         try (Cursor c = db.rawQuery("SELECT * FROM tracks ORDER BY title COLLATE NOCASE",null)) {
             while (c.moveToNext()) all.put(c.getString(0),new Track(c.getString(1),c.getString(2),c.getString(0)));
         }
-        try (Cursor c = db.rawQuery("SELECT file,mask FROM track_modes",null)) {
+        if(!all.isEmpty())try (Cursor c = db.rawQuery("SELECT file,mask FROM track_modes",null)) {
             while(c.moveToNext()){
                 Track row=all.get(c.getString(0));
                 if(row!=null)row.modes=c.getInt(1)&15;
             }
         }
-        try (Cursor c = db.rawQuery("SELECT * FROM ids",null)) {
-            while (c.moveToNext()) all.get(c.getString(0)).add(c.getInt(1),c.getInt(2));
+        if(!all.isEmpty())try (Cursor c = db.rawQuery("SELECT file,sid,mid FROM ids",null)) {
+            while(c.moveToNext()){
+                Track row=all.get(c.getString(0));
+                if(row!=null)row.add(c.getInt(1),c.getInt(2));
+            }
         }
-        try (Cursor c = db.rawQuery("SELECT * FROM colors",null)) {
-            while (c.moveToNext()) all.get(c.getString(0)).tint = c.getInt(1);
+        if(!all.isEmpty())try (Cursor c = db.rawQuery("SELECT file,tint FROM colors",null)) {
+            while(c.moveToNext()){
+                Track row=all.get(c.getString(0));
+                if(row!=null)row.tint=c.getInt(1);
+            }
         }
         Set<Long> importedLists = new HashSet<>();
         try (Cursor c = db.rawQuery("SELECT id,name,desktop_likes.list FROM lists LEFT JOIN desktop_likes ON desktop_likes.list=lists.id",null)) {
@@ -236,9 +310,15 @@ public final class Library extends Application {
         // Keep only the first four references per playlist, off the UI thread.
         Map<Long,List<Track>> covers=new HashMap<>();
         Map<Long,Integer> sizes=new HashMap<>();
-        try(Cursor c=db.rawQuery("SELECT list,title,artist,sid,mid,file FROM songs ORDER BY rowid",null)){
+        long id=target==-1||names.containsKey(target)?target:0;
+        if(!names.isEmpty())try(Cursor c=db.rawQuery("SELECT list,title,artist,sid,mid,file FROM songs ORDER BY rowid",null)){
             while(c.moveToNext()){
                 long key=c.getLong(0);
+                if(key==id&&id>0){
+                    Track row=new Track(c.getString(1),c.getString(2),c.getString(5));
+                    row.add(c.getInt(3),c.getInt(4));
+                    current.add(row);
+                }
                 sizes.put(key,sizes.getOrDefault(key,0)+1);
                 List<Track> preview=covers.computeIfAbsent(key,k->new ArrayList<>(4));
                 if(preview.size()>=4)continue;
@@ -247,18 +327,10 @@ public final class Library extends Application {
                 preview.add(item);
             }
         }
-        long id = target==-1 || names.containsKey(target) ? target : 0;
-        if (id <= 0) current.addAll(all.values());
-        else try (Cursor c = db.rawQuery("SELECT * FROM songs WHERE list=? ORDER BY rowid",new String[]{""+id})) {
-            while (c.moveToNext()) {
-                Track row = new Track(c.getString(1),c.getString(2),c.getString(5));
-                row.add(c.getInt(3),c.getInt(4));
-                current.add(row);
-            }
-        }
+        if(id<=0)current.addAll(all.values());
         Index lookup = new Index(all);
         Set<String> importedLikes = new HashSet<>();
-        try (Cursor c = db.rawQuery("SELECT title,artist,sid,mid FROM songs JOIN desktop_likes USING(list) WHERE file IS NULL",null)) {
+        if(!importedLists.isEmpty()&&!all.isEmpty())try (Cursor c = db.rawQuery("SELECT title,artist,sid,mid FROM songs JOIN desktop_likes USING(list) WHERE file IS NULL",null)) {
             while (c.moveToNext()) {
                 Track ref = new Track(c.getString(0),c.getString(1),null);
                 ref.add(c.getInt(2),c.getInt(3));
@@ -267,11 +339,6 @@ public final class Library extends Application {
             }
         }
         main.post(() -> {
-            if(connectedPC!=null)for(Track remote:connectedPC.entries()){
-                if(!hearts.contains(remote.file))continue;
-                Track local=lookup.recording(remote);
-                if(local!=null)importedLikes.add(local.file);
-            }
             desktopHearts(importedLikes);
             selected = id;
             getSharedPreferences("wave",0).edit().putLong("list",id).apply();
@@ -281,6 +348,8 @@ public final class Library extends Application {
             desktopLists = importedLists;
             rows = current;
             index = lookup;
+            if(!pcLikes.isEmpty())reconcilePC(new ArrayList<>(pcLikes.values()));
+            if(connectedPC!=null)reconcilePC(connectedPC.entries());
             boolean migrated=roomLikes.values().removeIf(ref->{
                 Track saved=localRoomTrack(ref);
                 if(saved==ref)return false;
@@ -288,7 +357,16 @@ public final class Library extends Application {
             });
             if(migrated)saveHearts();
             status = lostFolder ? t(R.string.reselect_folder) : lowSpace ? t(R.string.low_space) : skipped == 0 ? "" : t(R.string.skipped)+skipped;
-            busy = false;
+            Batch batch=importBatch;
+            importBatch=null;
+            if(batch!=null && (!batch.added.isEmpty()||batch.duplicates>0||batch.cancelled||skipped>0)){
+                String summary=String.format(Words.locale(),t(R.string.batch_result),batch.added.size(),batch.duplicates,skipped);
+                if(batch.cancelled)summary=t(R.string.batch_cancelled)+" · "+summary;
+                importSummary=summary;
+                for(String err:batch.errors)importSummary+="\n"+err;
+                if(!lowSpace&&!lostFolder)status=summary;
+            }
+            busy = false;transferKey=null;
             if (home != null) {
                 home.sleeve.clear();
                 home.refresh();
@@ -304,7 +382,7 @@ public final class Library extends Application {
         if(busy){pendingImports.addLast(()->addRoomSong(owner,track,stage));return;}
         work(()->{
             try{
-                for(String suffix:new String[]{"",".jpg",".chart",".bg.jpg",".bg.png",".bg.webp"}){
+                for(String suffix:RoomFetch.parts(stage,hash)){
                     File src=new File(stage,hash+suffix),dst=new File(dir,hash+suffix);
                     if(src.isFile()&&!dst.exists())java.nio.file.Files.move(src.toPath(),dst.toPath());
                 }
@@ -314,6 +392,53 @@ public final class Library extends Application {
         });
     }
     void select(long id) { work(() -> id); }
+    boolean phoneList(long id){return !desktopLists.contains(id);}
+    boolean copied(String key){
+        return lists.containsKey(getSharedPreferences("savedPCLists",0).getLong(key,-1));
+    }
+    void copyPlaylist(String key,String name,List<Track> members){
+        if(busy||members.isEmpty()||copied(key))return;
+        work(()->{
+            long id;
+            db.beginTransaction();
+            try{
+                id=create(name);
+                try(android.database.sqlite.SQLiteStatement insert=db.compileStatement("INSERT INTO songs VALUES(?,?,?,?,?,NULL)")){
+                    insert.bindLong(1,id);
+                    for(Track song:members){
+                        insert.bindString(2,song.title);insert.bindString(3,song.artist);
+                        insert.bindLong(4,MapArt.set(song));insert.bindLong(5,MapArt.map(song));
+                        insert.executeInsert();
+                    }
+                }
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+            getSharedPreferences("savedPCLists",0).edit().putLong(key,id).apply();
+            return selected;
+        });
+    }
+    void createPlaylist(String name,List<Track> songs,Uri uri){
+        work(()->{
+            long list;
+            db.beginTransaction();
+            try{
+                list=create(name);
+                for(Track song:songs){
+                    if(song.remote)db.execSQL("INSERT INTO songs VALUES(?,?,?,?,?,NULL)",
+                        new Object[]{list,song.title,song.artist,MapArt.set(song),MapArt.map(song)});
+                    else db.execSQL("INSERT INTO songs VALUES(?,?,?,0,0,?)",new Object[]{list,song.title,song.artist,song.file});
+                }
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+            if(uri!=null)tint(open(uri),artwork(list));
+            return list;
+        });
+    }
+    void renamePlaylist(long id,String title){
+        if(!busy&&phoneList(id))work(()->{
+            db.execSQL("UPDATE lists SET name=? WHERE id=?",new Object[]{title,id});return selected;
+        });
+    }
     void newPlaylist(String name){work(()->create(name));}
     private long create(String name) {
         db.execSQL("INSERT INTO lists VALUES(NULL,?)",new Object[]{name});
@@ -632,7 +757,9 @@ public final class Library extends Application {
         releaseTree(tree);
     }
 
+    private boolean cancelled(){return importBatch!=null&&importBatch.cancelled;}
     private void scan(Uri tree, String parent, int depth, FolderSize estimate) throws Exception {
+        if(cancelled())return;
         if (depth > 8 || ++visited > 30000) throw new IOException();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent);
         Map<String,Source> files = new LinkedHashMap<>();
@@ -643,6 +770,7 @@ public final class Library extends Application {
             if (c == null) throw new IOException();
             int size = c.getColumnIndex(Document.COLUMN_SIZE), date = c.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
             while (c.moveToNext()) {
+                if(cancelled())return;
                 if (files.size()+dirs.size() >= 50000) throw new IOException();
                 String id = c.getString(0);
                 if (Document.MIME_TYPE_DIR.equals(c.getString(2))) dirs.add(id);
@@ -669,6 +797,7 @@ public final class Library extends Application {
             catch (Exception e) { skipped++; }
         }
         for (String k : files.keySet()) if (k.endsWith(".osz") || k.endsWith(".zip") || k.endsWith(".osuwave")) {
+            if(cancelled())return;
             String stamp = stamps.get(k);
             if (stamp != null && completed.contains(stamp)) continue;
             try {
@@ -678,13 +807,14 @@ public final class Library extends Application {
                     progress(position+folderEstimate);
                     folderList = mobileFile(files.get(k),false);
                 } else folderList = importArchive(files.get(k),position,k.endsWith(".zip"),folderList);
-                if (stamp != null && before==skipped)
+                if (stamp != null && before==skipped&&!cancelled())
                     db.execSQL("INSERT OR IGNORE INTO imported VALUES(?,?)",new Object[]{tree.toString(),stamp});
             }
             catch (LowSpace | android.database.sqlite.SQLiteFullException full) { throw full; }
             catch (Exception e) { skipped++; }
         }
         for (String id : dirs) {
+            if(cancelled())return;
             if (visited >= 30000) throw new IOException();
             try { scan(tree,id,depth+1,estimate); }
             catch (LowSpace | android.database.sqlite.SQLiteFullException full) { throw full; }
@@ -693,6 +823,11 @@ public final class Library extends Application {
     }
 
     private void progress(String value) {
+        if(importBatch!=null||bulkDownload){
+            long now=SystemClock.elapsedRealtime();
+            if(now-lastImportProgress<80)return;
+            lastImportProgress=now;
+        }
         main.post(() -> {
             progress = value;
             if (home != null) home.showProgress();
@@ -705,8 +840,12 @@ public final class Library extends Application {
         return importArchive(input,position,zip,list,false);
     }
     private long importArchive(Source input,String position,boolean zip,long list,boolean offer)throws IOException {
+        return importArchive(input,position,zip,list,offer,null);
+    }
+    private long importArchive(Source input,String position,boolean zip,long list,boolean offer,File received)throws IOException {
         progress(position);
         ImportReport report = new ImportReport();
+        report.batch=importBatch;
         report.includePlaylists = zip;
         if (batchIndex==null) batchIndex = new Index(tracks);
         if (zip) report.existing = batchIndex;
@@ -715,7 +854,8 @@ public final class Library extends Application {
             progress(position+suffix);
             report.progress = (n,total) -> progress(position+" · "+n+"/"+total+suffix);
         };
-        List<Track> songs = archive(input,getCacheDir(),dir,chartArt,report);
+        List<Track> songs = received==null?archive(input,getCacheDir(),dir,chartArt,report)
+            :archiveFile(received,getCacheDir(),dir,chartArt,report,true);
         storeImport(songs,report);
         if(offer&&!songs.isEmpty()){
             List<String> files=new ArrayList<>();
@@ -723,6 +863,7 @@ public final class Library extends Application {
             main.post(()->importedAudio.addAll(files));
         }
         for (Track song : songs) batchIndex.add(song);
+        if (cancelled())return list;
         if (report.catalog != null) {
             try {
                 JSONObject catalog = new JSONObject(new String(report.catalog,java.nio.charset.StandardCharsets.UTF_8));
@@ -734,6 +875,7 @@ public final class Library extends Application {
             catch (Exception badCatalog) { skipped++; }
         }
         for (byte[] bytes : report.playlists) {
+            if(cancelled())break;
             try { list = playlist(() -> new ByteArrayInputStream(bytes)); }
             catch (android.database.sqlite.SQLiteFullException full) { throw full; }
             catch (Exception badPlaylist) { skipped++; }
@@ -744,6 +886,10 @@ public final class Library extends Application {
     private void storeImport(List<Track> songs, ImportReport report) throws LowSpace {
         skipped += report.skipped;
         if (!songs.isEmpty() || (!report.alreadyLocal && !report.lowSpace && report.skipped==0 && report.playlists.isEmpty())) store(songs);
+        if(importBatch!=null){
+            importBatch.record(songs,tracks);
+            if(report.alreadyLocal)importBatch.duplicates++;
+        }
         if (report.lowSpace) throw new LowSpace();
     }
 
@@ -763,6 +909,7 @@ public final class Library extends Application {
                 Mirror mirrors=new Mirror(permissions);
                 for(RestorePC.Song s:songs){
                     if(!restoring||permissions!=allowedMirrors())break;
+                    transferDone=n*100;
                     progress("↓ "+(++n)+"/"+songs.size());
                     try{
                         Track track=RestorePC.fetch(this,dir,ticket,s,mirrors);
@@ -781,6 +928,7 @@ public final class Library extends Application {
                         if(++errors>=3){skipped+=songs.size()-n;break;}
                     }
                 }
+                transferDone=n*100;
                 if(songs.size()==1&&skipped>0)main.post(()->{if(home!=null)home.toast(t(R.string.cache_failed));});
                 if(!downloaded.isEmpty())main.post(()->{
                     Set<String> likedFiles=new HashSet<>();
@@ -801,26 +949,11 @@ public final class Library extends Application {
                 for(int i=0;i<sizes.length;i++){
                     int bytes=sizes[i];
                     String step=(i+1)+"/"+sizes.length;
-                    if(getCacheDir().getUsableSpace()<3L*bytes+RESERVE)throw new LowSpace();
+                    if(getCacheDir().getUsableSpace()<2L*bytes+RESERVE)throw new LowSpace();
                     File zip=File.createTempFile("inbox-",".zip",getCacheDir());
                     try{
-                        try(FileOutputStream file=new FileOutputStream(zip)){
-                            int offset=0,attempt=0;
-                            while(offset<bytes){
-                                int size=Math.min(MB,bytes-offset);
-                                byte[] part;
-                                try{
-                                    part=link.read(route+"/"+i+"/"+offset,size);
-                                    if(part.length!=size)throw new IOException();
-                                }catch(IOException e){
-                                    if(link.closed||++attempt>2)throw e;
-                                    Thread.sleep(400L*attempt);continue;
-                                }
-                                file.write(part);offset+=size;attempt=0;
-                                progress(step+" · "+(100L*offset/bytes)+"%");
-                            }
-                        }
-                        list=importArchive(()->new FileInputStream(zip),step,true,list);
+                        link.downloadPart(route+"/"+i,zip,bytes,offset->progress(step+" · "+(100L*offset/bytes)+"%"));
+                        list=importArchive(null,step,true,list,false,zip);
                     }finally{zip.delete();}
                 }
                 ok=skipped==0;
@@ -835,34 +968,59 @@ public final class Library extends Application {
     }
 
     void fromPC(ConnectLink link,List<WaveConnect.Item> songs) {
-        if(busy){pendingImports.addLast(()->fromPC(link,songs));return;}
+        fromPC(link,songs,false,false);
+    }
+
+    String transferKey;
+    volatile int transferDone;
+    int transferCount;
+    void fromPC(ConnectLink link,List<WaveConnect.Item> songs,boolean original,boolean parallel) {
+        fromPC(link,songs,original,parallel,null);
+    }
+    void fromPC(ConnectLink link,List<WaveConnect.Item> songs,boolean original,boolean parallel,String key){
+        if(busy){pendingImports.addLast(()->fromPC(link,songs,original,parallel,key));return;}
+        transferKey=key;transferCount=songs.size();transferDone=0;
         work(()->{
-            long list=selected;
             if(songs.isEmpty()){
                 byte[] catalog=link.read("/catalog",24*MB);
                 return mobileFile(()->new ByteArrayInputStream(catalog),false);
             }
-            int n=0;
-            for(WaveConnect.Item song:songs){
-                if(link.closed)break;
-                String step=(++n)+"/"+songs.size();
-                progress(step);
+            boolean local=link.local&&link.peer==null;
+            boolean direct=original&&local&&link.originals;
+            boolean overlap=parallel&&direct&&songs.size()>1&&getCacheDir().getUsableSpace()>96L*MB+RESERVE;
+            bulkDownload=songs.size()>1;
+            lastImportProgress=0;
+            long[] list={selected};
+            progress("1/"+songs.size());
+            LanDownload.batch(songs.size(),overlap,getCacheDir(),()->link.closed||cancelled(),(i,zip)->{
+                WaveConnect.Item song=songs.get(i);
+                if(direct&&song.chunks){
+                    if(getCacheDir().getUsableSpace()<2L*Math.min(song.sourceBytes,32*MB)+RESERVE)throw new LowSpace();
+                    if(LanDownload.original(link::fetch,()->link.closed,"/import/"+song.id,zip))return;
+                }
+                // Compatibility path for remote sessions, older PCs, AAC and
+                // recordings outside the direct transfer size or format limits.
                 song.prepare(link);
+                if(link.closed||Thread.currentThread().isInterrupted())throw new IOException();
                 if(getCacheDir().getUsableSpace()<3L*song.bytes+RESERVE)throw new LowSpace();
-                File zip=File.createTempFile("wave-",".zip",getCacheDir());
-                try{
-                    try(FileOutputStream file=new FileOutputStream(zip)){
-                        LanDownload.copy(link::fetch,()->link.closed,"/zip/"+song.id,song.bytes,
-                            link.peer==null&&(link.local||!song.chunks),song.chunks,file,
-                            percent->progress(step+" · "+percent+"%"));
-                    }
-                    list=importArchive(()->new FileInputStream(zip),step,true,list,true);
-                    Track imported=batchIndex.recording(song.stream);
-                    if(imported!=null&&song.stream.waveform!=null)
-                        Peaks.save(getCacheDir(),imported.file,song.stream.waveform);
-                } finally {zip.delete();}
-            }
-            return list;
+                try(FileOutputStream file=new FileOutputStream(zip)){
+                    LanDownload.copy(link::fetch,()->link.closed,"/zip/"+song.id,song.bytes,
+                        link.peer==null&&(link.local||!song.chunks),song.chunks,file,
+                        percent->{if(!overlap){
+                            transferDone=i*100+Math.min(99,percent);
+                            progress((i+1)+"/"+songs.size()+" · "+percent+"%");
+                        }});
+                }
+            },(i,zip)->{
+                WaveConnect.Item song=songs.get(i);
+                list[0]=importArchive(null,(i+1)+"/"+songs.size(),true,list[0],true,zip);
+                transferDone=(i+1)*100;
+                if(key!=null)progress((i+1)+"/"+songs.size());
+                Track imported=batchIndex.recording(song.stream);
+                if(imported!=null&&song.stream.waveform!=null)
+                    Peaks.save(getCacheDir(),imported.file,song.stream.waveform);
+            });
+            return list[0];
         });
     }
 
@@ -885,16 +1043,26 @@ public final class Library extends Application {
             pendingImports.addLast(() -> importFiles(uris,tree));
             return;
         }
+        if(uris.isEmpty())return;
+        Batch batch=importBatch=new Batch();
+        lastImportProgress=0;
         work(() -> {
             long list = selected;
             int current = 0;
-            for (Uri uri : uris) try {
+            Set<Uri> files=new LinkedHashSet<>(uris);
+            for (Uri uri : files) {
+              if(batch.cancelled)break;
+              int before=skipped, errors=batch.errors.size();
+              String label="#"+(current+1);
+              try {
                 if (tree) { folderList = list; importTree(uri); list = folderList; continue; }
-                String position = (++current)+"/"+uris.size();
+                String position = (++current)+"/"+files.size();
                 String name;
                 try (Cursor c = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
                     if (c == null || !c.moveToFirst()) throw new IOException();
-                    name = key(c.getString(0));
+                    label=c.getString(0);
+                    if(label==null)label="#"+current;
+                    name = key(label);
                 }
                 if (name.endsWith(".osuwave") || name.endsWith(".wavebackup")) {
                     progress(position);
@@ -903,7 +1071,9 @@ public final class Library extends Application {
                 else if (name.endsWith(".osz") || name.endsWith(".zip")) list = importArchive(open(uri),position,name.endsWith(".zip"),list,name.endsWith(".osz"));
                 else skipped++;
             } catch (LowSpace | android.database.sqlite.SQLiteFullException full) { throw full; }
-            catch (Exception e) { skipped++; }
+              catch (Exception e) { skipped++; }
+              if(skipped>before&&batch.errors.size()==errors)batch.failed(label);
+            }
             return list;
         });
     }

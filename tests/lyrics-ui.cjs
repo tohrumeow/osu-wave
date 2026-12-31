@@ -11,10 +11,12 @@ function fixture(source,temp){
   const {select}=require(path.join(source,'lyrics-online.cjs'))
   const track={title:'Test',artist:'Test'}
   const result=select([{id:1,trackName:'Test',artistName:'Test',duration:30,plainLyrics:text},
-    {id:2,trackName:'Test (edit)',artistName:'Test',duration:30,syncedLyrics:'[00:02.00]<00:02.00>Один <00:11.00>два\n[00:17.00]Три'}],track,30)
+    {id:2,trackName:'Test (edit)',artistName:'Test',duration:30,syncedLyrics:'[00:02.00]<00:02.00>Один <00:11.00>два\n[00:17.00]Три'},
+    {id:3,trackName:'Test (timed)',artistName:'Test',duration:30,syncedLyrics:text.split('\n').map((line,i)=>'[00:'+(i*2.5).toFixed(1).padStart(4,'0')+']'+line).join('\n')}],track,30)
   const state={count:0,act(url,action,options){
     if(action!=='lookup')return files(url,action,options)
-    assert.deepEqual(Object.keys(options),['duration','backup'])
+    assert.deepEqual(Object.keys(options),state.late?['duration','backup','skipCompanion']:['duration','backup'])
+    if(state.late)assert.equal(options.skipCompanion,true)
     assert.equal(options.backup,false)
     state.count++
     if(state.late)return new Promise(resolve=>state.finish=()=>resolve(result))
@@ -85,6 +87,13 @@ async function timeline({js,until,capture,wc,win}){
   await paste('[00:01]あさの駅\n[00:04]空を見上げる\n[00:09]雲が流れる\n[00:14]<00:14>電車が<00:16>来る<00:18>\n[00:21]風の音\n[00:26]次の駅')
   await js("audio.currentTime=16.5")
   await until("document.querySelector('.singing')?.textContent==='来る'")
+  await js("if(!$('animations').checked)$('animations').click();audio.currentTime=17.45")
+  await until("!audio.seeking&&!!document.querySelector('.singing')&&!document.documentElement.classList.contains('still')")
+  await js("audio.play()")
+  await until("!audio.paused&&!!document.querySelector('#lyricLines .releasing')&&!document.querySelector('.singing')")
+  assert.equal(await js("getComputedStyle(document.querySelector('.releasing')).animationName"),'lyricRelease')
+  await until("audio.currentTime>18.48&&!document.querySelector('.releasing')")
+  await js("audio.pause()")
   const position=await js("$('lyricLines').style.getPropertyValue('--shift')")
   await js("audio.currentTime=18.5")
   await until("!audio.seeking&&!$('lyricLines').querySelector('.now,.singing')")
@@ -101,9 +110,11 @@ async function timeline({js,until,capture,wc,win}){
   await until("!audio.seeking&&document.querySelector('.now')?.textContent==='空を見上げる'&&!!document.querySelector('.now .singing')")
   assert.ok(await js("!document.querySelector('.wholeLine')&&$('lyricInfo').textContent.includes('≈')&&document.querySelectorAll('.now span[data-cue]').length>1"))
   await js("audio.currentTime=4.2")
-  await until("!audio.seeking&&parseFloat(document.querySelector('.now .singing')?.style.getPropertyValue('--sung'))<90")
+  await until("!audio.seeking&&!!document.querySelector('.now .singing.estimatedWord')&&!document.querySelector('.now .singing').style.getPropertyValue('--sung')")
   assert.ok(await js("!document.querySelector('.now .sung')"))
   await js("audio.currentTime=7.8")
+  await until("!audio.seeking&&!document.querySelector('.now,.singing')")
+  await js("audio.currentTime=6.1")
   await until("!audio.seeking&&!!document.querySelector('.now .sung')&&!!document.querySelector('.now .singing')")
   await capture('52-karaoke')
   win.setSize(820,550)
@@ -125,8 +136,12 @@ async function check({js,until,delay,capture,lyricsFixture,wc,win}){
   assert.equal(lyricsFixture.count,0)
   await js("$('lyricAuto').click()")
   await until("$('lyricEditor').hidden&&$('lyricInfo').textContent.includes('≈')&&$('lyricLines').children.length===12")
+  assert.ok(await js("$('lyricMatch').options[2].text.includes('Test · Test (edit) · 0:30')"))
   const change=async mode=>js("$('lyricMode').value='"+mode+"';$('lyricMode').onchange()")
   await change('karaoke')
+  assert.ok(await js("!document.querySelector('#lyricLines .singing')&&!$('lyricQuickMark').hidden"))
+  // Exercise actual timed lines. The plain recording above has no vocal cues.
+  await js("$('lyricEdit').click();$('lyricMatch').value='3';$('lyricMatch').onchange()")
   await until("!!document.querySelector('#lyricLines .singing')")
   await capture('48-karaoke')
   await js("window.outgoing=document.querySelector('#lyricLines .now');window.incoming=outgoing.nextElementSibling.firstChild.firstChild;audio.currentTime=Number(outgoing.nextElementSibling.dataset.cue)/1000+.05")
@@ -228,6 +243,9 @@ async function check({js,until,delay,capture,lyricsFixture,wc,win}){
     await js("$('cursorSize').value=64;$('cursorSize').dispatchEvent(new Event('input'))")
     await until("!$('cursorTest').hidden&&!$('cursorTest').disabled")
     await js("$('cursorEditor').close()")
+  }
+  const capsule=['win32','linux'].includes(process.platform)
+  if(capsule){
     await js("$('capsuleTab').click();$('capsuleThemes').children[4].click()")
     await until("$('capsulePane').contains($('pill'))&&$('pill').offsetWidth>0&&$('pill').dataset.theme==='blossom'")
     await capture('48-capsule')
@@ -237,18 +255,21 @@ async function check({js,until,delay,capture,lyricsFixture,wc,win}){
     }
   }
   await js("$('lookTab').click();if($('animations').checked)$('animations').click();$('miniTab').click()")
-  assert.ok(await js("document.documentElement.classList.contains('still')&&getComputedStyle($('miniPane')).animationName==='none'"))
+  assert.ok(await js("document.documentElement.classList.contains('still')&&getComputedStyle($('miniPane')).animationName==='none'&&getComputedStyle($('miniTab')).animationName==='none'"))
   await js("$('lookTab').click();$('animations').click();$('miniTab').click()")
-  assert.ok(await js("!document.documentElement.classList.contains('still')&&getComputedStyle($('miniPane')).animationName==='waveIn'"))
+  // Docked settings animate only the underline so the whole pane stays visible.
+  assert.ok(await js(`!document.documentElement.classList.contains('still')&&!$('miniPane').hidden&&
+    ($('preferences').matches(':modal')?getComputedStyle($('miniPane')).animationName==='waveIn':
+    getComputedStyle($('miniPane')).animationName==='none'&&getComputedStyle($('miniTab')).animationName==='settingsUnderline')`))
   await js("$('lookTab').click();$('powerSave').click()")
   assert.ok(await js("$('animations').disabled&&!$('animations').checked"))
   await js("$('powerSave').click();$('preferences').close()")
   assert.ok(await js("!$('animations').disabled&&$('animations').checked"))
   await js("$('themes').click()")
   assert.equal(await js("$('studioTabs').hidden"),false)
-  assert.equal(await js("$('studioBar').hidden"),process.platform!=='win32')
+  assert.equal(await js("$('studioBar').hidden"),!capsule)
   await js("$('studioMini').click()")
-  if(process.platform==='win32'){
+  if(capsule){
     await js("$('themeName').value='Keep draft';$('studioBar').click()")
     assert.ok(await js("$('studioCapsule').contains($('pill'))&&$('pill').offsetWidth>0&&$('pill').dataset.theme==='blossom'"))
     await js("$('capsuleThemes').children[3].click();$('studioMini').click()")

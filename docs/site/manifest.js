@@ -1,22 +1,28 @@
 function validScreenshots(shots){
   return Array.isArray(shots)&&shots.length>=1&&shots.length<=3&&
-    shots.every(name=>typeof name==='string'&&/^[a-z0-9][a-z0-9_-]{0,62}\.(png|jpe?g|webp)$/i.test(name))&&
+    shots.every(name=>typeof name==='string'&&/^[a-z0-9][a-z0-9_-]{0,62}\.(png|jpe?g|webp|gif)$/i.test(name))&&
     new Set(shots.map(name=>name.toLowerCase())).size===shots.length
 }
 // Shared by the static form and the site generator. Never accept arbitrary URLs.
 function extensionFile(item){
   const validText=(s,max)=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=max&&
     !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>]|[a-f0-9]{64}|:\/\//i.test(s)
-  if(!item)return null
+  const validTag=s=>validText(s,64)&&/^[a-z0-9][a-z0-9_.+-]*$/i.test(s)&&!s.includes('..')
+  if(!item||typeof item!=='object'||Array.isArray(item))return null
   const shots=item.screenshots
   if('screenshots' in item&&!validScreenshots(shots))return null
-  if(Object.keys(item).filter(k=>k!=='screenshots').sort().join()!=='access,description,name,platforms,repository,tag'||
+  if('category' in item&&!['player','mini','capsule'].includes(item.category))return null
+  if(Object.keys(item).filter(k=>!['screenshots','category','versions'].includes(k)).sort().join()!=='access,description,name,platforms,repository,tag'||
      !validText(item.name,60)||!validText(item.description,240)||
      !validText(item.repository,140)||!(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(item.repository))||
-     !validText(item.tag,64)||!/^[a-z0-9][a-z0-9_.+-]*$/i.test(item.tag)||item.tag.includes('..')||
-     !['read','control'].includes(item.access)||!Array.isArray(item.platforms)||
+     !validTag(item.tag)||!['none','read','control'].includes(item.access)||!Array.isArray(item.platforms)||
      !item.platforms.length||item.platforms.length!==new Set(item.platforms).size||
-     !item.platforms.every(p=>['Windows','Linux'].includes(p)))return null
+     !item.platforms.every(p=>['Windows','Linux','Android','iOS'].includes(p)))return null
+  if('versions' in item){
+    const v=item.versions
+    if(!v||typeof v!=='object'||Array.isArray(v)||!Object.keys(v).length||
+      !Object.entries(v).every(([os,tag])=>item.platforms.includes(os)&&validTag(tag)))return null
+  }
   return item.repository.toLowerCase().replace('/','+')+'.json'
 }
 if(typeof module!=='undefined')module.exports=extensionFile

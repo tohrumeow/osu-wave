@@ -32,11 +32,19 @@ final class Appearance {
     private int group,page;
     private volatile int generation;
     private int revision;
-    private boolean active;
+    private boolean active,waitForStage;
     Appearance(Home h,View v){
         home=h;root=v;
         prefs=h.getSharedPreferences("wave",0);
         wallpaper=new File(h.getFilesDir(),"wallpaper.jpg");
+        // The welcome screen replaces the library on new profiles. Decode the
+        // opaque phone background on the library's first visible layout only.
+        root.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->{
+            if(waitForStage&&active&&view.getVisibility()==View.VISIBLE&&r>l&&b>t){
+                waitForStage=false;
+                view.setBackground(home.design.desktopStage());
+            }
+        });
     }
     private GradientDrawable swatch(int i){
         return new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors[i]);
@@ -77,6 +85,7 @@ final class Appearance {
     Dialog editor;
     boolean loaded(){return root.getBackground() instanceof Crop;}
     private void draw(Bitmap bitmap){
+        waitForStage=false;
         Crop crop=new Crop(bitmap);
         crop.read(prefs,home.getResources().getConfiguration().orientation==2);
         root.setBackground(crop);
@@ -132,11 +141,23 @@ final class Appearance {
             v.setPadding(i.getSystemWindowInsetLeft(),0,i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
         });
         editor.setOnDismissListener(d->editor=null);
-        editor.setContentView(stage);editor.show();
+        WaveUI.edge(editor.getWindow());editor.setContentView(stage);editor.show();
+    }
+    Drawable pageBackground(){
+        int n=prefs.getInt("background",0);
+        Drawable base;
+        if(n==-1&&root.getBackground() instanceof Crop){
+            Crop copy=new Crop(((Crop)root.getBackground()).image);
+            copy.read(prefs,home.getResources().getConfiguration().orientation==2);
+            base=copy;
+        }else base=swatch(n>0&&n<colors.length?n:0);
+        return Graphite.paper(home,new LayerDrawable(new Drawable[]{base,new ColorDrawable(0x9509090c)}));
     }
     void resume(){
         active=true;
         int n=prefs.getInt("background",0),id=++revision;
+        waitForStage=home.tablet==null&&home.design.desktop()&&!root.isLaidOut();
+        if(waitForStage)return;
         if(home.tablet==null&&(home.design.desktop()||home.design.vinyl()||n==0))
             root.setBackground(home.design.desktop()?home.design.desktopStage():home.design.hero(home.design.vinyl(),home.design.variant()));
         else root.setBackground(home.design.desktop()||home.design.vinyl()||n==0?home.design.surface():swatch(n>=0&&n<colors.length?n:0));
@@ -312,7 +333,7 @@ final class Appearance {
                     }
                     group=page=0;
                     TextView picker=home.button(titles[0]+"  ▾",()->{});
-                    picker.setOnClickListener(v->new AlertDialog.Builder(home).setTitle(t(R.string.gallery))
+                    picker.setOnClickListener(v->new WaveDialog.Builder(home).setTitle(t(R.string.gallery))
                         .setItems(titles,(d,i)->{group=i;page=0;picker.setText(titles[i]+"  ▾");fill();}).show());
                     body.addView(picker,-1,-2);
                     grid=line(home,true);
@@ -393,10 +414,41 @@ final class Appearance {
     void show(){
         if(dialog!=null)return;
         dialog=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
-        LinearLayout body=line(home,true);
-        int pad=dp(home,18);
-        body.setPadding(pad,0,pad,pad);
-        body.addView(WaveUI.header(home,dialog,t(R.string.design)),-1,-2);
+        boolean wide=home.getResources().getConfiguration().screenWidthDp>=760;
+        LinearLayout page=line(home,true),columns=line(home,!wide),left=line(home,true),right=line(home,true);
+        LinearLayout body=left;
+        int pad=dp(home,wide?24:18);
+        page.setPadding(pad,0,pad,pad);
+        columns.setGravity(Gravity.TOP);left.setGravity(Gravity.TOP);right.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams leftSize=wide?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+        leftSize.rightMargin=wide?pad:0;
+        columns.addView(left,leftSize);columns.addView(right,wide?new LinearLayout.LayoutParams(0,-2,1.14f):new LinearLayout.LayoutParams(-1,-2));
+        page.addView(WaveUI.header(home,dialog,t(R.string.design)),-1,-2);
+        page.addView(columns,-1,-2);
+        body.addView(home.button(TrackOptions.lang("Community","Сообщество"),()->Community.show(home)),-1,-2);
+        body.addView(home.button(TrackOptions.lang("Seek marker","Маркер перемотки"),()->SeekArt.show(home)),-1,-2);
+        Season.settings(home,body,prefs);
+        body.addView(text(home,TrackOptions.lang("Live visualizer","Визуализатор"),15,WHITE),-1,-2);
+        String[][] spectra={{"Bars","Wave"},{TrackOptions.lang("Left","Слева"),TrackOptions.lang("Center","Центр"),TrackOptions.lang("Right","Справа")}};
+        for(int j=0;j<2;j++){
+            final int group=j;
+            LinearLayout options=line(home,false);
+            int saved=j==0?(prefs.getBoolean("liveContour",false)?1:0):prefs.getInt("waveOrigin",0);
+            for(int i=0;i<spectra[j].length;i++){
+                final int index=i;
+                TextView pick=home.button(spectra[j][i],()->{
+                    if(group==0)prefs.edit().putBoolean("liveContour",index==1).apply();
+                    else prefs.edit().putInt("waveOrigin",index).apply();
+                    for(Spectrum view:((Library)home.getApplication()).spectra)view.appearance();
+                    if(home.tablet!=null)home.tablet.spectrumChanged();
+                    for(int k=0;k<options.getChildCount();k++)WaveUI.select((TextView)options.getChildAt(k),k==index,10);
+                });
+                WaveUI.select(pick,i==saved,10);
+                options.addView(pick,new LinearLayout.LayoutParams(0,dp(home,44),1));
+            }
+            body.addView(options,-1,-2);
+        }
+        LinearLayout settings=right;
         int n=prefs.getInt("background",0);
         LinearLayout styles=line(home,false);
         for(String name:new String[]{"Desktop","Classic","Vinyl"}){
@@ -408,7 +460,8 @@ final class Appearance {
             tile.setPadding(0,0,0,0);tile.setClipToOutline(true);
             GradientDrawable border=bg(home,0xff1d1d23,18);
             border.setStroke(dp(home,selected?2:1),selected?WHITE:0x26ffffff);tile.setBackground(border);
-            int width=Math.min(644,home.getResources().getConfiguration().screenWidthDp-36)/3-8;
+            int available=home.getResources().getConfiguration().screenWidthDp;
+            int width=(wide?(int)((available-72)*1.14f/2.14f):available-36)/3-8;
             tile.addView(new Sample(name,Math.max(66,width)),-1,dp(home,Math.max(98,Math.round(width*1.36f))));
             TextView choice=home.button((selected?"✓  ":"")+name,null);WaveUI.select(choice,selected,10);
             choice.setPadding(0,0,0,0);choice.setSingleLine(true);choice.setTextSize(13);
@@ -427,8 +480,8 @@ final class Appearance {
             });
             LinearLayout.LayoutParams lp=stretch();lp.setMargins(dp(home,4),dp(home,12),dp(home,4),dp(home,20));styles.addView(tile,lp);
         }
-        body.addView(styles,-1,-2);
-        body.addView(text(home,t(R.string.cover_mode),15,WHITE),-1,-2);
+        settings.addView(styles,-1,-2);
+        settings.addView(text(home,t(R.string.cover_mode),15,WHITE),-1,-2);
         LinearLayout shapes=line(home,false);
         for(int i=0;i<2;i++){
             boolean original=i==1;
@@ -441,8 +494,8 @@ final class Appearance {
             WaveUI.select(choice,original==WaveUI.originalCover(home),10);
             shapes.addView(choice,stretch());
         }
-        body.addView(shapes,-1,dp(home,50));
-        CheckBox automatic=new CheckBox(home);
+        settings.addView(shapes,-1,dp(home,50));
+        Switch automatic=Solid.toggle(home,"");
         automatic.setText(t(R.string.bg_auto));automatic.setTextColor(WHITE);
         automatic.setChecked(prefs.getBoolean("autoBG",true));
         TextView fetch=home.button(t(R.string.bg_fetch),()->{
@@ -456,7 +509,7 @@ final class Appearance {
             WaveConnect pc=((Library)home.getApplication()).connectedPC;
             if(pc!=null)pc.refreshBackground();
         });
-        body.addView(automatic,-1,-2);body.addView(fetch,-1,-2);
+        settings.addView(automatic,-1,-2);settings.addView(fetch,-1,-2);
         if(home.design.vinyl()){
             LinearLayout variants=line(home,false);
             String[] labels={"Vinyl","Outline","Soft"};
@@ -469,14 +522,14 @@ final class Appearance {
                 WaveUI.select(choice,prefs.getInt("introStyle",0)==index,9);
                 choice.setTag("variant-"+index);variants.addView(choice,stretch());
             }
-            body.addView(variants,-1,-2);
+            settings.addView(variants,-1,-2);
         }
         TextView pick=home.button(t(R.string.own_wallpaper),()->{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
             try{home.startActivityForResult(intent,75);}catch(ActivityNotFoundException e){home.toast(t(R.string.no_picker));}
         });
         pick.setTag("customWallpaper");WaveUI.select(pick,false,12);
-        body.addView(pick,-1,dp(home,48));
+        settings.addView(pick,-1,dp(home,48));
         if(!home.design.vinyl()&&!home.design.desktop()){
         for(int row=0;row<2;row++){
             LinearLayout pair=line(home,false);
@@ -495,21 +548,21 @@ final class Appearance {
                 LinearLayout.LayoutParams lp=stretch();lp.setMargins(4,5,4,5);
                 pair.addView(b,lp);
             }
-            body.addView(pair,-1,-2);
+            settings.addView(pair,-1,-2);
         }
         if(n==-1&&root.getBackground() instanceof Crop)
-            body.addView(home.button(t(R.string.adjust),()->{dialog.dismiss();adjust();}),-1,-2);
+            settings.addView(home.button(t(R.string.adjust),()->{dialog.dismiss();adjust();}),-1,-2);
         TextView open=home.button(t(R.string.gallery)+"  ›",()->{});
-        open.setOnClickListener(v->{v.setVisibility(View.GONE);gallery(body);});
-        body.addView(open,-1,-2);
+        open.setOnClickListener(v->{v.setVisibility(View.GONE);gallery(settings);});
+        settings.addView(open,-1,-2);
         status=text(home,(n==-1?prefs.getString("artCredit","")+"\n":"")+t(R.string.art_intro),14,0xffd5cbd6);
         status.setSingleLine(false);
         status.setPadding(0,pad/2,0,pad/2);
-        body.addView(status,-1,-2);
+        settings.addView(status,-1,-2);
         }
         ScrollView scroll=new ScrollView(home);scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(body);
-        WaveUI.insets(home,scroll,680,0);scroll.setBackground(home.design.surface());
+        scroll.addView(page);
+        WaveUI.insets(home,scroll,home.getResources().getDisplayMetrics().widthPixels,0);scroll.setBackground(home.design.surface());
         dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->{++generation;dialog=null;groups=null;grid=null;status=prev=next=null;});
         dialog.show();

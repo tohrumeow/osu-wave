@@ -1,4 +1,6 @@
 const shapes={
+  widgets:'M3 3H11V12H3ZM15 3H21V8H15ZM3 16H11V21H3ZM15 12H21V21H15Z',
+  news:'M5 5H21V18Q21 21 18 21H5Q2 21 2 18V10H5M5 5V18Q5 21 8 21M9 10H17M9 14H17M9 17H14',
   tiktok:'M13.5 2.5H17C17.3 5.3 19 7.1 21.5 7.5V11A9 9 0 0 1 17 9.5V15.2A6.7 6.7 0 1 1 10.1 8.5V12A3.2 3.2 0 1 0 13.5 15.2Z',
   qr:'M3 3H9V9H3ZM15 3H21V9H15ZM3 15H9V21H3ZM15 15H17V17H15ZM21 15V18M15 21H18M21 21H21.1',
   exportPhone:'M12 15V2M7 7L12 2L17 7M5 11H3V21H21V11H19',
@@ -35,7 +37,8 @@ const shapes={
   site:'M13 4H20V11M20 4L10 14M10 5H4V20H19V14',
   wait:'M21 12A9 9 0 1 1 12 3',
   bar:'M7 6.5H17A5.5 5.5 0 0 1 17 17.5H7A5.5 5.5 0 0 1 7 6.5ZM8.5 12A1.5 1.5 0 1 1 5.5 12A1.5 1.5 0 1 1 8.5 12M13 10.5V13.5M16.5 10.5V13.5',
-  nc:'M15 3A9 9 0 1 0 21 15A8 8 0 0 1 15 3ZM19 4V9M16.5 6.5H21.5',
+  nc:'M13 3a9 9 0 1 0 8 12A8 8 0 0 1 13 3ZM19 2l.85 2.15L22 5l-2.15.85L19 8l-.85-2.15L16 5l2.15-.85Z',
+  dc:'M3 16h18M7 20h10M6 16a6 6 0 0 1 12 0M12 3v3M4 6l2 2M20 6l-2 2M2 11l1.5.5M22 11l-1.5.5',
   sliders:'M3 7H7M12 7H21M3 17H13M18 17H21M12 7A2.5 2.5 0 1 1 7 7A2.5 2.5 0 1 1 12 7M18 17A2.5 2.5 0 1 1 13 17A2.5 2.5 0 1 1 18 17',
   play:'M6 4.2Q6 2.4 7.7 3.3L21 11Q22.7 12 21 13L7.7 20.7Q6 21.6 6 19.8Z',
   pause:'M5 4Q5 3 6 3H9Q10 3 10 4V20Q10 21 9 21H6Q5 21 5 20ZM14 4Q14 3 15 3H18Q19 3 19 4V20Q19 21 18 21H15Q14 21 14 20Z',
@@ -50,6 +53,7 @@ const shapes={
   close:'M6 6L18 18M6 18L18 6',
   mini:'M2 6Q2 4 4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18ZM12 11H18V16H12Z',
   min:'M5 12H19',down:'M5 8L12 15L19 8M5 19H19',
+  copy:'M15 5V4Q15 2 13 2H5Q3 2 3 4V14Q3 16 5 16H6M9 10Q9 8 11 8H19Q21 8 21 10V20Q21 22 19 22H11Q9 22 9 20Z',
   list:'M4 6H20M4 12H20M4 18H20',search:'M18 10A7.5 7.5 0 1 1 3 10A7.5 7.5 0 1 1 18 10M16 16L21 21',
   link:'M9 15L15 9M9 8L13 4A5 5 0 0 1 20 11L16 15M15 16L11 20A5 5 0 0 1 4 13L8 9',
   refresh:'M21 10A9 9 0 1 0 20 16M21 4V10H15',
@@ -68,6 +72,15 @@ function icon(name){
   return '<svg aria-hidden="true" viewBox="0 0 24 24" data-shape="'+name+'"><path d="'+shapes[name==='prev'?'next':name]+'"/></svg>'
 }
 document.querySelectorAll('[data-icon]').forEach(el=>{
-  el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon))
+  if(globalThis.player?.platform==='linux'){
+    const name=el.dataset.icon,ns='http://www.w3.org/2000/svg'
+    const svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path')
+    svg.setAttribute('aria-hidden','true')
+    svg.setAttribute('viewBox','0 0 24 24')
+    svg.setAttribute('data-shape',name)
+    path.setAttribute('d',shapes[name==='prev'?'next':name])
+    svg.append(path)
+    el.prepend(svg)
+  }else el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon))
   if(el.title && !el.textContent.trim())el.setAttribute('aria-label',el.title)
 })

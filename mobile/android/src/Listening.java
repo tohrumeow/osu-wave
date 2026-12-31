@@ -62,7 +62,7 @@ final class Listening implements Runnable {
         Dialog page=design.page;
         design.paragraph(body,t(discord?R.string.discord_pc:R.string.fm_info));
         if(discord){
-            Switch toggle=new Switch(h);toggle.setText("Discord Rich Presence");toggle.setTextColor(WHITE);
+            Switch toggle=Solid.toggle(h,"");toggle.setText("Discord Rich Presence");toggle.setTextColor(WHITE);
             toggle.setChecked(prefs.getBoolean("discord",false));
             toggle.setOnCheckedChangeListener((b,on)->{
                 prefs.edit().putBoolean("discord",on).apply();

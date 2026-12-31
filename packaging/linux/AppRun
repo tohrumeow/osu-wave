@@ -1,0 +1,17 @@
+#!/bin/sh
+# The display backend is selected before Electron loads main.cjs.
+profile="${XDG_CONFIG_HOME:-$HOME/.config}/@WAVE_PROFILE@"
+unset OSUWAVE_EXPLICIT_OZONE
+for arg do
+    case "$arg" in
+        --user-data-dir=*) profile=${arg#*=} ;;
+        --ozone-platform=*) export OSUWAVE_EXPLICIT_OZONE=1 ;;
+        --) break ;;
+    esac
+done
+if [ -z "$OSUWAVE_EXPLICIT_OZONE" ] && [ -n "$DISPLAY" ] &&
+   { [ -n "$WAYLAND_DISPLAY" ] || [ "$XDG_SESSION_TYPE" = wayland ]; } &&
+   [ -f "$profile/xwayland-mini" ]; then
+    set -- --ozone-platform=x11 "$@"
+fi
+exec "$(dirname "$0")/osu-wave" "$@"

@@ -21,7 +21,8 @@ function testLoopback(track,second){
     close(){this.readyState=3}
   }
   const code=waveRoom.newCode()
-  let host
+  let host,queueOpen=true
+  window.disableQueue=()=>{queueOpen=false;host.pulse()}
   const start=performance.now()
   window.steps=[]
   host=createRoomLink({host:true,profile:{id:45,username:'DesktopTest'},code,
@@ -30,6 +31,7 @@ function testLoopback(track,second){
       if(state==='waiting')mobileRoom.begin({id:9,username:'PhoneTest'},waveRoom.displayCode(code))
       if(state==='request'&&member&&member.username==='PhoneTest')host.accept()
     },
+    canQueue:()=>queueOpen,onQueue:(set,map)=>{window.queued=[set,map];return 'added'},
     canSkip:()=>true,onSkip:delta=>window.steps.push(delta),
     onPick:(set,map)=>{
       window.chosen=[set,map]

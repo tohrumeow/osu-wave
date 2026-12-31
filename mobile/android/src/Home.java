@@ -21,17 +21,35 @@ public final class Home extends Activity {
     private static final int FULL=-1, WRAP=-2;
     private Library app;
     WaveConnect connect;
+    private TextView tabletConnection;
     Appearance appearance;
     Room room;
     private LinearLayout top;
     MobileDesign design;
+    LocalMix mix;
     private FrameLayout frame;
+    void season(){if(frame!=null)Season.apply(this,frame);}
     private TextView pairing;
     private ImageView profile;
     private TextView profileName;
     private boolean accountLogin;
     private Track pendingSong;
-    private String pendingBackground;
+    private String pendingBackground,pendingPoster;
+    EditText lyricsTarget;
+    void importLyrics(EditText target){
+        lyricsTarget=target;
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),78);}
+        catch(ActivityNotFoundException e){lyricsTarget=null;toast(t(R.string.no_picker));}
+    }
+    void savePoster(java.io.File file){
+        if(file==null){toast(t(R.string.bg_error));return;}
+        if(pendingPoster!=null){file.delete();return;}
+        pendingPoster=file.getName();
+        Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("image/png").putExtra(Intent.EXTRA_TITLE,"osu!wave Wrapped 2026.png");
+        try{startActivityForResult(create,77);}
+        catch(ActivityNotFoundException e){pendingPoster=null;file.delete();toast(t(R.string.no_picker));}
+    }
     java.io.File backgroundFor(Track song){
         if(song==null||song.remote)return null;
         return Library.background(getDir("music",0),song.file);
@@ -70,8 +88,10 @@ public final class Home extends Activity {
         librarySpinner.setVisibility(active?View.VISIBLE:View.GONE);
         boolean savingList=!active&&pcOnly&&app.connectedPC!=null&&!snapshotStep.isEmpty();
         catalogStatus.setVisibility(active||savingList?View.VISIBLE:View.GONE);
-        catalogStatus.setText(savingList?snapshotStep:receiving?t(R.string.pc_reading)+(catalogStep.isEmpty()?"…":" · "+catalogStep):
-            openingSaved&&app.connectedPC==null?t(R.string.pc_saved):app.progress.isEmpty()?t(R.string.reading):app.progress);
+        if(!active&&!savingList)return;
+        String next=savingList?snapshotStep:receiving?t(R.string.pc_reading)+(catalogStep.isEmpty()?"…":" · "+catalogStep):
+            openingSaved&&app.connectedPC==null?t(R.string.pc_saved):app.progress.isEmpty()?t(R.string.reading):app.progress;
+        if(!next.contentEquals(catalogStatus.getText()))catalogStatus.setText(next);
     }
     void catalogLoading(boolean value){
         receiving=value;catalogStep="";
@@ -81,6 +101,10 @@ public final class Home extends Activity {
         modeStrip=line(this,false);
         modeStrip.setGravity(Gravity.TOP);
         modeStrip.setPadding(0,dp(this,4),0,0);
+        modeStrip.setVisibility(View.GONE);
+        content.addView(modeStrip,FULL,WRAP);
+    }
+    private void fillModes(){
         int[] bits={0,1,8,4,2};
         String[] names={t(R.string.all_tab),"osu!","osu!mania","osu!catch","osu!taiko"};
         for(int i=0;i<bits.length;i++){
@@ -92,28 +116,37 @@ public final class Home extends Activity {
             if(i>0)lp.leftMargin=dp(this,5);lp.bottomMargin=dp(this,6);
             modeStrip.addView(icon,lp);
         }
-        modeStrip.setVisibility(View.GONE);
-        content.addView(modeStrip,FULL,WRAP);
     }
+    private int drawnMode=-1,modeTint,lastTab=-1,lastTabMode=-1,lastTabTint;
+    private boolean lastModesOpen;
     private void showModes(){
-        modeStrip.setVisibility(modesOpen&&app.selected<=0?View.VISIBLE:View.GONE);
+        boolean open=modesOpen&&app.selected<=0;
+        modeStrip.setVisibility(open?View.VISIBLE:View.GONE);
+        if(!open)return;
+        if(modeStrip.getChildCount()==0)fillModes();
+        int tint=design.muted();
+        if(drawnMode==mode&&modeTint==tint)return;
+        drawnMode=mode;modeTint=tint;
         for(int i=0;i<modeStrip.getChildCount();i++){
             ImageButton button=(ImageButton)modeStrip.getChildAt(i);
             int bit=(Integer)button.getTag();
             boolean on=mode==bit;
             button.setSelected(on);
-            WaveUI.rounded(button,WaveUI.choice(this,on,10));
+            WaveUI.rounded(button,wide?WaveUI.choice(this,on,10):Graphite.legacy(this,on));
             button.setImageDrawable(new ModeIcon(bit,on?WHITE:design.muted(),dp(this,23)));
         }
     }
     private int order;
     private PlaylistGrid gallery;
     private long artworkId;
+    private PlaylistEditor editor;
     private LinearLayout navigation;
+    private Boolean lastDock;
+    private int navTab=-1,navTint;
     private boolean wide;
     TabletPlayer tablet;
     private void sortSongs(){
-        WaveUI.options(this,t(R.string.wave_order),Arrays.asList(t(R.string.wave_all),"A → Z","Z → A",t(R.string.cloud_top)),i->{order=i;filter();},0,order,
+        GraphiteMenu.show(this,heading,t(R.string.wave_order),Arrays.asList(t(R.string.wave_all),"A → Z","Z → A",t(R.string.cloud_top)),i->{order=i;filter();},0,order,
             new int[]{R.drawable.glyph_library,R.drawable.glyph_sort,R.drawable.glyph_sort,R.drawable.glyph_bars});
     }
     @Override public void onBackPressed(){
@@ -181,6 +214,7 @@ public final class Home extends Activity {
                 openingSaved=false;loadingState();
                 if(app.connectedPC!=null||!paired)return;
                 savedPC=result;
+                if(result!=null)app.reconcilePC(result.index.tracks.values());
                 refresh();
             });
         },"saved-pc-library").start();
@@ -197,10 +231,10 @@ public final class Home extends Activity {
         int pad=dp(this,20);
         notice.setPadding(pad,pad,pad,0);
         notice.setText(t(R.string.download_notice));
-        AlertDialog chooser=new AlertDialog.Builder(this).setCustomTitle(notice)
+        WaveDialog chooser=new WaveDialog.Builder(this).setCustomTitle(notice)
             .setMultiChoiceItems(new String[]{"hinai · mirror.hinamizawa.ai","Mino · catboy.best"},checked,(d,i,value)->{
                 checked[i]=value;
-                if(proceed!=null)((AlertDialog)d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(checked[0]||checked[1]);
+                if(proceed!=null)((WaveDialog)d).getButton(WaveDialog.BUTTON_POSITIVE).setEnabled(checked[0]||checked[1]);
             })
             .setNegativeButton(t(R.string.cancel),null)
             .setPositiveButton(t(R.string.done),(d,i)->{
@@ -208,18 +242,20 @@ public final class Home extends Activity {
                 getSharedPreferences("wave",0).edit().putInt("downloadMirrors",selected).apply();
                 if(proceed!=null&&selected!=0)proceed.run();
             }).show();
-        if(proceed!=null)chooser.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(mask!=0);
+        if(proceed!=null)chooser.getButton(WaveDialog.BUTTON_POSITIVE).setEnabled(mask!=0);
     }
     private Set<String> cachedAudio=Collections.emptySet();
     private int cacheScan;
     void updateCache(){
         int request=++cacheScan;
         java.io.File dir=Player.musicCache(this);
+        Set<String> previous=cachedAudio;
         new Thread(()->{
-            SongStream.cleanup(dir);
-            String[] names=dir.list();
+            String[] names=SongStream.entries(dir);
+            if((names==null||names.length==0)&&previous.isEmpty())return;
             Set<String> keys=new HashSet<>();
-            if(names!=null)for(String name:names)if(name.matches("[a-f0-9]{64}"))keys.add(name);
+            if(names!=null)for(String name:names)if(SongStream.cacheKey(name))keys.add(name);
+            if(previous.equals(keys))return;
             runOnUiThread(()->{
                 if(request!=cacheScan||isDestroyed())return;
                 cachedAudio=keys;
@@ -261,7 +297,8 @@ public final class Home extends Activity {
         return existing==null||existing.remote&&(!play||cacheOnly&&cached(row));
     }
     private void download(Track row){download(row,false);}
-    private void download(Track row,boolean playAfter){
+    private void download(Track row,boolean playAfter){download(row,playAfter,shown);}
+    private void download(Track row,boolean playAfter,List<Track> selection){
         RestorePC.Song song=downloadable(row);
         if(song==null||!canFetch(row,playAfter)){refresh();return;}
         if(app.busy&&!playAfter){toast(t(R.string.loading));return;}
@@ -274,8 +311,8 @@ public final class Home extends Activity {
                     stream.remote=true;stream.mirrorOnline=app.allowedMirrors()!=0;
                     stream.add(song.set,song.map);
                     stream.mirrorHash=song.hash;stream.mirrorSet=song.set;stream.mirrorMap=song.map;stream.mirrorSize=song.bytes;
-                    int at=shown.indexOf(row);
-                    if(at>=0)playTracks(shown,at,stream);
+                    int at=selection.indexOf(row);
+                    if(at>=0)playTracks(selection,at,stream);
                     return;
                 }
                 app.restoreSongs(source.ticket,Collections.singletonList(song),app.selected);
@@ -359,7 +396,9 @@ public final class Home extends Activity {
         return heavy?bold:regular;
     }
     static TextView text(Context c,String label,int size,int color) {
-        TextView t = new TextView(c);
+        return styleText(new TextView(c),c,label,size,color);
+    }
+    static TextView styleText(TextView t,Context c,String label,int size,int color){
         t.setTypeface(face(c,false));t.setText(label);t.setIncludeFontPadding(false);t.setLetterSpacing(-.25f/size);
         t.setSingleLine();
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -373,8 +412,18 @@ public final class Home extends Activity {
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(this,48));
         t.setTypeface(face(this,true));
-        if(action!=null)t.setOnClickListener(v -> action.run());
+        WaveUI.select(t,false,WaveUI.RADIUS);
+        if(action!=null)t.setOnClickListener(v -> GraphiteMenu.click(v,action));
         return t;
+    }
+    private void discord(LinearLayout row){
+        ImageButton invite=WaveUI.icon(this,R.drawable.glyph_discord,wide?23:21,0xffc3becb,"Discord · osu!wave",()->{
+            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://discord.gg/FAJURHXqvY")));}
+            catch(ActivityNotFoundException e){toast(t(R.string.no_browser));}
+        });
+        // The graphite outline is intentional here even on the compact library.
+        Graphite.tool(invite);invite.setTag("discordInvite");invite.setTooltipText("Discord · osu!wave");
+        row.addView(invite,dp(this,44),dp(this,44));
     }
     private void socialButton(LinearLayout header,int icon,String label,String url){
         ImageButton button=WaveUI.icon(this,icon,wide?24:21,0xffc3becb,label,()->{
@@ -390,9 +439,8 @@ public final class Home extends Activity {
         item.setCompoundDrawables(WaveUI.glyph(this,icon,18,outlined?PINK:0xffc0bfc4),null,null,null);
         item.setCompoundDrawablePadding(dp(this,7));item.setPadding(dp(this,11),0,dp(this,11),0);
         item.setMaxWidth(dp(this,143));
-        if(outlined){
-            WaveUI.rounded(item,WaveUI.choice(this,false,8));
-        }
+        WaveUI.unboxed(item);
+        item.setMinHeight(dp(this,36));
         return item;
     }
     static LinearLayout.LayoutParams stretch() { return new LinearLayout.LayoutParams(0,WRAP,1); }
@@ -412,15 +460,16 @@ public final class Home extends Activity {
     }
 
     @Override public void onCreate(Bundle saved) {
-        super.onCreate(saved);Words.init(this);WaveUI.edge(getWindow());
+        super.onCreate(saved);WaveUI.edge(getWindow()); // Library owns initial locale and configuration changes.
         app = (Library)getApplication();
+        pendingPoster=saved==null?null:saved.getString("pendingPoster");
         pendingBackground=saved==null?null:saved.getString("pendingBackground");
         returnFromSite=saved!=null&&saved.getBoolean("returnFromSite");
         requesting = saved != null && saved.getBoolean("request");
         android.content.res.Configuration config=getResources().getConfiguration();
         wide=config.screenWidthDp>=760&&config.screenHeightDp>=510;
         boolean large=wide;
-        int rail=Math.min(672,config.screenWidthDp*52/100);
+        int rail=config.screenWidthDp*52/100;
         LinearLayout root=line(this,true);
         LinearLayout controls=root,content=wide?line(this,true):root;
         LinearLayout panes=line(this,false);
@@ -434,11 +483,17 @@ public final class Home extends Activity {
         appearance=new Appearance(this,root);
         root.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         // Some system decor themes consume all insets before they reach our view.
-        int sidePadding = wide?0:Math.max(dp(this,21),(getResources().getDisplayMetrics().widthPixels-dp(this,660))/2);
+        int sidePadding = wide?0:dp(this,21);
         root.setPadding(sidePadding,dp(this,12),sidePadding,dp(this,6));
         root.setOnApplyWindowInsetsListener((v,i) -> {
             v.setPadding(sidePadding+i.getSystemWindowInsetLeft(),wide?i.getSystemWindowInsetTop():Math.max(dp(this,8),i.getSystemWindowInsetTop()+dp(this,6)),
-                sidePadding+i.getSystemWindowInsetRight(),Math.max(dp(this,wide?0:6),WaveUI.bottom(this,i)));
+                sidePadding+i.getSystemWindowInsetRight(),wide?0:Math.max(dp(this,6),WaveUI.bottom(this,i)));
+            if(wide&&tablet!=null){
+                // Keep both pane backgrounds and their divider behind the gesture bar.
+                int bottom=WaveUI.bottom(this,i);
+                tablet.setPadding(0,0,0,bottom);
+                content.setPadding(dp(this,23),0,dp(this,23),bottom);
+            }
             return i;
         });
         root.setClipToPadding(false);content.setClipToPadding(false);root.setFocusableInTouchMode(true);
@@ -447,19 +502,9 @@ public final class Home extends Activity {
         roomBanner.setGravity(Gravity.CENTER);
         roomBanner.setOnClickListener(v->openRoom());
         roomBanner.setPadding(dp(this,10),0,dp(this,10),0);
-        roomCaption=button(t(R.string.room),null);
-        roomCaption.setMinHeight(0);
-        roomCaption.setTextSize(13);
-        roomCaption.setSingleLine(true);
-        roomCaption.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        roomCaption.setCompoundDrawablePadding(dp(this,9));
-        roomCaption.setCompoundDrawables(WaveUI.glyph(this,R.drawable.glyph_headphones,17,PINK),null,
-            WaveUI.glyph(this,R.drawable.glyph_right,13,MUTED),null);
-        roomBanner.addView(roomCaption,WRAP,dp(this,40));
         roomBanner.setTag("roomBanner");
-        roomCaption.setBackground(null);roomCaption.setTextColor(WHITE);
-        roomBanner.setBackground(WaveUI.panel(this,wide?0:14));
         roomBanner.setVisibility(View.GONE);
+        if(app.activeRoom!=null)ensureRoomCaption();
         int edge=dp(this,47);
         sleeve=new Sleeve(this,app,edge);
         LinearLayout.LayoutParams sleeveParams=new LinearLayout.LayoutParams(edge*145/100,edge);
@@ -467,7 +512,7 @@ public final class Home extends Activity {
         sleeveParams.setMargins(0,dp(this,8),0,dp(this,8));
 
         LinearLayout header = line(this,false);
-        TextView brand=WaveUI.brand(this);brand.setTag("home-brand");
+        TextView brand=WaveUI.brand(this,!wide);brand.setTag("home-brand");
         if(wide){
             if(config.screenWidthDp>=960){
                 brand.setTextSize(28);
@@ -478,26 +523,6 @@ public final class Home extends Activity {
             header.addView(brand,WRAP,dp(this,46));
         }
         else{
-            // Fit the wordmark to the measured slot after system insets and actions.
-            brand.setSingleLine();
-            brand.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-                int width=r-l;
-                if(width<=0||width==or-ol)return;
-                int disc=dp(this,width>=dp(this,150)?39:width>=dp(this,115)?34:27);
-                android.graphics.drawable.Drawable logo=brand.getCompoundDrawables()[0];
-                logo.setBounds(0,0,disc,disc);
-                brand.setCompoundDrawables(logo,null,null,null);
-                brand.setCompoundDrawablePadding(dp(this,4));
-                int room=width-brand.getCompoundPaddingLeft()-brand.getCompoundPaddingRight()-dp(this,2);
-                android.text.TextPaint paint=new android.text.TextPaint(brand.getPaint());
-                int size=dp(this,28);
-                while(size>dp(this,12)){
-                    paint.setTextSize(size);
-                    if(paint.measureText("osu!wave")<=room)break;
-                    size--;
-                }
-                brand.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size);
-            });
             header.addView(brand,new LinearLayout.LayoutParams(0,dp(this,46),1));
         }
         Object retained=getLastNonConfigurationInstance();
@@ -517,13 +542,16 @@ public final class Home extends Activity {
         socialButton(header,R.drawable.glyph_telegram,"Telegram · @osuwave","https://t.me/osuwave");
         socialButton(header,R.drawable.glyph_tiktok,"TikTok · @osuwaveuwu","https://www.tiktok.com/@osuwaveuwu");
         if(wide){
+            discord(header);
             header.addView(WaveUI.icon(this,R.drawable.glyph_folder,23,MUTED,t(R.string.import_files),this::imports),dp(this,45),dp(this,46));
             TextView pair=headerButton("Connect",R.drawable.glyph_phone,()->connect.open(""),true);
+            tabletConnection=pair;pair.setTag("tabletConnection");
             pair.setTextColor(PINK);header.addView(pair,WRAP,dp(this,36));
             header.addView(new Space(this),stretch());
         }
         profile=new ImageView(this);
         profile.setOnClickListener(v->account());
+        if(wide)Season.shortcuts(this,header);
         if(wide){
             String author=t(R.string.support_author);
             View support;
@@ -542,7 +570,7 @@ public final class Home extends Activity {
         header.addView(listen,listen instanceof TextView?WRAP:dp(this,44),dp(this,44));
         brand.setOnClickListener(v->imports());brand.setContentDescription(t(R.string.intro_import));
         if(wide){
-            profileName=button("",this::account);
+            profileName=button("",this::account);WaveUI.unboxed(profileName);
             profileName.setMaxWidth(dp(this,Math.min(164,config.screenWidthDp/7)));
             profileName.setPadding(dp(this,8),0,dp(this,2),0);
             profileName.setTextColor(WHITE);profileName.setTextSize(13);
@@ -590,9 +618,11 @@ public final class Home extends Activity {
         overlay = button("",this::settings);
         footer.addView(button(t(R.string.from_pc),()->connect.open("")),stretch());
         footer.setPadding(0,wide?0:dp(this,5),0,0);
-        int[] navIcons={R.drawable.glyph_library,R.drawable.glyph_playlists,R.drawable.glyph_pc};
-        for(int i=0;i<navIcons.length;i++){
+        if(wide)footer.addView(button(TrackOptions.lang("Profile","Профиль"),this::account),stretch());
+        int[] navIcons={R.drawable.glyph_library,R.drawable.glyph_playlists,R.drawable.glyph_pc,R.drawable.glyph_user};
+        for(int i=0;i<footer.getChildCount();i++){
             TextView link=(TextView)footer.getChildAt(i);
+            link.setTag("homeTab"+i);WaveUI.unboxed(link);
             android.graphics.drawable.Drawable icon=getDrawable(navIcons[i]).mutate();
             icon.setTint(i==0?PINK:MUTED);link.setTextColor(i==0?PINK:MUTED);icon.setBounds(0,0,dp(this,21),dp(this,21));
             link.setTextSize(11);link.setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);link.setCompoundDrawables(null,icon,null,null);
@@ -600,7 +630,7 @@ public final class Home extends Activity {
             if(wide){
                 link.setMinHeight(dp(this,52));link.setCompoundDrawablePadding(dp(this,5));
                 link.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                if(config.screenWidthDp>=980){
+                if(config.screenWidthDp>=1080){
                     icon.setBounds(0,0,dp(this,16),dp(this,16));link.setCompoundDrawables(icon,null,null,null);
                 }else link.setCompoundDrawables(null,null,null,null);
                 link.setPadding(dp(this,4),0,dp(this,4),0);
@@ -616,15 +646,22 @@ public final class Home extends Activity {
             root.addView(panes,new LinearLayout.LayoutParams(FULL,0,1));
         }
         heading = button("",this::sortSongs);
+        WaveUI.unboxed(heading);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setCompoundDrawables(null,null,WaveUI.glyph(this,R.drawable.glyph_sort,21,MUTED),null);heading.setLetterSpacing(-.04f);heading.setMinHeight(dp(this,33));heading.setTextSize(28);heading.setTextColor(WHITE);
-        LinearLayout.LayoutParams headline=new LinearLayout.LayoutParams(-1,-2);headline.topMargin=dp(this,wide?16:6);LinearLayout libraryBar=line(this,false);
+        LinearLayout.LayoutParams headline=new LinearLayout.LayoutParams(-1,-2);headline.topMargin=dp(this,wide?10:6);LinearLayout libraryBar=line(this,false);
         libraryBar.setGravity(Gravity.CENTER_VERTICAL);
         libraryBar.addView(heading,new LinearLayout.LayoutParams(0,WRAP,1));
+        if(!wide){
+            heading.setAutoSizeTextTypeUniformWithConfiguration(15,28,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+            heading.setCompoundDrawablePadding(dp(this,4));
+            libraryBar.addView(new Space(this),dp(this,4),1);
+            discord(libraryBar);
+        }
         TextView site=mapButton();
         site.setOnClickListener(v->officialMap(0));
         LinearLayout.LayoutParams mapLayout=new LinearLayout.LayoutParams(dp(this,64),dp(this,44));
-        mapLayout.setMarginStart(dp(this,12));
+        mapLayout.setMarginStart(dp(this,wide?12:4));
         libraryBar.addView(site,mapLayout);
         content.addView(libraryBar,headline);
         pairing=text(this,t(R.string.linked_pc),12,0xffbdb9c6);
@@ -670,7 +707,7 @@ public final class Home extends Activity {
             tab.setAutoSizeTextTypeUniformWithConfiguration(9,wide?13:12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             float weight=wide?new float[]{.78f,.82f,1.14f,1.3f,.8f,1.4f}[n]:1;
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(this,wide?40:35),weight);
-            if(band.getChildCount()>0)params.leftMargin=dp(this,4);band.addView(tab,params);
+            if(band.getChildCount()>0)params.leftMargin=dp(this,6);band.addView(tab,params);
         }
         content.addView(tabs,FULL,WRAP);
         buildModes(content);
@@ -685,7 +722,12 @@ public final class Home extends Activity {
         content.addView(loading,FULL,WRAP);
         loadingState();
         summary = line(this,false);
-        count.setOnClickListener(v->{if(app.restoring)app.restoring=false;});
+        count.setOnClickListener(v->{
+            if(app.restoring)app.restoring=false;
+            else if(app.importBatch!=null){app.importBatch.cancelled=true;showProgress();}
+            else if(!app.busy&&!app.importSummary.isEmpty())
+                new WaveDialog.Builder(this).setMessage(app.importSummary).setPositiveButton(t(R.string.done),null).show();
+        });
         summary.addView(count,stretch());
         missingFilter = button("",() -> {
             missingList = missingList == app.selected ? 0 : app.selected;
@@ -708,7 +750,7 @@ public final class Home extends Activity {
         content.addView(start,new LinearLayout.LayoutParams(FULL,0,1));
         songs = new ListView(this);
         songs.setId(android.R.id.list);
-        songs.setDivider(null);songs.setVerticalScrollBarEnabled(false);
+        WaveUI.separate(songs);songs.setVerticalScrollBarEnabled(false);
         songs.setAdapter(rows);
         songs.setEmptyView(start);
         songs.setOnItemClickListener((v,item,pos,id) -> play(pos));
@@ -735,7 +777,9 @@ public final class Home extends Activity {
             songs.setVerticalFadingEdgeEnabled(true);songs.setFadingEdgeLength(dp(this,18));
             songs.setPadding(0,0,0,dp(this,6));
         }
-        frame=new FrameLayout(this);frame.addView(root,-1,-1);setContentView(frame);
+        // Both the welcome and library surfaces fill the window.
+        getWindow().setBackgroundDrawable(null);
+        frame=new FrameLayout(this);frame.addView(root,-1,-1);season();setContentView(frame);
         if(saved==null)handleReturn(getIntent());
         else{
             mode=saved.getInt("mode");modesOpen=saved.getBoolean("modesOpen");
@@ -752,7 +796,22 @@ public final class Home extends Activity {
         super.onNewIntent(intent);
         handleReturn(intent);
     }
+    private void ensureRoomCaption(){
+        if(roomCaption!=null)return;
+        roomCaption=button(t(R.string.room),null);
+        roomCaption.setMinHeight(0);
+        roomCaption.setTextSize(13);
+        roomCaption.setSingleLine(true);
+        roomCaption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        roomCaption.setCompoundDrawablePadding(dp(this,9));
+        roomCaption.setCompoundDrawables(WaveUI.glyph(this,R.drawable.glyph_headphones,17,PINK),null,
+            WaveUI.glyph(this,R.drawable.glyph_right,13,MUTED),null);
+        roomBanner.addView(roomCaption,WRAP,dp(this,40));
+        roomCaption.setBackground(null);roomCaption.setTextColor(WHITE);
+        roomBanner.setBackground(WaveUI.panel(this,wide?0:14));
+    }
     void roomCaption(boolean live,boolean waiting){
+        ensureRoomCaption();
         String label=(live?t(R.string.together):waiting?t(R.string.room):t(R.string.connecting))
             +(live?"   ·   2/2":waiting?"   ·   1/2":"…");
         if(!label.contentEquals(roomCaption.getText()))roomCaption.setText(label);
@@ -791,7 +850,7 @@ public final class Home extends Activity {
             try { files=sharedFiles(intent); }
             catch(RuntimeException invalid){ toast(t(R.string.import_files)); return; }
             if(files.isEmpty()){ toast(t(R.string.import_files)); return; }
-            new AlertDialog.Builder(this).setTitle(t(R.string.import_action)+" · "+files.size())
+            new WaveDialog.Builder(this).setTitle(t(R.string.import_action)+" · "+files.size())
                 .setMessage(t(R.string.import_files))
                 .setNegativeButton(t(R.string.cancel),null)
                 .setPositiveButton(t(R.string.import_action),(dialog,which)->app.importFiles(files,false)).show();
@@ -803,7 +862,10 @@ public final class Home extends Activity {
             setIntent(new Intent(this,Home.class));
         }
         if(intent!=null&&Intent.ACTION_VIEW.equals(intent.getAction())&&BrowserLogin.callback(intent.getData())){
-            app.login.finish(intent.getData());
+            String state=intent.getData().getQueryParameter("state");
+            if(state!=null&&state.startsWith("f5_")){
+                if(room!=null)room.friendCallback(intent.getData());
+            }else app.login.finish(intent.getData());
             setIntent(new Intent(this,Home.class));
         }
     }
@@ -817,10 +879,9 @@ public final class Home extends Activity {
                     catch(ActivityNotFoundException e){toast(t(R.string.no_browser));}
                 }else if(i==1)new ProfileMusic(this,app).open(id);
                 else if(app.activeRoom!=null)toast(t(R.string.leave));
-                else new AlertDialog.Builder(this).setTitle(t(R.string.sign_out)).setMessage(user.optString("username"))
-                    .setNegativeButton(t(R.string.cancel),null).setPositiveButton(t(R.string.sign_out),(d,w)->{
-                        app.login.logout();refreshPairing();refresh();
-                    }).show();
+                else WaveUI.choices(this,user.optString("username"),java.util.Arrays.asList(t(R.string.sign_out),t(R.string.cancel)),n->{
+                    if(n==0){app.login.logout();refreshPairing();refresh();}
+                });
             });
     }
     void loginStatus(String message){
@@ -863,12 +924,12 @@ public final class Home extends Activity {
         overlayLabel();
         if(returnFromSite){
             returnFromSite=false;
-            new AlertDialog.Builder(this).setTitle("osu! · .osz").setMessage(t(R.string.osz_return))
+            new WaveDialog.Builder(this).setTitle("osu! · .osz").setMessage(t(R.string.osz_return))
                 .setNegativeButton(t(R.string.cancel),null)
                 .setPositiveButton(t(R.string.import_action),(d,i)->pickMaps(false)).show();
         }
     }
-    @Override protected void onSaveInstanceState(Bundle b) { b.putString("pendingBackground",pendingBackground);b.putBoolean("request",requesting);b.putBoolean("returnFromSite",returnFromSite);
+    @Override protected void onSaveInstanceState(Bundle b) { b.putString("pendingPoster",pendingPoster);b.putString("pendingBackground",pendingBackground);b.putBoolean("request",requesting);b.putBoolean("returnFromSite",returnFromSite);
         b.putInt("mode",mode);b.putBoolean("modesOpen",modesOpen);
         b.putBoolean("cacheOnly",cacheOnly);b.putBoolean("pcOnly",pcOnly);b.putString("query",search.getText().toString());b.putBoolean("frequent",frequent);b.putBoolean("downloaded",downloaded);b.putInt("order",order);
         b.putLong("artwork",artworkId);b.putBoolean("gallery",gallery!=null&&gallery.isShowing());
@@ -901,6 +962,7 @@ public final class Home extends Activity {
         super.onDestroy();
     }
     @Override protected void onStop() {
+        if(mix!=null)mix.close();
 
         accountRequest++;clock.removeCallbacks(checkAccount);
         if(connect!=null)connect.visible(false);
@@ -924,7 +986,7 @@ public final class Home extends Activity {
         if (Settings.canDrawOverlays(this)) {
             prefs.edit().putBoolean("overlay",!prefs.getBoolean("overlay",false)).apply();
             overlayLabel();
-        } else new AlertDialog.Builder(this).setTitle(t(R.string.overlay_title))
+        } else new WaveDialog.Builder(this).setTitle(t(R.string.overlay_title))
             .setMessage(t(R.string.overlay_help))
             .setNegativeButton(t(R.string.cancel),null).setPositiveButton(t(R.string.open_settings),(d,i) -> {
                 try {
@@ -950,7 +1012,8 @@ public final class Home extends Activity {
         strip.setBackground(WaveUI.panel(this,17));
         strip.setPadding(dp(this,10),0,dp(this,9),0);
         ImageView thumb=sleeve.miniImage();
-        strip.addView(thumb,dp(this,47),dp(this,47));
+        int side=dp(this,tablet==null?47:54);
+        strip.addView(thumb,side,side);strip.setMinimumHeight(dp(this,tablet==null?68:76));
         Runnable refresh=()->{
             Player p=app.player;
             boolean show=p!=null&&p.track!=null&&!new Capsule(this).hidden;
@@ -969,22 +1032,27 @@ public final class Home extends Activity {
         });
         return strip;
     }
-    void now() {
+    void now() { now(true); }
+    private void now(boolean refreshRows) {
         if(app.home!=this||!app.visible)return;
-        top.removeAllViews();
-        rows.notifyDataSetChanged();
+        if(top.getChildCount()>0)top.removeAllViews();
+        if(refreshRows)rows.notifyDataSetChanged();
         Player p = app.player;
-        Capsule style = new Capsule(this);
+        if(app.activeRoom!=null)ensureRoomCaption();
         roomBanner.setVisibility(app.activeRoom!=null?View.VISIBLE:View.GONE);
         if(!wide){
             boolean wall=design.wallpaper();
-            android.graphics.drawable.GradientDrawable dock=bg(this,wall?0xe51b1922:0x10000000,17);
-            dock.setStroke(dp(this,1),wall?0x29ffffff:0x12ffffff);
-            navigation.setBackground(dock);
+            if(lastDock==null||lastDock!=wall){
+                lastDock=wall;
+                android.graphics.drawable.GradientDrawable dock=bg(this,wall?0x861b1922:0x16000000,17);
+                dock.setStroke(dp(this,1),wall?0x29ffffff:0x12ffffff);
+                navigation.setBackground(dock);
+            }
         }
         sleeve.update(p);
-        boolean show=p!=null&&p.track!=null&&!style.hidden;
-        if(tablet!=null){tablet.sync();if(syncMini!=null)syncMini.run();return;}
+        if(syncMini!=null)syncMini.run();
+        if(tablet!=null){tablet.sync();return;}
+        boolean show=p!=null&&p.track!=null&&!new Capsule(this).hidden;
         View strip=(View)sleeve.getParent();
         strip.setVisibility(show?View.VISIBLE:View.GONE);
         strip.setPadding(dp(this,10),0,dp(this,9),0);
@@ -992,7 +1060,7 @@ public final class Home extends Activity {
         LinearLayout row=miniRow(p);
         top.addView(row,FULL,WRAP);
         row.setVisibility(sleeve.dialog==null?View.VISIBLE:View.INVISIBLE);
-        top.setOnClickListener(v->{if(p.inRoom())openRoom();else sleeve.expand();});
+        top.setOnClickListener(v->sleeve.expand());
     }
     private LinearLayout miniRow(Player p){
         LinearLayout row=line(this,false);
@@ -1016,15 +1084,22 @@ public final class Home extends Activity {
         return row;
     }
     void refresh() {
+        if(gallery!=null)gallery.syncLists();
         if(!app.busy&&!app.importedAudio.isEmpty()&&app.home==this&&!isFinishing()){app.importedAudio.clear();updateCache();}
-        for(int i=0;i<navigation.getChildCount();i++){
-            TextView link=(TextView)navigation.getChildAt(i);
-            boolean on=i==(app.selected>0?1:0);
-            link.setSelected(on);link.setTextColor(on?PINK:MUTED);
-            for(android.graphics.drawable.Drawable icon:link.getCompoundDrawables())if(icon!=null)icon.setTint(on?PINK:MUTED);
-            if(wide)WaveUI.tab(this,link,on,true);
+        int currentTab=app.selected>0?1:0;
+        int muted=design.muted();
+        if(navTab!=currentTab||navTint!=muted){
+            navTab=currentTab;navTint=muted;
+            for(int i=0;i<navigation.getChildCount();i++){
+                TextView link=(TextView)navigation.getChildAt(i);
+                boolean on=i==currentTab;
+                link.setSelected(on);link.setTextColor(on?PINK:MUTED);
+                for(android.graphics.drawable.Drawable icon:link.getCompoundDrawables())if(icon!=null)icon.setTint(on?PINK:MUTED);
+                link.setActivated(on);
+                if(wide)WaveUI.tab(this,link,on,true);
+            }
         }
-        heading.setText(app.selected<=0?t(R.string.library_title):app.listName(app.selected));
+        if(!wide||app.selected>0)heading.setText(app.selected<=0?t(R.string.library_title):app.listName(app.selected));
 
         org.json.JSONObject user=app.login.profile();
         MapArt.avatar(profile,user);
@@ -1033,7 +1108,7 @@ public final class Home extends Activity {
             profileName.setVisibility(user==null?View.GONE:View.VISIBLE);
         }
         filter();
-        now();
+        now(false);
     }
     private void filter() {
         String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
@@ -1052,7 +1127,14 @@ public final class Home extends Activity {
                 if(source!=null)sections.add(source.index.tracks.values());
             }else sections.add(app.rows);
         }
-        if(app.selected==-1)sections.add(app.roomLikes.values());
+        if(app.selected==-1){
+            sections.add(app.pcLikes.values());
+            sections.add(app.roomLikes.values());
+            if(accountPC!=null&&!accountPC.favorites.isEmpty())sections.add(accountPC.index.tracks.values());
+        }
+        // Different PC difficulties can resolve to the very same downloaded file.
+        // Leave explicit playlists untouched, including deliberately repeated songs.
+        Set<String> seenFiles=app.selected==-1||pcOnly&&!fromList?new HashSet<>():null;
         for(Collection<Track> section:sections)for(Track row:section){
             Track match=app.playable(row);
             boolean stored=row.remote&&cached(row);
@@ -1067,6 +1149,7 @@ public final class Home extends Activity {
                 if((mask&mode)==0)continue;
             }
             if(app.selected==-1&&!app.liked(match==null||Library.roomRef(row)?row:match)&&(accountPC==null||!accountPC.liked(row)))continue;
+            if(seenFiles!=null&&!seenFiles.add(match==null?row.file:match.file))continue;
             if(match==null&&!stored)missing++;
             if(!q.isEmpty()&&!(row.title+" "+row.artist).toLowerCase(Locale.ROOT).contains(q))continue;
             if(match!=null||stored)available++;
@@ -1089,10 +1172,15 @@ public final class Home extends Activity {
         showModes();loadingState();
         tabs.setVisibility(app.selected<=0?View.VISIBLE:View.GONE);
         summary.setVisibility(app.busy||app.selected>0||app.restoring||!app.status.isEmpty()?View.VISIBLE:View.GONE);
+        // A text search changes the result list, not the tab artwork. Keep the
+        // existing drawables (and ongoing ripples) until their state changes.
+        int selectedTab=cacheOnly?5:pcOnly?4:frequent?3:downloaded?2:app.selected==-1?1:0;
+        int tint=design.muted();
         for(int n=0;n<6;n++){
+            boolean on=n==selectedTab;
+            if(lastTab>=0&&on==(lastTab==n)&&lastTabTint==tint&&
+               (n!=0||lastTabMode==mode&&lastModesOpen==modesOpen))continue;
             TextView tab=tabs.findViewWithTag("filter-"+n);
-            boolean on=n==(cacheOnly?5:pcOnly?4:frequent?3:downloaded?2:app.selected==-1?1:0);
-            tab.setSelected(on);
             if(n==0){
                 tab.setText((!wide&&mode!=0?"":t(R.string.all_tab))+(modesOpen?"  ⌃":"  ⌄"));
                 tab.setCompoundDrawablesWithIntrinsicBounds(mode==0?null:new ModeIcon(mode,on?PINK:design.muted(),dp(this,15)),null,null,null);
@@ -1105,6 +1193,13 @@ public final class Home extends Activity {
                 tab.setText(label);
             }
             WaveUI.select(tab,on,10);
+        }
+        lastTab=selectedTab;lastTabTint=tint;lastModesOpen=modesOpen;lastTabMode=mode;
+        if(tabletConnection!=null&&tabletConnection.isActivated()!=live){
+            tabletConnection.setActivated(live);
+            GradientDrawable marker=bg(this,0xff7fe3b3,4);marker.setBounds(0,0,dp(this,7),dp(this,7));
+            tabletConnection.setCompoundDrawables(tabletConnection.getCompoundDrawables()[0],null,live?marker:null,null);
+            tabletConnection.setContentDescription(live?"Connect · "+t(R.string.wave_connected):"Connect");
         }
         pairing.setVisibility(paired||live?View.VISIBLE:View.GONE);
         pairing.setText(live?t(R.string.wave_connected)+" · "+app.connectedPC.pcSummary():t(R.string.linked_pc));
@@ -1124,8 +1219,10 @@ public final class Home extends Activity {
         rows.notifyDataSetChanged();
     }
     void showProgress() {
+        if(gallery!=null)gallery.transferProgress();
         loadingState();
-        if(count!=null)count.setText(app.restoring?t(R.string.cancel):Words.tracks(shown.size()));
+        if(count!=null)count.setText(app.importBatch!=null&&app.importBatch.cancelled?t(R.string.batch_cancelling):
+            app.restoring||app.importBatch!=null?t(R.string.cancel):Words.tracks(shown.size()));
     }
 
     TextView mapButton(){
@@ -1171,6 +1268,40 @@ public final class Home extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==78){
+            EditText input=lyricsTarget;lyricsTarget=null;
+            Uri uri=data==null?null:data.getData();
+            if(result!=RESULT_OK||uri==null||input==null||!"content".equals(uri.getScheme()))return;
+            new Thread(()->{
+                try(java.io.InputStream in=getContentResolver().openInputStream(uri);
+                    java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                    Maps.copy(in,out,200000);
+                    String text=out.toString("UTF-8").replace("\ufeff","");
+                    if(text.indexOf(0)>=0||text.length()>50000||text.contains("\ufffd"))throw new java.io.IOException();
+                    runOnUiThread(()->{if(input==lyricsTarget||input.isAttachedToWindow())input.setText(text);});
+                }catch(Exception e){runOnUiThread(()->toast(TrackOptions.lang("Choose a UTF-8 LRC or TXT file","Выбери файл LRC или TXT в UTF-8")));}
+            },"read-lyrics").start();
+            return;
+        }
+        if(request==77){
+            String name=pendingPoster;pendingPoster=null;
+            if(name==null||!name.matches("wrapped-[a-zA-Z0-9_-]+[.]png"))return;
+            java.io.File file=new java.io.File(getCacheDir(),name);
+            Uri target=result==RESULT_OK&&data!=null?data.getData():null;
+            if(target==null||!"content".equals(target.getScheme())){file.delete();return;}
+            new Thread(()->{
+                try{
+                    try(java.io.InputStream in=new java.io.FileInputStream(file);
+                        java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
+                        if(out==null)throw new java.io.IOException();
+                        Maps.copy(in,out,10*Maps.MB);
+                    }
+                    runOnUiThread(()->toast(TrackOptions.lang("PNG saved","PNG сохранён")));
+                }catch(Exception e){runOnUiThread(()->toast(t(R.string.bg_error)));}
+                finally{file.delete();}
+            },"wrapped-save").start();
+            return;
+        }
         if(request==76){
             String key=pendingBackground;pendingBackground=null;
             if(result!=RESULT_OK||data==null||data.getData()==null)return;
@@ -1194,7 +1325,9 @@ public final class Home extends Activity {
             return;
         }
         if(request==74){
-            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&app.lists.containsKey(artworkId))
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&artworkId==-2&&gallery!=null)gallery.pickedPC(data.getData());
+            else if(result==RESULT_OK&&data!=null&&data.getData()!=null&&artworkId==-1&&editor!=null)editor.image(data.getData());
+            else if(result==RESULT_OK&&data!=null&&data.getData()!=null&&app.lists.containsKey(artworkId))
                 app.artwork(artworkId,data.getData(),()->{if(gallery!=null)gallery.reload();});
             return;
         }
@@ -1230,14 +1363,16 @@ public final class Home extends Activity {
         for(int i=0;i<shown.size();i++)if(app.playable(shown.get(i))!=null){play(i);return;}
         imports();
     }
-    private void play(int pos) {
-        if (app.home != this || pos < 0 || pos >= shown.size()) return;
+    private void play(int pos) {play(shown,pos);}
+    void play(List<Track> selection,int pos) {
+        if (app.home != this || pos < 0 || pos >= selection.size()) return;
 
-        Track row = shown.get(pos);
+        Track row = selection.get(pos);
         if(app.activeRoom!=null&&app.activeRoom.guest()){app.activeRoom.pick(row);return;}
-        if (app.playable(row)==null||cacheOnly&&cached(row)) {
+        if (app.playable(row)==null||selection==shown&&cacheOnly&&cached(row)) {
             if(downloadable(row)!=null){
-                if(app.allowedMirrors()==0&&!cached(row))sources(row,true);else download(row,true);
+                if(selection!=shown)download(row,true,selection);
+                else if(app.allowedMirrors()==0&&!cached(row))sources(row,true);else download(row,true);
                 return;
             }
             if(paired&&app.connectedPC==null){
@@ -1252,14 +1387,14 @@ public final class Home extends Activity {
                 });
                 return;
             }
-            AlertDialog.Builder missing = new AlertDialog.Builder(this).setTitle(row.title)
+            WaveDialog.Builder missing = new WaveDialog.Builder(this).setTitle(row.title)
                 .setMessage(t(R.string.need_map))
                 .setPositiveButton(t(R.string.import_action),(d,i) -> imports());
             if(MapArt.set(row)>0)missing.setNeutralButton(t(R.string.osz_site),(d,i)->officialMap(MapArt.set(row)));
             missing.show();
             return;
         }
-        playTracks(shown,pos);
+        playTracks(selection,pos);
     }
     void playTracks(List<Track> selection,int pos){
         playTracks(selection,pos,null);
@@ -1281,37 +1416,18 @@ public final class Home extends Activity {
         try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),74);}
         catch(ActivityNotFoundException e){toast(t(R.string.no_picker));}
     }
-    void newLocalPlaylist(){
-        if(app.busy)return;
-        EditText name=new EditText(this);
-        name.setSingleLine();name.setHint(t(R.string.name));
-        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(54)});
-        List<Track> local=new ArrayList<>();
-        for(Track song:app.tracks.values())if(!song.remote&&song.file!=null)local.add(song);
-        String[] titles=new String[local.size()];
-        for(int i=0;i<titles.length;i++)titles[i]=local.get(i).title+" · "+local.get(i).artist;
-        Set<Track> selection=new LinkedHashSet<>();
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(t(R.string.new_list)).setView(name)
-            .setMultiChoiceItems(titles,null,(d,i,on)->{
-                if(on)selection.add(local.get(i));else selection.remove(local.get(i));
-            }).setNegativeButton(t(R.string.cancel),null).setPositiveButton(t(R.string.add),null).create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String value=name.getText().toString().trim();
-            if(value.isEmpty()){name.setError(t(R.string.name));return;}
-            if(app.busy){toast(t(R.string.loading));return;}
-            dialog.dismiss();resetFilters();
-            if(selection.isEmpty())app.newPlaylist(value);
-            else app.addImported(0,value,new ArrayList<>(selection));
-        });
+    void newLocalPlaylist(){newLocalPlaylist(null);}
+    void newLocalPlaylist(Track initial){
+        if(app.busy||editor!=null)return;
+        editor=new PlaylistEditor(this,app,initial,this::resetFilters);
+        editor.setOnDismissListener(d->editor=null);
+        editor.show();
     }
     private void chooseList() {
         if(app.busy||gallery!=null&&gallery.isShowing())return;
-        RestorePC.Catalog snapshot=accountPC;
         gallery=new PlaylistGrid(this,app,id->{
-            if(id<=-2&&(accountPC==null||snapshot!=accountPC)){chooseList();return;}
-            accountList=id<=-2?(int)(-2-id):-1;
-            pcOnly=frequent=downloaded=cacheOnly=false;order=mode=0;search.setText("");app.select(id<=-2?0:id);
+            accountList=-1;
+            pcOnly=frequent=downloaded=cacheOnly=false;order=mode=0;search.setText("");app.select(id);
         },this::imports);
         gallery.setOnDismissListener(d->gallery=null);
         gallery.show();
@@ -1334,31 +1450,21 @@ public final class Home extends Activity {
         }else editList(row,song);
     }
     void editList(Track row,Track song){
-        List<Long> ids = new ArrayList<>(app.lists.keySet());
-        List<String> options = app.listNames();
-        options.add(0,t(R.string.add_list));
-        if (app.selected>0&&app.rows.contains(row)) options.add(t(R.string.remove_current));
-        WaveUI.choices(this,t(R.string.add_to),options,i -> {
-            if (i>ids.size()) app.remove(app.rows.indexOf(row));
-            else if (song==null) toast(t(R.string.import_first));
-            else if (i!=0) app.add(ids.get(i-1),"",song);
-            else {
-                EditText name = new EditText(this);
-                name.setSingleLine();
-                name.setHint(t(R.string.name));
-                name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(54)});
-                new AlertDialog.Builder(this).setTitle(t(R.string.new_list)).setView(name).setPositiveButton(t(R.string.add),(dialog,k) -> {
-                    String value = name.getText().toString().trim();
-                    if (!value.isEmpty()) app.add(0,value,song);
-                }).show();
-            }
-        });
+        if(song==null){toast(t(R.string.import_first));return;}
+        new PlaylistGrid(this,app,id->app.add(id,"",song),this::imports,song,
+            app.selected>0&&app.rows.contains(row)?()->{int i=app.rows.indexOf(row);if(i>=0)app.remove(i);}:null).show();
     }
     void thumbnail(ImageView image,Track track,String title){rows.bind(image,track,title);}
-    private final class Rows extends BaseAdapter {
+    RestorePC.Catalog pcSnapshot(){return accountPC!=null?accountPC:savedPC;}
+    void revealPlayer(){if(tablet==null)sleeve.expand();}
+    final class Rows extends BaseAdapter {
+        private final List<Track> source;
+        Rows(){source=null;}
+        Rows(List<Track> tracks){source=tracks;}
+        List<Track> data(){return source==null?shown:source;}
         private void bind(ImageView view,Track track,String title){MapArt.bind(view,track);}
-        public int getCount() { return shown.size(); }
-        public Track getItem(int i) { return shown.get(i); }
+        public int getCount() { return data().size(); }
+        public Track getItem(int i) { return data().get(i); }
         public long getItemId(int i) { return i; }
         public View getView(int i,View recycled,ViewGroup parent) {
             LinearLayout row = (LinearLayout)recycled;
@@ -1383,13 +1489,16 @@ public final class Home extends Activity {
                 ImageButton save=WaveUI.icon(Home.this,R.drawable.glyph_import,21,PINK,t(R.string.pc_saveone),()->{});
                 save.setFocusable(false);row.addView(save,dp(Home.this,40),dp(Home.this,48));
                 row.addView(mapButton(),dp(Home.this,44),dp(Home.this,36));
+                ImageButton enqueue=WaveUI.icon(Home.this,R.drawable.glyph_queue,21,PINK,t(R.string.wave_queue),()->{});
+                enqueue.setFocusable(false);
+                row.addView(enqueue,dp(Home.this,42),dp(Home.this,48));
             }
-            Track t = shown.get(i), match = app.playable(t);
+            Track t = getItem(i), match = app.playable(t);
             boolean active = app.player!=null && app.player.track!=null && app.player.track.file!=null && app.player.track.file.equals(match==null?t.file:match.file);
             bind((ImageView)row.getChildAt(0),match==null?t:match,t.title);
             LinearLayout title = (LinearLayout)row.getChildAt(1);
             TextView first = (TextView)title.getChildAt(0);
-            row.setBackground(active?WaveUI.choice(Home.this,true,13):null);
+            row.setBackground(active?bg(Home.this,0x1aff86ac,11):null);
             first.setText(t.title);
             MapArt.duration((TextView)row.getChildAt(2),match);
             RestorePC.Song candidate=match==null?downloadable(t):null;
@@ -1400,7 +1509,7 @@ public final class Home extends Activity {
             if(active&&mirror&&!app.player.ready)prefix=t(R.string.loading)+" · ";
             ((TextView)title.getChildAt(1)).setText(prefix+t.artist);
             ImageButton heart=(ImageButton)row.getChildAt(3);
-            Track heartTrack=Library.roomRef(t)?t:match;
+            Track heartTrack=Library.roomRef(t)||Library.pcRef(t)?t:match;
             boolean liked=app.liked(heartTrack);
             heart.setImageResource(mirror?R.drawable.glyph_import:liked?R.drawable.glyph_liked:R.drawable.glyph_heart);
             heart.setColorFilter(liked||mirror?PINK:MUTED);
@@ -1412,9 +1521,15 @@ public final class Home extends Activity {
             save.setVisibility(match!=null&&match.remote&&app.index.recording(match)==null?View.VISIBLE:View.GONE);
             save.setContentDescription(t(R.string.pc_saveone)+" · "+t(R.string.from_pc)+" · "+t.title);
             save.setOnClickListener(v->pcSources(match));
+            View enqueue=row.getChildAt(7);
+            boolean together=app.activeRoom!=null;
+            enqueue.setVisibility(together?View.VISIBLE:View.GONE);
+            enqueue.setContentDescription(TrackOptions.lang("Add to room queue","В очередь комнаты")+" · "+t.title);
+            enqueue.setOnClickListener(v->{if(app.activeRoom!=null)app.activeRoom.enqueue(t);});
+            if(together&&getResources().getConfiguration().screenWidthDp<430)row.getChildAt(2).setVisibility(View.GONE);
             View site=row.getChildAt(6);
             int set=MapArt.set(t);
-            site.setVisibility(set>0&&(match==null&&pcOnly||match!=null&&match.remote)?View.VISIBLE:View.GONE);
+            site.setVisibility((!together||wide)&&set>0&&(match==null&&pcOnly||match!=null&&match.remote)?View.VISIBLE:View.GONE);
             site.setContentDescription(t(R.string.osz_site)+" · "+t.title);
             site.setOnClickListener(v->officialMap(set));
             return row;

@@ -1,4 +1,148 @@
-const translations=new Map(`Локальный API|Local API|ローカルAPI
+const translations=new Map(`Вступить в Discord osu!wave|Join the osu!wave Discord|osu!wave の Discord に参加
+Мешап|Mashup|マッシュアップ
+Режим XWayland для управления окнами (после перезапуска)|XWayland window controls (restart required)|XWayland のウィンドウ操作（再起動が必要）
+Включите расширение osu!wave в GNOME Extensions. После первой установки может потребоваться повторный вход в систему.|Enable osu!wave in GNOME Extensions. You may need to sign out and back in after first installation.|GNOME Extensions で osu!wave を有効にしてください。初回インストール後に再ログインが必要な場合があります。
+Установить расширение панели GNOME|Install GNOME panel extension|GNOME パネル拡張機能をインストール
+Расширение включено|Extension enabled|拡張機能は有効です
+Включите osu!wave в GNOME Extensions|Enable osu!wave in GNOME Extensions|GNOME Extensions で osu!wave を有効にしてください
+Не удалось установить расширение|Could not install extension|拡張機能をインストールできませんでした
+Включите расширение в настройках капсулы и в GNOME Extensions.|Enable the extension in Capsule settings and GNOME Extensions.|カプセル設定と GNOME Extensions で拡張機能を有効にしてください。
+Не найдена подходящая панель. Проверьте размещение капсулы или режим XWayland.|No suitable panel found. Check capsule placement or XWayland mode.|パネルが見つかりません。カプセルの位置または XWayland モードを確認してください。
+Достижения и синхронизация|Achievements & sync|実績と同期
+Синхронизация статистики и значков|Sync listening stats and badges|再生統計とバッジを同期
+Для новых аккаунтов на этом ПК. До входа данные остаются на устройстве.|Applies to new accounts on this PC. Data stays on this device until you sign in.|このPCで初めて使うアカウントに適用します。ログインするまでデータは端末にのみ保存されます。
+В аккаунте сохраняются значки, названия треков и статистика прослушиваний.|Saves badges, track titles and listening stats to your account.|バッジ、曲名、再生統計をアカウントに保存します。
+Новые прослушивания остаются на этом ПК. Копия в аккаунте сохраняется.|New plays stay on this PC. Your existing backup is kept.|新しい再生記録はこのPCにのみ保存されます。以前のバックアップは残ります。
+При входе по умолчанию синхронизируются значки, названия треков, исполнители и статистика прослушиваний, включая сохранённую на этом ПК. Отключить синхронизацию можно в общих настройках. Копия в аккаунте сохранится.|By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.|初期設定ではログイン時にバッジ、曲名、アーティスト、このPCの過去の再生統計を同期します。一般設定で同期をオフにしても、以前のバックアップは残ります。
+727 прослушиваний, включая повторы|727 plays, including repeats|リピートを含めて727回再生
+Войдите и слушайте музыку суммарно 15 минут с 30 декабря 2026 по 1 января 2027 включительно (UTC)|Sign in and listen for a total of 15 minutes from Dec 30, 2026 through Jan 1, 2027 (UTC)|ログインして2026年12月30日から2027年1月1日まで（UTC）に合計15分間聴く
+Прослушивание засчитывается через 30 секунд или половину короткого трека.|A play counts after 30 seconds or halfway through a shorter track.|30秒または短い曲の半分で1回とカウントします。
+Синхронизировать значки, названия треков и статистику с аккаунтом osu!wave. Аудио и пути к файлам остаются на устройстве.|Sync badges, track titles and listening stats with your osu!wave account. Audio and file paths stay on this device.|バッジ、曲名、再生統計をosu!waveアカウントと同期します。音声とファイルパスは送信されません。
+Включить синхронизацию|Enable sync|同期を有効にする
+Отключить синхронизацию|Disable sync|同期を無効にする
+Статистика сохранена|Listening stats saved|統計を保存しました
+Проверяем сохранённую статистику…|Checking for saved stats…|保存済みの統計を確認しています…
+Прогресс восстановлен. Синхронизация включена.|Progress restored. Sync is on.|記録を復元しました。同期はオンです。
+Ожидает синхронизации|Waiting to sync|同期待ち
+Только на этом устройстве|Only on this device|この端末のみ
+Войдите через сайт osu!wave для синхронизации|Sign in through the osu!wave website to sync|同期するにはosu!waveのサイトでログインしてください
+Превышен лимит облачного хранения|Cloud storage limit reached|クラウド容量の上限に達しました
+Сервер недоступен. Прогресс сохранён на устройстве.|Server unavailable. Progress saved on this device.|サーバーに接続できません。進捗は端末に保存されました。
+С учётом других устройств|Includes other devices|他の端末の履歴を含む
+История на этом устройстве|Listening history on this device|この端末の再生履歴
+Время по месяцам|Listening time by month|月別の再生時間
+Дней подряд|Days in a row|最長連続日数
+Главный альбом|Top album|トップアルバム
+Самый популярный трек|Most played track|最も再生した曲
+Топ альбомов|Top albums|トップアルバム
+Самый активный месяц|Busiest month|最も聴いた月
+Неполная история треков|Partial track history|一部の曲の履歴のみ
+Оформление профиля|Profile style|プロフィールのスタイル
+Анимация профиля|Profile animation|プロフィールのアニメーション
+Без движения|Still|静止
+Перелив|Shimmer|きらめき
+Затухание|Fade|フェード
+Вращение|Spin|回転
+Спектр|Spectrum|スペクトル
+Анимация профиля приостановлена в Gaming Mode.|Gaming Mode pauses profile animations.|Gaming Mode ではプロフィールのアニメーションは停止します。
+Анимация профиля приостановлена в Lightweight.|Lightweight pauses profile animations.|Lightweight ではプロフィールのアニメーションは停止します。
+Включено энергосбережение. Отключите его в настройках оформления.|Power saver is on. Turn it off in Appearance settings.|省電力モードが有効です。外観設定でオフにしてください。
+Включите «Анимации интерфейса» в настройках оформления.|Turn on Interface animations in Appearance settings.|外観設定でインターフェースのアニメーションをオンにしてください。
+В системе отключены эффекты. В плеере их можно включить в разделе «Оформление» → «Анимации интерфейса».|Your system reduces motion. To allow it in the player, turn on Appearance → Interface animations.|システムで視差効果が制限されています。外観設定でインターフェースのアニメーションを有効にできます。
+Рамка аватара|Avatar frame|アバターのフレーム
+Подсветка ника|Name glow|名前の光彩
+Оформление сохранено|Profile style saved|スタイルを保存しました
+Сохранено только на этом устройстве|Saved on this device only|この端末にのみ保存しました
+100 полных прослушиваний без перемотки|100 full plays of one track without seeking|同じ曲をシークせずに100回完走
+Перетащите дорожку, чтобы сдвинуть её|Drag a track to adjust its timing|トラックをドラッグして位置を調整
+Оформление текста|Lyrics style|歌詞スタイル
+Шрифт|Font|フォント
+Системные шрифты|System fonts|システムフォント
+Название установленного шрифта|Installed font name|インストール済みフォント名
+Размер текста|Text size|文字サイズ
+Подсветка|Highlight|ハイライト
+Цвет подсветки|Highlight color|ハイライト色
+Скрывать визуализатор|Hide visualizer|ビジュアライザーを隠す
+Цвет темы|Theme color|テーマカラー
+Размер превью|Preview size|プレビューサイズ
+Форма обложки|Cover shape|ジャケットの形
+Квадрат|Square|正方形
+Без обрезки|Fit original|全体を表示
+Круг|Circle|円形
+Масштаб|Zoom|拡大率
+Стык|Center|中央
+Держать стык в центре|Keep the transition centered|つなぎ目を中央に固定
+Отдалить|Zoom out|縮小
+Приблизить|Zoom in|拡大
+Показать весь микс|Show the entire mix|ミックス全体を表示
+Прокрутить шкалу|Pan timeline|タイムラインをスクロール
+Колесо меняет масштаб, Shift и колесо сдвигают шкалу|Scroll to zoom, Shift + scroll to pan|ホイールで拡大縮小、Shift + ホイールで移動
+Связать дорожки|Link tracks|トラックをリンク
+Разъединить дорожки|Unlink tracks|リンクを解除
+Связаны|Linked|リンク中
+Раздельно|Unlinked|個別
+Растянуть дорожку|Stretch track|トラックの長さを調整
+Сбросить сдвиг и скорость обеих дорожек|Reset both positions and speeds|位置と速度をリセット
+Двигайте обе дорожки вместе|Move both tracks together|両方のトラックを一緒に移動
+Тяните дорожку для сдвига, край для растяжения|Drag a track to move it or its edge to stretch it|ドラッグで移動、端で長さを調整
+Сбросить сдвиг|Reset offset|位置をリセット
+Два локальных трека · Оригинальная скорость|Two local tracks · Original speed|ローカル曲 2 件 · 原速
+Выберите трек из библиотеки|Choose a library track|ライブラリから曲を選択
+Сдвиг B, сек|B offset, sec|B の位置（秒）
+Наложение|Overlap|同時再生
+Перекрытие|Overlap time|重なる時間
+Баланс A / B|A / B balance|A / B バランス
+Прослушать фрагмент|Preview track|試聴する
+Воспроизвести микс|Play mix|ミックスを再生
+Пауза микса|Pause mix|ミックスを一時停止
+Отключитесь от Listen Together для сведения|Leave Listen Together to mix tracks|ミックスするには Listen Together を終了してください
+Нет локальных треков по этому запросу|No matching local tracks|一致するローカル曲がありません
+Позиция микса|Mix position|ミックスの位置
+Проверьте аудиовыход|Check audio output|音声出力を確認してください
+Не удалось подключить аудиовыход|Could not connect audio output|音声出力に接続できません
+Повторить подключение|Retry connection|再接続
+Системный выход для микса|Use system default for this mix|このミックスだけ既定の出力を使う
+в сети|online|オンライン
+Discord в верхней панели|Discord in the title bar|タイトルバーの Discord
+Кнопка и онлайн|Button and online count|ボタンとオンライン人数
+Только кнопка|Button only|ボタンのみ
+Скрыть|Hide|非表示
+Плейлисты для телефона|Playlists to save on phone|スマホに保存するプレイリスト
+На телефоне сохраните плейлисты в разделе «С ПК». Аудио загружается отдельно.|Save playlists under From PC on your phone. Download audio separately.|スマホの「PCから」でプレイリストを保存してください。音声は別途ダウンロードします。
+Ждём запрос телефона. Проверьте общую сеть и доступ через файрвол.|Waiting for the phone. Check that both devices share a network and the firewall allows access.|スマホからの接続を待っています。同じネットワークとファイアウォールを確認してください。
+Разблокируйте хранилище ключей, чтобы сохранить вход.|Unlock your keyring to stay signed in.|ログインを保持するにはキーリングを解除してください。
+Проверка библиотеки|Library scanning|ライブラリのスキャン
+Вручную|Manual|手動
+Проверить сейчас|Check now|今すぐ確認
+Используется сохранённый список. Нажмите «Проверить сейчас», чтобы найти карты.|Using the saved library. Select Check now to find maps.|保存済みのリストを使用します。「今すぐ確認」でマップを検索します。
+Изменения в папках отслеживаются автоматически.|Folder changes are detected automatically.|フォルダの変更を自動的に検出します。
+Карты с аудио|Playable beatmaps|音声ありのマップ
+Записи|Entries|登録数
+Объединено|Merged|統合済み
+Без аудио|Missing audio|音声なし
+Ошибки чтения|Read errors|読み込みエラー
+Локальный API|Local API|ローカルAPI
+Пользовательские виджеты|Community widgets|コミュニティウィジェット
+Пользовательские|Community|コミュニティ
+Обновить каталог|Refresh catalog|カタログを更新
+Темы плеера|Player themes|プレイヤーのテーマ
+Капсулы|Capsules|カプセル
+Вернуться|Go back|戻る
+Платформа|Platform|プラットフォーム
+В этом разделе пока ничего нет.|Nothing here yet.|まだ何もありません。
+Без доступа к плееру|No player access|プレイヤーへのアクセスなし
+Предпросмотр недоступен|Preview unavailable|プレビューを表示できません
+Показать GIF|Play GIF|GIF を再生
+Скрыть GIF|Hide GIF|GIF を閉じる
+Скачать на GitHub|Download on GitHub|GitHub でダウンロード
+Не удалось обновить каталог. Попробуйте ещё раз позже.|Could not refresh the catalog. Try again later.|カタログを更新できませんでした。後ほどお試しください。
+Не удалось открыть ссылку.|Could not open the link.|リンクを開けませんでした。
+Сторонний виджет. Проверьте автора и файлы перед запуском.|Third-party widget. Check the author and files before running.|外部のウィジェットです。起動前に作者とファイルを確認してください。
+Выберите виджет в каталоге и запустите его отдельно. Если он запросит ключ, создайте его в локальном API.|Choose a widget from the catalog and run it separately. If it asks for a key, create one in Local API.|カタログからウィジェットを選び、別途起動してください。キーが必要な場合はローカルAPIで作成できます。
+Открыть Extensions|Browse Extensions|Extensions を開く
+Приложения с доступом|Apps with access|アクセスを許可したアプリ
+Ключи пока не выданы.|No keys issued yet.|発行済みのキーはありません。
+Настроить доступ|Manage access|アクセスを管理
 Ключ действует до выхода из плеера. Передавайте его только доверенным приложениям.|The key expires when the player quits. Only share it with trusted apps.|キーはプレイヤー終了時に失効します。信頼できるアプリにのみ渡してください。
 Название модуля|Module name|モジュール名
 Разрешить управление плеером|Allow playback control|再生操作を許可
@@ -36,7 +180,7 @@ const translations=new Map(`Локальный API|Local API|ローカルAPI
 Обновите библиотеку или выберите меньше треков|Refresh the library or select fewer tracks|ライブラリを更新するか、曲数を減らしてください
 Не удалось сохранить ZIP|Could not save ZIP|ZIPを保存できませんでした
 Живая волна|Live waveform|ライブ波形
-Реагирует на музыку с ПК. Нужны включённые анимации.|Reacts to local music. Requires interface animations.|ローカルの音楽に反応します。画面アニメーションをオンにしてください。
+На паузе и при выключении остаются обычные столбики.|When paused or switched off, the player shows regular bars.|一時停止中やオフのときは通常のバーを表示します。
 Комната|Room|ルーム
 Убрать из любимых|Remove from favorites|お気に入りから削除
 Скин хитсаундов|Hitsound skin|ヒットサウンドのスキン
@@ -115,8 +259,26 @@ Last.fm пропустил запись.|Last.fm skipped a listen.|Last.fm が�
 Громкость хитсаундов|Hitsound volume|ヒットサウンド音量
 Удары по таймингам карты. Для отсутствующих звуков используется встроенный набор.|Follows the beatmap timing. Missing samples use the built-in sounds.|マップに合わせて再生します。音源がない場合は内蔵音を使います。
 Нет объектов для этой сложности. Попробуйте обновить библиотеку.|No objects for this difficulty. Try refreshing the library.|この難易度にはオブジェクトがありません。ライブラリを更新してください。
+Для хитсаундов нужна локальная карта. По прямому аудио они не передаются.|Hitsounds need a local beatmap. Direct audio does not include them.|ヒットサウンドにはローカルのマップが必要です。直接配信の音声には含まれません。
+Хитсаунды по вашей сложности|Using your difficulty for hitsounds|選択した難易度のヒットサウンドを使用中
 Выберите локальный трек с картой.|Choose a local song with a beatmap.|ローカルのマップ付き楽曲を選択してください。
 Энергосбережение|Power saver|省電力モード
+Производительность|Performance|パフォーマンス
+Режим|Mode|モード
+Включать Gaming Mode при запуске osu!|Enable Gaming Mode when osu! starts|osu! の起動時に Gaming Mode を有効にする
+Gaming Mode · автоматически|Gaming Mode · automatic|Gaming Mode · 自動
+Оставить Gaming Mode после игры|Keep Gaming Mode after the game closes|ゲーム終了後も Gaming Mode を維持する
+Используются ваши настройки оформления и трея.|Uses your appearance and tray settings.|外観とトレイの設定に従います。
+Статичная волна и уменьшенный кэш обложек. Сториборды отключены.|Static waveform and a smaller cover cache. Storyboards are off.|静止波形と小容量のカバーキャッシュを使用。ストーリーボードはオフです。
+Только шкала времени. Окно выгружается сразу при уходе в трей.|Simple seek bar. The window unloads immediately in the tray.|シークバーのみ表示。トレイ格納時にウィンドウをすぐ解放します。
+Игра обнаружена. Ручной выбор отменит автоматический режим до выхода из osu!.|Game detected. Selecting a mode overrides automation until osu! closes.|ゲームを検出しました。手動で選択すると osu! を終了するまで自動切替を停止します。
+Аппаратное ускорение|Hardware acceleration|ハードウェアアクセラレーション
+Видеокарта собирает кадры, процессор отрисовывает элементы интерфейса. Изменения вступят в силу после перезапуска.|The GPU combines layers into frames while the CPU paints interface elements. Restart the player to apply changes.|GPU がレイヤーを合成し、CPU が画面の要素を描画します。変更はプレイヤーの再起動後に反映されます。
+Не удалось сохранить настройку графики.|Could not save the graphics setting.|グラフィック設定を保存できませんでした。
+Освобождать память в трее|Free memory in tray|トレイ格納時にメモリを解放
+Через 1 минуту|After 1 minute|1 分後
+Через 5 минут|After 5 minutes|5 分後
+Через 15 минут|After 15 minutes|15 分後
 Без анимаций, сторибордов и фонового сравнения треков.|Pauses animations, storyboards and background song matching.|アニメーション、ストーリーボード、バックグラウンドの楽曲照合を一時停止します。
 Отключено в режиме энергосбережения|Paused by power saver|省電力モードで停止中
 Не удалось сохранить изменения|Could not save changes|変更を保存できませんでした
@@ -174,6 +336,18 @@ Last.fm пропустил запись.|Last.fm skipped a listen.|Last.fm が�
 Все треки|All songs|すべての曲
 Мои прослушивания|My plays|自分の再生回数
 Альбом|Album|アルバム
+Скопировать ссылку на трек|Copy track link|曲のリンクをコピー
+Ссылка на трек|Track link|曲のリンク
+Начать с|Start at|開始位置
+Музыкальный мод|Playback mod|再生モッド
+Скопировать ссылку|Copy link|リンクをコピー
+Ссылка на трек скопирована|Track link copied|曲のリンクをコピーしました
+Сюда можно вставить ссылку на трек osu!wave|Paste an osu!wave track link here|osu!wave の曲のリンクをここに貼り付け
+Вставьте ссылку в поиск osu!wave. У получателя должна быть эта карта.|Paste the link into osu!wave search. The listener needs the same beatmap.|osu!wave の検索欄にリンクを貼り付けてください。同じマップが必要です。
+Неверная ссылка на трек|Invalid track link|曲のリンクが無効です
+Карта недоступна в вашей библиотеке|Beatmap unavailable in your library|ライブラリにマップがありません
+Метка времени за пределами трека|Timestamp outside the track|曲の長さを超えています
+Сначала выйдите из комнаты слушателя|Leave the room before opening a track link|曲のリンクを開くには先にルームを退出してください
 Скопировать ссылку на карту|Copy beatmap link|ビートマップのリンクをコピー
 Ссылка на карту скопирована|Beatmap link copied|リンクをコピーしました
 Не удалось скопировать ссылку|Could not copy link|リンクをコピーできませんでした
@@ -203,6 +377,7 @@ Last.fm пропустил запись.|Last.fm skipped a listen.|Last.fm が�
 Отправьте другу файл .osuwave. В нём только название списка, треки, исполнители и ID карт. Музыка и обложки останутся на компьютере.|Send the .osuwave file to a friend. It includes the playlist name, song titles, artists and beatmap IDs. Audio and artwork stay on your computer.|.osuwave ファイルを友達に送れます。リスト名、曲名、アーティスト名、譜面 ID のみが含まれます。音源や画像は共有されません。
 У этих треков нет ID карты. Выберите запись из библиотеки или дождитесь совпадения по названию и исполнителю.|These songs have no beatmap ID. Choose a song in your library or wait for a unique match by title and artist.|譜面 ID がありません。ライブラリから曲を選ぶか、曲名とアーティスト名が一致する曲が見つかるまでお待ちください。
 Найти трек|Find song|曲を探す
+Найти в…|Search on…|サービスで検索…
 Одинаковая музыка в разных картах. Выберите основную карту или покажите все. Файлы игры останутся на месте.|These beatmaps share the same recording. Pick one or show them all. Your game files stay untouched.|同じ音源のビートマップです。代表の1つを選ぶか、すべて表示できます。ゲームのファイルは変更されません。
 Фильтры|Filters|絞り込み
 Сбросить фильтры|Clear filters|絞り込みを解除
@@ -343,6 +518,9 @@ Last.fm пропустил запись.|Last.fm skipped a listen.|Last.fm が�
 Скорость воспроизведения|Playback speed|再生速度
 Скорость, тон и повтор фрагмента|Speed, pitch and A–B loop|再生速度・キー変更・区間リピート
 Повтор фрагмента A–B|Loop a section (A–B)|A–B 区間リピート
+Запомнить мод для этого трека|Remember this track’s mod|この曲のMODを記憶する
+После выбора B отрезок сохранится для этого трека.|Set point B to save the loop for this track.|B点を設定すると、この曲のリピート区間が保存されます。
+Daycore · ×0,75 с понижением тона|Daycore · 0.75× with lower pitch|Daycore · 0.75倍速、キーを下げる
 Поставить A|Set start (A)|開始点 A を指定
 Отключить|Turn off|解除
 Сохранять высоту звука|Keep original pitch|音程を維持
@@ -382,9 +560,38 @@ Nightcore · ×1,5 с повышением тона|Nightcore · ×1.5 with high
 Ведущий выбирает музыку. У каждого играет своя копия из osu!.|The host picks the music. Each player uses their own osu! files.|ホストが曲を選び、それぞれの端末の osu! ファイルを再生します。
 Создать комнату|Create room|ルームを作成
 Приглашение друга|Invitation from a friend|友達からの招待
+Пригласить друзей|Invite friends|フレンドを招待
+Пригласить|Invite|招待
+Принимать приглашения от друзей osu!|Receive invites from osu! friends|osu! のフレンドからの招待を受け取る
+Приглашения доступны взаимным друзьям, которые включили их в osu!wave. Для этого нужен доступ к списку друзей в osu!|Both players need to be mutual osu! friends and enable invites in osu!wave. This requires access to your osu! friends list.|osu! で相互フレンドの双方が招待を有効にする必要があります。フレンドリストへのアクセスが必要です。
+Сервис приглашений Preview пока не подключён. Используйте код комнаты.|The Preview invitation service is not configured yet. Use the room code.|プレビュー版の招待サービスは未設定です。ルームコードを使ってください。
+Найти друга по нику|Search friends by username|ユーザー名でフレンドを検索
+приглашает вас слушать музыку вместе|invited you to listen together|さんから一緒に音楽を聴く招待が届きました
+Ведущий увидит ваш ник и ID после принятия приглашения. При прямом соединении он может видеть ваш IP.|The host will see your osu! username and ID when you accept. A direct connection can also reveal your IP address.|承認するとホストに osu! のユーザー名と ID が伝わります。直接接続では IP アドレスも見える場合があります。
+Разрешите доступ к друзьям osu! в браузере…|Allow access to your osu! friends in the browser…|ブラウザで osu! のフレンドリストへのアクセスを許可してください…
+Загружаем друзей…|Loading friends…|フレンドを読み込み中…
+Доступ не предоставлен. Можно войти по коду.|Access was denied. You can still use a room code.|アクセスが許可されませんでした。ルームコードで参加できます。
+Приглашения сейчас недоступны. Используйте код комнаты.|Invites are unavailable. Use the room code instead.|招待を利用できません。ルームコードを使ってください。
+Войдите в браузере в тот же аккаунт osu!, что и в плеере.|Use the same osu! account in the browser and the player.|プレーヤーと同じ osu! アカウントでブラウザにログインしてください。
+Завершите другой вход через osu! и повторите попытку.|Finish the other osu! sign-in and try again.|別の osu! ログインを完了してから、もう一度お試しください。
+Приглашения уже включены в другом окне osu!wave.|Invites are already enabled in another osu!wave window.|別の osu!wave ウィンドウで招待が有効です。
+Время ожидания истекло. Попробуйте ещё раз.|Timed out. Please try again.|時間切れです。もう一度お試しください。
+Друг отклонил приглашение.|Your friend declined the invite.|フレンドが招待を辞退しました。
+Приглашение принято. Ждём подключения…|Invite accepted. Waiting for your friend to connect…|招待が承認されました。接続を待っています…
+Приглашение отменено.|Invite cancelled.|招待を取り消しました。
+Подождите несколько секунд перед новым приглашением.|Wait a few seconds before sending another invite.|次の招待まで数秒お待ちください。
+В osu!wave|In osu!wave|osu!wave で受付中
+В сети в osu!|Online in osu!|osu! でオンライン
+Недоступен в osu!wave|Unavailable in osu!wave|osu!wave で招待不可
+Друг должен включить приглашения в Listen Together.|Your friend needs to enable invites in Listen Together.|フレンドが Listen Together で招待を有効にする必要があります。
+Нет друзей с таким ником|No matching friends|該当するフレンドがいません
+Список друзей osu! пуст.|Your osu! friends list is empty.|osu! のフレンドリストは空です。
+Приглашение отправлено. Ждём ответа…|Invite sent. Waiting for a reply…|招待を送信しました。返事を待っています…
+Пригласить можно взаимного друга со статусом «В osu!wave».|You can invite mutual friends marked “In osu!wave”.|「osu!wave で受付中」の相互フレンドを招待できます。
+Приглашения от взаимных друзей включены на этот сеанс.|Invites from mutual friends are on for this session.|このセッションでは相互フレンドの招待を受け取ります。
 Код комнаты|Room code|ルームコード
 Войти|Join|参加
-Для комнат ow2 сервер osu!wave на Vercel получает IP и передаёт зашифрованные команды. В комнатах ow1 используются PeerJS, Google STUN и по выбору ваш TURN. В этом режиме собеседник может видеть ваш IP. До подтверждения собеседники видят ник и ID друг друга. После подтверждения друг видит текущую карту, активный плейлист и добавленные вручную треки. Всю очередь библиотеки можно открыть отдельно. При автозагрузке зеркало видит IP и ID набора карт. Также передаются контрольная сумма записи и команды воспроизведения. Discord получает код только при включённом приглашении.|For ow2 rooms, the osu!wave server on Vercel sees your IP and relays encrypted commands. In ow1 rooms, PeerJS, Google STUN and optionally your TURN server are used. The other listener may see your IP in this mode. Listeners exchange osu! names and IDs before approval. After approval, your friend sees the current beatmap, active playlist and manually queued tracks. Sharing the full library queue is optional. Automatic downloads reveal your IP and beatmap set ID to the mirror. The app also shares a recording checksum and playback controls. Discord receives the code only if invites are enabled.|ow2 では Vercel の osu!wave サーバーが IP を取得し暗号化した操作を中継します。ow1 では PeerJS、Google STUN、任意の TURN を使用し、相手に IP が見える場合があります。承認前に osu! の名前と ID を交換します。自動ダウンロード時、ミラーに IP とマップセット ID が送られます。ライブラリの全キューは任意で共有できます。承認後は再生中のマップ、プレイリスト、手動でキューに追加した曲、音源のチェックサムと再生操作を共有します。招待時のみ Discord にコードが送られます。
+В комнатах ow2 выделенный сервер osu!wave видит IP и пересылает зашифрованные команды. Для прямой связи используется Google STUN. В комнатах ow1 используются PeerJS, Google STUN и по выбору ваш TURN. При прямом соединении собеседник может видеть ваш IP. До подтверждения собеседники видят ник и ID друг друга. После подтверждения друг видит текущую карту, активный плейлист и добавленные вручную треки. Всю очередь библиотеки можно открыть отдельно. При автозагрузке зеркало видит IP и ID набора карт. Также передаются контрольная сумма записи и команды воспроизведения. Discord получает код только при включённом приглашении.|For ow2 rooms, the dedicated osu!wave server sees your IP and relays encrypted commands. Direct connections use Google STUN. In ow1 rooms, PeerJS, Google STUN and optionally your TURN server are used. The other listener may see your IP on a direct connection. Listeners exchange osu! names and IDs before approval. After approval, your friend sees the current beatmap, active playlist and manually queued tracks. Sharing the full library queue is optional. Automatic downloads reveal your IP and beatmap set ID to the mirror. The app also shares a recording checksum and playback controls. Discord receives the code only if invites are enabled.|ow2 では osu!wave の専用サーバーが IP を取得し、暗号化した操作を中継します。直接接続には Google STUN を使用します。ow1 では PeerJS、Google STUN、任意の TURN を使用します。直接接続では相手に IP が見える場合があります。承認前に osu! の名前と ID を交換します。自動ダウンロード時、ミラーに IP とマップセット ID が送られます。ライブラリの全キューは任意で共有できます。承認後は再生中のマップ、プレイリスト、手動でキューに追加した曲、音源のチェックサムと再生操作を共有します。招待時のみ Discord にコードが送られます。
 Если карты нет, звук идёт напрямую с ПК через WebRTC (ow2). Друг и Google STUN могут видеть ваш IP.|Missing maps stream directly from the host PC via WebRTC (ow2). Your friend and Google STUN may see your IP.|マップがない場合は PC から WebRTC で直接再生します（ow2）。相手と Google STUN に IP が見える場合があります。
 Подключаем прямой звук…|Connecting direct audio…|直接接続中…
 Прямой звук · WebRTC|Direct audio · WebRTC|直接再生 · WebRTC
@@ -397,6 +604,7 @@ Nightcore · ×1,5 с повышением тона|Nightcore · ×1.5 with high
 Принять|Accept|承認
 P2P · Доступ через интернет без VPN|P2P · Internet access without VPN|P2P · VPN不要のインターネット接続
 Для облачной библиотеки войдите через osu! заново на обоих устройствах.|Sign in with osu! again on both devices for cloud sync.|クラウド同期には両方の端末でosu!に再ログインしてください。
+Библиотека прочитана не полностью. Копия в аккаунте сохранена.|Library scan incomplete. Your account copy is unchanged.|ライブラリの読み込みが未完了です。アカウントのコピーは保持されています。
 Синхронизация недоступна. Можно использовать QR.|Sync unavailable. You can use QR.|同期できません。QRを利用できます。
 Лимит запросов. Синхронизация продолжится автоматически.|Request limit reached. Sync will resume automatically.|リクエスト上限に達しました。同期は自動的に再開します。
 Список слишком большой. Используйте QR.|Library too large. Use QR.|リストが大きすぎます。QRを使ってください。
@@ -408,7 +616,7 @@ P2P · Доступ через интернет без VPN|P2P · Internet acces
 Это похоже на перенос своего MP3 на телефон. По QR вы получаете аудио с вашего ПК из карт, установленных в osu!stable или osu!lazer. Вход в игру сам по себе не открывает доступ ко всем песням.|Like copying your own MP3, QR transfers audio from maps installed in osu!stable or osu!lazer on your PC. Signing in alone does not unlock songs.|自分のMP3を移すように、QRでPCのosu!stableまたはosu!lazerにある曲を転送します。ログインだけで曲は増えません。
 Чтобы не создавать лишний трафик, дома выбирайте прямой перенос. Вне дома можно восстановить выбранные песни из последнего списка. Телефон скачает карту с hinai или Mino, сверит аудио и удалит архив. Это расходует интернет.|Use direct transfer at home to save data. Away from home, your phone can download selected maps from hinai or Mino using the last synced list, verify audio and discard the archive. This uses data.|通信量を抑えるには自宅で直接転送してください。外出先では最後のリストから選んだマップをhinai / Minoから取得し、音声を確認してアーカイブを削除します。通信量が発生します。
 Уважайте права авторов. Копируйте только разрешённую музыку для личного прослушивания. Наличие карты не даёт разрешения на распространение записи.|Respect creators. Only copy music you have permission to use for personal listening. Installing a map grants no permission to redistribute its audio.|作者の権利を尊重し、許可された音楽だけを個人で利用してください。マップの所持は再配布の許可ではありません。
-В Preview после входа через osu! сервер выдаёт ключ синхронизации. На сервере сохраняются ID карт, названия, исполнители, размеры, контрольные суммы, частые прослушивания, любимые и плейлисты с названиями. Аудио и пути остаются на ПК. Удалить список можно в Connect.|In Preview, signing in with osu! issues a sync key. The server stores map IDs, titles, artists, sizes, checksums, frequently played flags, favorites and named playlists. Audio and paths stay on your PC. Delete the list in Connect.|プレビューではosu!ログイン時に同期キーが発行され、サーバーにマップID、曲名、アーティスト、サイズ、チェックサム、よく聴く曲の印、お気に入り、プレイリスト名と内容を保存します。音声とパスはPCに残ります。Connectでリストを削除できます。
+В Preview после входа через osu! сервер выдаёт ключ синхронизации. На сервере сохраняются ID карт, названия, исполнители, размеры, контрольные суммы, частые прослушивания, любимые, плейлисты и коллекции с названиями. Аудио и пути остаются на ПК. Удалить список можно в Connect.|In Preview, signing in with osu! issues a sync key. The server stores map IDs, titles, artists, sizes, checksums, frequently played flags, favorites, named playlists and collections. Audio and paths stay on your PC. Delete the list in Connect.|プレビューではosu!ログイン時に同期キーが発行され、サーバーにマップID、曲名、アーティスト、サイズ、チェックサム、よく聴く曲の印、お気に入り、プレイリストとコレクションの名前や内容を保存します。音声とパスはPCに残ります。Connectでリストを削除できます。
 QR-код для подключения телефона|Phone pairing QR code|スマホ接続用QRコード
 Запомнить телефон на этом ПК|Remember this phone on this PC|このPCにスマホを登録する
 На этом ПК доступен только один сеанс.|This PC can only connect for one session.|このPCでは今回のみ接続できます。
@@ -493,6 +701,13 @@ QR-код для подключения телефона|Phone pairing QR code|�
 Ведущий комнаты|Room host|ホスト
 Гость комнаты|Listener|リスナー
 Можно выбирать треки|You can choose tracks|曲を選択できます
+Разрешить гостю добавлять треки в очередь|Allow guests to add songs to the queue|ゲストによるキューへの曲の追加を許可
+В очередь комнаты|Add to room queue|ルームのキューに追加
+В библиотеке нажмите «…» → «В очередь комнаты». Трек должен быть у ведущего.|In your library, choose … → Add to room queue. The host needs a copy of the song.|ライブラリで「…」→「ルームのキューに追加」を選択します。ホストが持っている曲に限ります。
+Добавлено в очередь комнаты|Added to the room queue|ルームのキューに追加しました
+Подождите немного и повторите|Wait a moment and try again|少し待ってからもう一度お試しください
+Трек уже в очереди комнаты|Already in the room queue|すでにルームのキューにあります
+Ведущий не разрешил добавлять треки|The host hasn’t enabled queue requests|ホストがキューへの追加を許可していません
 Разрешить гостю менять треки и скорость|Allow track and speed changes|曲と速度の変更を許可
 Плейлист комнаты|Room playlist|ルームのプレイリスト
 Показывать всю очередь, включая треки из библиотеки|Share the full queue, including library tracks|ライブラリの曲を含むキュー全体を共有
@@ -526,6 +741,7 @@ QR-код для подключения телефона|Phone pairing QR code|�
 Сначала включите показ трека в Discord в настройках.|Enable Discord track sharing in Settings first.|先に設定で Discord への曲の表示を有効にしてください。
 Соединяемся…|Connecting…|接続中…
 Вы ведущий. Отправьте код другу.|You’re the host. Send the code to a friend.|あなたがホストです。友達にコードを送ってください。
+Пригласите друга из списка или отправьте код комнаты.|Invite a friend from the list or share your room code.|リストからフレンドを招待するか、ルームコードを送ってください。
 Слушатель просит войти|A listener wants to join|参加リクエストが届きました
 Ждём подтверждения ведущего|Waiting for the host to accept|ホストの承認待ち
 Повторное подключение…|Reconnecting…|再接続中…
@@ -621,6 +837,16 @@ a.ppy.sh и assets.ppy.sh отдают аватары и обложки, b.ppy.s
 Проверьте ник и соединение. Профиль не удалось загрузить.|Could not load profile. Check the name and your connection.|読み込めません。ユーザー名と接続を確認してください。
 Обновлено|Synced|最終同期
 Обновления|Updates|更新
+История обновлений|Release history|更新履歴
+Размещение|Placement|配置
+Только на панели задач|Taskbar only|タスクバー内のみ
+Рядом с панелью задач|Beside the taskbar|タスクバーの横
+Исходная обложка|Original cover|元のジャケット
+Других обложек в библиотеке нет.|No other covers in your library.|ライブラリに他のジャケットはありません。
+Обложка недоступна|Cover unavailable|ジャケットを読み込めません
+Новый выпуск|New release|新しいリリース
+Не удалось обновить историю. Показаны сохранённые версии.|Couldn’t refresh. Showing saved releases.|更新できませんでした。保存済みの履歴を表示しています。
+Не удалось загрузить историю обновлений.|Couldn’t load release history.|更新履歴を読み込めませんでした。
 Показывать трек в Discord|Show current track in Discord|Discord に再生中の曲を表示
 Трек, исполнитель, обложка osu!, мод и прогресс|Track, artist, osu! cover, mod and progress|曲名・アーティスト・osu! のカバー・MOD・再生位置
 Включите трек, чтобы показать статус|Play a track to share your activity|曲を再生すると表示されます
@@ -660,6 +886,9 @@ Discord не принял статус. Если ошибка повторитс
 Период|Period|期間
 За всё время|All time|全期間
 Сохранить PNG|Save PNG|PNG で保存
+Копировать изображение|Copy image|画像をコピー
+Изображение скопировано|Image copied|画像をコピーしました
+Не удалось скопировать изображение|Could not copy image|画像をコピーできませんでした
 Подробная статистика с|Detailed stats since|詳細な集計の開始日
 Дней с музыкой|Listening days|音楽を聴いた日数
 Самый активный день|Busiest day|一番聴いた日
@@ -667,7 +896,7 @@ Discord не принял статус. Если ошибка повторитс
 Сообщить об ошибке|Report an issue|問題を報告
 Реле osu!wave и прямое соединение|osu!wave relay and direct connection|osu!wave リレーと直接接続
 Синхронизация напрямую · WebRTC|Direct sync · WebRTC|直接同期 · WebRTC
-Синхронизация через Vercel|Sync via Vercel|Vercel 経由で同期
+Синхронизация через сервер osu!wave|Sync via the osu!wave server|osu!wave サーバー経由で同期
 Восстанавливаем соединение…|Reconnecting…|再接続中…
 Реле osu!wave|osu!wave relay|osu!wave リレー
 Прямое соединение|Direct connection|直接接続
@@ -898,10 +1127,28 @@ osu!wave — бесплатный независимый плеер для со�
 След за курсором|Cursor trail|カーソルの軌跡
 Не удалось открыть курсор. Выберите скин с cursor.png или видимый PNG до 1024 × 1024 и 2 МБ.|Could not load cursor. Choose a skin with cursor.png or a visible PNG up to 1024 × 1024 and 2 MB.|スキン内の cursor.png または 1024 × 1024、2 MB 以内の透明でない PNG を選択してください。
 Не удалось сохранить курсор|Could not save cursor|カーソルを保存できませんでした
+Направление спектра|Spectrum direction|スペクトラムの向き
+Из центра|From center|中央から
+Маркер перемотки|Seek marker|シークマーカー
+Зимнее оформление|Winter decorations|冬の飾り
+Снег|Snow|雪
+Вид снега|Snow style|雪の種類
+Обычный|Classic|通常
+Круги|Circles|丸
+Гирлянда|String lights|イルミネーション
+Без анимаций снег остаётся неподвижным.|Snow stays still when animations are off.|アニメーションがオフの場合、雪は動きません。
+Линия|Line|線
+Наушники|Headphones|ヘッドホン
+Вид плеера|Player view|プレーヤーの外観
+Стиль визуализатора|Visualizer style|波形スタイル
+Столбики|Bars|バー
+Показывать пластинку|Show record|レコードを表示
 Вращение пластинки|Spin the record|レコードを回転
 Ударные в Nightcore|Nightcore drums|Nightcore のドラム
 Аудио|Audio|オーディオ
 Плавный переход|Crossfade|クロスフェード
+Плавная смена вручную (1 с)|Crossfade manual skips (1 s)|手動切り替え時にクロスフェード（1秒）
+По умолчанию самая сложная карта|Prefer the highest star rating|星の数が最も多い譜面を優先
 Выкл.|Off|オフ
 Выравнивать громкость треков|Normalize track volume|曲ごとの音量を揃える
 Эквалайзер|Equalizer|イコライザー
@@ -943,6 +1190,19 @@ osu!wave — бесплатный независимый плеер для со�
 Дождитесь завершения загрузки|Wait for the download to finish|ダウンロードの完了をお待ちください
 В очереди|Queued|待機中
 Загрузка отменена|Download cancelled|ダウンロードをキャンセルしました
+Скачать для проверки|Test download|テストダウンロード
+Скачает и проверит файл обновления, затем удалит его без установки.|Downloads and verifies the update file, then deletes it without installing it.|更新ファイルをダウンロードして検証し、インストールせずに削除します。
+Подключение к GitHub…|Connecting to GitHub…|GitHub に接続中…
+Проверяем файл…|Verifying file…|ファイルを検証中…
+Файл проверен и удалён|File verified and deleted|ファイルの検証と削除が完了しました
+Не удалось скачать или проверить файл.|Could not download or verify the file.|ファイルをダウンロードまたは検証できませんでした。
+МБ/с|MB/s|MB/秒
+Мбит/с|Mbps|Mbps
+КБ/с|KB/s|KB/秒
+сек.|s|秒
+МБ|MB|MB
+ГБ|GB|GB
+КБ|KB|KB
 Загрузка|Downloading|ダウンロード中
 Карты без доступного аудио|Beatmaps with missing audio|音源のないマップ
 Технические подробности|Technical details|エラーの詳細
@@ -979,6 +1239,8 @@ osu!wave — бесплатный независимый плеер для со�
 Добавить папку|Add folder|フォルダーを追加
 Превью с osu!|Preview from osu!|osu! で試聴
 Вставьте ссылку на набор карт или его номер, чтобы послушать фрагмент без установки карты.|Paste a beatmap set link or ID to listen to a preview without installing it.|ビートマップセットのリンクまたは ID を入力すると、インストールせずに試聴できます。
+Ссылка на трек или карту|Track or beatmap link|曲またはマップのリンク
+Вставьте ссылку на трек osu!wave или набор карт osu!. Для скачивания карты может потребоваться вход на сайте.|Paste an osu!wave track link or an osu! beatmap set link. You may need to sign in to download a map.|osu!wave の曲または osu! のマップセットのリンクを貼り付けてください。ダウンロードにはサイトへのログインが必要な場合があります。
 Ссылка на карту|Beatmap link|ビートマップのリンク
 Слушать|Listen|聴く
 Выбор темы|Select a theme|テーマを選択
@@ -1040,6 +1302,8 @@ PNG, JPG или WebP до 8 МБ|PNG, JPG or WebP up to 8 MB|8 MB 以下の PNG�
 Джаз-клуб|Jazz club|ジャズクラブ
 Гроза|Thunderstorm|雷雨
 Кошачьи сны|Catnap|猫の夢
+Синий час|Blue Hour|ブルーアワー
+Зелёный чай|Green Tea|緑茶
 Классика|Classic|クラシック
 Зима|Winter|冬
 Весна|Spring|春
@@ -1054,6 +1318,13 @@ PNG, JPG или WebP до 8 МБ|PNG, JPG or WebP up to 8 MB|8 MB 以下の PNG�
 Треков не найдено|No tracks found|該当する曲がありません
 Сначала новые|Newest first|新しい順
 По названию|Title|曲名順
+Часто в lazer|Most played in lazer|lazer プレイ数順
+Недавно в lazer|Recently played in lazer|lazer 最近のプレイ順
+Часто играю в lazer|Most played in lazer|lazer でよく遊ぶ曲
+Недавно играл в lazer|Recently played in lazer|lazer で最近遊んだ曲
+Сыграйте карты в osu!lazer|Play beatmaps in osu!lazer|osu!lazer で譜面をプレイ
+Сыграно в lazer|Played in lazer|lazer でのプレイ数
+Последняя игра в lazer|Last played in lazer|lazer での最終プレイ
 Убрать из плеера|Remove from player|プレイヤーから削除
 Не все папки прочитаны. Подробности в настройках папок.|Some folders could not be read. See Folders for details.|読み込めないフォルダーがあります。フォルダー設定を確認してください。
 Ищем превью…|Looking for preview…|試聴音源を検索中…
@@ -1086,16 +1357,687 @@ PNG, JPG или WebP до 8 МБ|PNG, JPG or WebP up to 8 MB|8 MB 以下の PNG�
 превью|preview|試聴
 Открыть страницу карты для скачивания|Download from the osu! page|osu! のページからダウンロード
 Ошибка чтения библиотеки|Could not read library|ライブラリを読み込めません
+Исполнитель A–Z|Artist A–Z|アーティスト A–Z
+Исполнитель Z–A|Artist Z–A|アーティスト Z–A
+Сначала короткие|Shortest first|短い順
+Сначала длинные|Longest first|長い順
+Ошибка темы|Invalid theme or file error|テーマのエラー
+Предпросмотр|Preview|プレビュー
 Недоступная папка|Folder unavailable|フォルダーを開けません`.split('\n').map(line=>{
   const [ru,en,ja]=line.split('|')
   return [ru,{ru,en,ja}]
 }))
+const extraLanguages={
+de:()=>({
+  "Sync listening stats and badges": "Hörstatistik und Abzeichen synchronisieren",
+  "Applies to new accounts on this PC. Data stays on this device until you sign in.": "Gilt für neue Konten auf diesem PC. Bis zur Anmeldung bleiben die Daten auf dem Gerät.",
+  "Saves badges, track titles and listening stats to your account.": "Speichert Abzeichen, Songtitel und Hörstatistiken in deinem Konto.",
+  "New plays stay on this PC. Your existing backup is kept.": "Neue Wiedergaben bleiben auf diesem PC. Deine Sicherung bleibt erhalten.",
+  "Progress restored. Sync is on.": "Fortschritt wiederhergestellt. Synchronisierung aktiv.",
+  "By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.": "Bei der Anmeldung werden Abzeichen, Songtitel, Künstler und bisherige Hörstatistiken dieses PCs standardmäßig synchronisiert. Du kannst die Synchronisierung unter Allgemein deaktivieren. Die Sicherung bleibt erhalten.",
+  "Enable sync": "Synchronisierung aktivieren",
+  "Disable sync": "Synchronisierung deaktivieren",
+  "Headphones": "Kopfhörer",
+  "Line": "Linie",
+  "Seek marker": "Positionsmarke",
+  "From center": "Von der Mitte",
+  "Spectrum direction": "Spektrumrichtung",
+  "When paused or switched off, the player shows regular bars.": "Bei Pause oder ausgeschalteter Visualisierung erscheinen normale Balken.",
+  "Record label": "Schallplatte anpassen",
+  "Show record": "Schallplatte anzeigen",
+  "Bars": "Balken",
+  "Visualizer style": "Visualisierungsstil",
+  "Player view": "Player-Ansicht",
+  "No matches": "Keine Treffer",
+  "Room": "Raum",
+  "Remove from favorites": "Aus Favoriten entfernen",
+  "osu! gallery": "osu!-Galerie",
+  "Performance": "Leistung",
+  "Cancel": "Abbrechen",
+  "Loading…": "Lädt…",
+  "Export": "Exportieren",
+  "Import": "Importieren",
+  "Done": "Fertig",
+  "Preview": "Vorschau",
+  "Themes": "Designs",
+  "Mini player": "Miniplayer",
+  "Capsule": "Kapsel",
+  "Shuffle": "Zufällig",
+  "Queue": "Warteliste",
+  "Now playing": "Aktueller Titel",
+  "Up next": "Als Nächstes",
+  "Next": "Weiter",
+  "Library": "Bibliothek",
+  "System default": "Systemstandard",
+  "Create room": "Raum erstellen",
+  "Room code": "Raumcode",
+  "Accept": "Annehmen",
+  "Decline": "Ablehnen",
+  "Leave room": "Raum verlassen",
+  "Listener": "Gast",
+  "Allow track and speed changes": "Titel- und Tempowechsel erlauben",
+  "Back to player": "Zurück zum Player",
+  "Catch up": "Aufholen",
+  "Listening together": "Gemeinsam hören",
+  "Host paused playback": "Host hat pausiert",
+  "Connecting…": "Verbinde…",
+  "Reconnecting…": "Verbinde erneut…",
+  "Room closed": "Raum geschlossen",
+  "Sign in with osu!": "Mit osu! anmelden",
+  "Signed in": "Angemeldet",
+  "Cover": "Cover",
+  "Choose cover": "Cover wählen",
+  "Use track artwork": "Songcover",
+  "Visualizer": "Visualisierung",
+  "Playlists": "Wiedergabelisten",
+  "Collections": "Sammlungen",
+  "Add to playlist": "Zur Playlist hinzufügen",
+  "New playlist": "Neue Playlist",
+  "Edit playlist": "Playlist bearbeiten",
+  "Updates": "Updates",
+  "Connections": "Verbindungen",
+  "Update available": "Update verfügbar",
+  "Dismiss this update": "Dieses Update ausblenden",
+  "Update": "Aktualisieren",
+  "Lyrics": "Songtext",
+  "Official osu! website": "Offizielle osu!-Website",
+  "Mixer": "Mixer",
+  "Paste lyrics": "Songtext einfügen",
+  "Change sort order": "Sortierung ändern",
+  "Refresh": "Aktualisieren",
+  "Song, artist or mapper": "Titel, Interpret oder Mapper",
+  "All": "Alle",
+  "Favorites": "Favoriten",
+  "Settings": "Einstellungen",
+  "Language": "Sprache",
+  "Appearance": "Design",
+  "Support the creator": "Entwickler unterstützen",
+  "Free": "Frei",
+  "System": "System",
+  "Large": "Groß",
+  "Shape": "Form",
+  "Rounded": "Abgerundet",
+  "Rectangle": "Rechteck",
+  "Background": "Hintergrund",
+  "Theme": "Design",
+  "Fade": "Verlauf",
+  "With vinyl": "Mit Vinyl",
+  "Static": "Statisch",
+  "Progress": "Fortschritt",
+  "Text": "Text",
+  "Monochrome": "Monochrom",
+  "Auto": "Auto",
+  "Hide capsule": "Kapsel ausblenden",
+  "Wave": "Welle",
+  "Title": "Titel",
+  "Graphite": "Graphit",
+  "Light": "Hell",
+  "Midnight": "Mitternacht",
+  "Custom": "Eigene",
+  "Center": "Mitte",
+  "Off": "Aus",
+  "Equalizer": "Equalizer",
+  "Flat": "Neutral",
+  "Bass boost": "Mehr Bass",
+  "Vocals": "Gesang",
+  "Electronic": "Elektronisch",
+  "Reset to defaults": "Zurücksetzen",
+  "Beatmaps": "Beatmaps",
+  "Original": "Original",
+  "Player": "Player",
+  "Save": "Speichern",
+  "Apply": "Anwenden",
+  "Play": "Abspielen",
+  "Pause": "Pause",
+  "Left": "Links",
+  "Right": "Rechts",
+  "Size": "Größe",
+  "Classic": "Klassisch",
+  "Newest first": "Neueste zuerst",
+  "Artist A–Z": "Interpret A–Z",
+  "Artist Z–A": "Interpret Z–A",
+  "Shortest first": "Kürzeste zuerst",
+  "Longest first": "Längste zuerst",
+  "Invalid theme or file error": "Datei- oder Designfehler"
+}),
+es:()=>({
+  "Sync listening stats and badges": "Sincronizar estadísticas e insignias",
+  "Applies to new accounts on this PC. Data stays on this device until you sign in.": "Se aplica a las cuentas nuevas de este PC. Los datos se quedan en el dispositivo hasta que inicies sesión.",
+  "Saves badges, track titles and listening stats to your account.": "Guarda las insignias, los títulos de las canciones y las estadísticas de escucha en tu cuenta.",
+  "New plays stay on this PC. Your existing backup is kept.": "Las nuevas reproducciones se quedan en este PC. Se conserva la copia anterior.",
+  "Progress restored. Sync is on.": "Progreso restaurado. Sincronización activada.",
+  "By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.": "Por defecto, al iniciar sesión se sincronizan las insignias, los títulos, los artistas y las estadísticas de escucha de este PC. Puedes desactivar la sincronización en General sin perder tu copia anterior.",
+  "Enable sync": "Activar sincronización",
+  "Disable sync": "Desactivar sincronización",
+  "Headphones": "Auriculares",
+  "Line": "Línea",
+  "Seek marker": "Marcador de posición",
+  "From center": "Desde el centro",
+  "Spectrum direction": "Dirección del espectro",
+  "When paused or switched off, the player shows regular bars.": "En pausa o al desactivarlo se muestran barras normales.",
+  "Record label": "Personalizar disco",
+  "Show record": "Mostrar disco",
+  "Bars": "Barras",
+  "Visualizer style": "Estilo del visualizador",
+  "Player view": "Aspecto del reproductor",
+  "No matches": "Sin resultados",
+  "Room": "Sala",
+  "Remove from favorites": "Quitar de favoritos",
+  "osu! gallery": "Galería de osu!",
+  "Performance": "Rendimiento",
+  "Cancel": "Cancelar",
+  "Loading…": "Cargando…",
+  "Export": "Exportar",
+  "Import": "Importar",
+  "Done": "Listo",
+  "Preview": "Vista previa",
+  "Themes": "Temas",
+  "Mini player": "Minirreproductor",
+  "Capsule": "Cápsula",
+  "Shuffle": "Aleatorio",
+  "Queue": "Cola",
+  "Now playing": "Reproduciendo",
+  "Up next": "A continuación",
+  "Next": "Siguiente",
+  "Library": "Biblioteca",
+  "System default": "Del sistema",
+  "Create room": "Crear sala",
+  "Room code": "Código de sala",
+  "Accept": "Aceptar",
+  "Decline": "Rechazar",
+  "Leave room": "Salir de la sala",
+  "Listener": "Oyente",
+  "Allow track and speed changes": "Permitir cambiar canción y velocidad",
+  "Back to player": "Volver al reproductor",
+  "Catch up": "Sincronizar",
+  "Listening together": "Escucha conjunta",
+  "Host paused playback": "El anfitrión pausó la música",
+  "Connecting…": "Conectando…",
+  "Reconnecting…": "Reconectando…",
+  "Room closed": "Sala cerrada",
+  "Sign in with osu!": "Entrar con osu!",
+  "Signed in": "Sesión iniciada",
+  "Cover": "Portada",
+  "Choose cover": "Elegir portada",
+  "Use track artwork": "Portadas de canciones",
+  "Visualizer": "Visualizador",
+  "Playlists": "Listas",
+  "Collections": "Colecciones",
+  "Add to playlist": "Añadir a lista",
+  "New playlist": "Nueva lista",
+  "Edit playlist": "Editar lista",
+  "Updates": "Actualizaciones",
+  "Connections": "Conexiones",
+  "Update available": "Nueva versión",
+  "Dismiss this update": "Ocultar esta versión",
+  "Update": "Actualizar",
+  "Lyrics": "Letra",
+  "Official osu! website": "Sitio oficial de osu!",
+  "Mixer": "Mezclador",
+  "Paste lyrics": "Pegar letra",
+  "Change sort order": "Cambiar orden",
+  "Refresh": "Actualizar",
+  "Song, artist or mapper": "Canción, artista o creador",
+  "All": "Todas",
+  "Favorites": "Favoritos",
+  "Settings": "Ajustes",
+  "Language": "Idioma",
+  "Appearance": "Apariencia",
+  "Support the creator": "Apoyar al creador",
+  "Free": "Libre",
+  "System": "Sistema",
+  "Large": "Grande",
+  "Shape": "Forma",
+  "Rounded": "Redondeada",
+  "Rectangle": "Rectángulo",
+  "Background": "Fondo",
+  "Theme": "Tema",
+  "Fade": "Degradado",
+  "With vinyl": "Con vinilo",
+  "Static": "Estática",
+  "Progress": "Progreso",
+  "Text": "Texto",
+  "Monochrome": "Monocromo",
+  "Auto": "Auto",
+  "Hide capsule": "Ocultar cápsula",
+  "Wave": "Onda",
+  "Title": "Título",
+  "Graphite": "Grafito",
+  "Light": "Claro",
+  "Midnight": "Medianoche",
+  "Custom": "Personalizado",
+  "Center": "Centro",
+  "Off": "No",
+  "Equalizer": "Ecualizador",
+  "Flat": "Plano",
+  "Bass boost": "Más graves",
+  "Vocals": "Voces",
+  "Electronic": "Electrónica",
+  "Reset to defaults": "Restablecer ajustes",
+  "Beatmaps": "Mapas",
+  "Original": "Original",
+  "Player": "Reproductor",
+  "Save": "Guardar",
+  "Apply": "Aplicar",
+  "Play": "Reproducir",
+  "Pause": "Pausar",
+  "Left": "Izquierda",
+  "Right": "Derecha",
+  "Size": "Tamaño",
+  "Classic": "Clásico",
+  "Newest first": "Más recientes",
+  "Artist A–Z": "Artista A–Z",
+  "Artist Z–A": "Artista Z–A",
+  "Shortest first": "Más cortas primero",
+  "Longest first": "Más largas primero",
+  "Invalid theme or file error": "Error de archivo o tema"
+}),
+fr:()=>({
+  "Sync listening stats and badges": "Synchroniser les statistiques et les badges",
+  "Applies to new accounts on this PC. Data stays on this device until you sign in.": "Pour les nouveaux comptes sur ce PC. Les données restent sur cet appareil jusqu’à la connexion.",
+  "Saves badges, track titles and listening stats to your account.": "Enregistre les badges, les titres et les statistiques d’écoute dans ton compte.",
+  "New plays stay on this PC. Your existing backup is kept.": "Les nouvelles écoutes restent sur ce PC. Ta sauvegarde est conservée.",
+  "Progress restored. Sync is on.": "Progression restaurée. Synchronisation activée.",
+  "By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.": "Par défaut, la connexion synchronise les badges, les titres, les artistes et les statistiques d’écoute déjà présentes sur ce PC. Tu peux désactiver la synchronisation dans Général sans perdre ta sauvegarde.",
+  "Enable sync": "Activer la synchronisation",
+  "Disable sync": "Désactiver la synchronisation",
+  "Headphones": "Casque",
+  "Line": "Ligne",
+  "Seek marker": "Curseur de lecture",
+  "From center": "Du centre",
+  "Spectrum direction": "Sens du spectre",
+  "When paused or switched off, the player shows regular bars.": "En pause ou après désactivation, les barres classiques restent visibles.",
+  "Record label": "Personnaliser le disque",
+  "Show record": "Afficher le disque",
+  "Bars": "Barres",
+  "Visualizer style": "Style du visualiseur",
+  "Player view": "Apparence du lecteur",
+  "No matches": "Aucun résultat",
+  "Room": "Salon",
+  "Remove from favorites": "Retirer des favoris",
+  "osu! gallery": "Galerie osu!",
+  "Performance": "Performances",
+  "Cancel": "Annuler",
+  "Loading…": "Chargement…",
+  "Export": "Exporter",
+  "Import": "Importer",
+  "Done": "Terminé",
+  "Preview": "Aperçu",
+  "Themes": "Thèmes",
+  "Mini player": "Mini-lecteur",
+  "Capsule": "Capsule",
+  "Shuffle": "Aléatoire",
+  "Queue": "File",
+  "Now playing": "En écoute",
+  "Up next": "À suivre",
+  "Next": "Suivant",
+  "Library": "Bibliothèque",
+  "System default": "Système",
+  "Create room": "Créer un salon",
+  "Room code": "Code du salon",
+  "Accept": "Accepter",
+  "Decline": "Refuser",
+  "Leave room": "Quitter le salon",
+  "Listener": "Auditeur",
+  "Allow track and speed changes": "Autoriser le changement de titre et de vitesse",
+  "Back to player": "Retour au lecteur",
+  "Catch up": "Synchroniser",
+  "Listening together": "Écoute à deux",
+  "Host paused playback": "Lecture suspendue par l’hôte",
+  "Connecting…": "Connexion…",
+  "Reconnecting…": "Reconnexion…",
+  "Room closed": "Salon fermé",
+  "Sign in with osu!": "Connexion avec osu!",
+  "Signed in": "Connecté",
+  "Cover": "Pochette",
+  "Choose cover": "Choisir une pochette",
+  "Use track artwork": "Pochettes des titres",
+  "Visualizer": "Visualiseur",
+  "Playlists": "Playlists",
+  "Collections": "Collections",
+  "Add to playlist": "Ajouter à une playlist",
+  "New playlist": "Nouvelle playlist",
+  "Edit playlist": "Modifier la playlist",
+  "Updates": "Mises à jour",
+  "Connections": "Connexions",
+  "Update available": "Mise à jour",
+  "Dismiss this update": "Masquer cette version",
+  "Update": "Mettre à jour",
+  "Lyrics": "Paroles",
+  "Official osu! website": "Site officiel osu!",
+  "Mixer": "Mixeur",
+  "Paste lyrics": "Coller les paroles",
+  "Change sort order": "Modifier le tri",
+  "Refresh": "Actualiser",
+  "Song, artist or mapper": "Titre, artiste ou mappeur",
+  "All": "Tout",
+  "Favorites": "Favoris",
+  "Settings": "Paramètres",
+  "Language": "Langue",
+  "Appearance": "Apparence",
+  "Support the creator": "Soutenir le créateur",
+  "Free": "Disponible",
+  "System": "Système",
+  "Large": "Grand",
+  "Shape": "Forme",
+  "Rounded": "Arrondie",
+  "Rectangle": "Rectangle",
+  "Background": "Fond",
+  "Theme": "Thème",
+  "Fade": "Dégradé",
+  "With vinyl": "Avec vinyle",
+  "Static": "Fixe",
+  "Progress": "Progression",
+  "Text": "Texte",
+  "Monochrome": "Monochrome",
+  "Auto": "Auto",
+  "Hide capsule": "Masquer la capsule",
+  "Wave": "Onde",
+  "Title": "Titre",
+  "Graphite": "Graphite",
+  "Light": "Clair",
+  "Midnight": "Minuit",
+  "Custom": "Personnalisé",
+  "Center": "Centre",
+  "Off": "Non",
+  "Equalizer": "Égaliseur",
+  "Flat": "Neutre",
+  "Bass boost": "Basses renforcées",
+  "Vocals": "Voix",
+  "Electronic": "Électro",
+  "Reset to defaults": "Réglages par défaut",
+  "Beatmaps": "Beatmaps",
+  "Original": "Original",
+  "Player": "Lecteur",
+  "Save": "Enregistrer",
+  "Apply": "Appliquer",
+  "Play": "Écouter",
+  "Pause": "Pause",
+  "Left": "Gauche",
+  "Right": "Droite",
+  "Size": "Taille",
+  "Classic": "Classique",
+  "Newest first": "Plus récents",
+  "Artist A–Z": "Artiste A–Z",
+  "Artist Z–A": "Artiste Z–A",
+  "Shortest first": "Durée croissante",
+  "Longest first": "Durée décroissante",
+  "Invalid theme or file error": "Erreur de fichier ou de thème"
+}),
+pt:()=>({
+  "Sync listening stats and badges": "Sincronizar estatísticas e emblemas",
+  "Applies to new accounts on this PC. Data stays on this device until you sign in.": "Para novas contas neste PC. Os dados ficam no dispositivo até você entrar.",
+  "Saves badges, track titles and listening stats to your account.": "Salva os emblemas, títulos das músicas e estatísticas de reprodução na sua conta.",
+  "New plays stay on this PC. Your existing backup is kept.": "As novas reproduções ficam neste PC. Seu backup é mantido.",
+  "Progress restored. Sync is on.": "Progresso restaurado. Sincronização ativada.",
+  "By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.": "Por padrão, ao entrar, os emblemas, títulos, artistas e estatísticas de reprodução deste PC são sincronizados. Você pode desativar a sincronização em Geral sem perder o backup.",
+  "Enable sync": "Ativar sincronização",
+  "Disable sync": "Desativar sincronização",
+  "Headphones": "Fones de ouvido",
+  "Line": "Linha",
+  "Seek marker": "Marcador de posição",
+  "From center": "Do centro",
+  "Spectrum direction": "Direção do espectro",
+  "When paused or switched off, the player shows regular bars.": "Em pausa ou com o efeito desligado, aparecem barras normais.",
+  "Record label": "Personalizar disco",
+  "Show record": "Mostrar disco",
+  "Bars": "Barras",
+  "Visualizer style": "Estilo do visualizador",
+  "Player view": "Aparência do player",
+  "No matches": "Sem resultados",
+  "Room": "Sala",
+  "Remove from favorites": "Remover dos favoritos",
+  "osu! gallery": "Galeria do osu!",
+  "Performance": "Desempenho",
+  "Cancel": "Cancelar",
+  "Loading…": "Carregando…",
+  "Export": "Exportar",
+  "Import": "Importar",
+  "Done": "Concluído",
+  "Preview": "Prévia",
+  "Themes": "Temas",
+  "Mini player": "Miniplayer",
+  "Capsule": "Cápsula",
+  "Shuffle": "Aleatório",
+  "Queue": "Fila",
+  "Now playing": "Tocando",
+  "Up next": "A seguir",
+  "Next": "Próxima",
+  "Library": "Biblioteca",
+  "System default": "Do sistema",
+  "Create room": "Criar sala",
+  "Room code": "Código da sala",
+  "Accept": "Aceitar",
+  "Decline": "Recusar",
+  "Leave room": "Sair da sala",
+  "Listener": "Ouvinte",
+  "Allow track and speed changes": "Permitir trocar música e velocidade",
+  "Back to player": "Voltar ao player",
+  "Catch up": "Sincronizar",
+  "Listening together": "Ouvindo juntos",
+  "Host paused playback": "O anfitrião pausou a música",
+  "Connecting…": "Conectando…",
+  "Reconnecting…": "Reconectando…",
+  "Room closed": "Sala fechada",
+  "Sign in with osu!": "Entrar com osu!",
+  "Signed in": "Conectado",
+  "Cover": "Capa",
+  "Choose cover": "Escolher capa",
+  "Use track artwork": "Capas das faixas",
+  "Visualizer": "Visualizador",
+  "Playlists": "Playlists",
+  "Collections": "Coleções",
+  "Add to playlist": "Adicionar à playlist",
+  "New playlist": "Nova playlist",
+  "Edit playlist": "Editar playlist",
+  "Updates": "Atualizações",
+  "Connections": "Conexões",
+  "Update available": "Nova versão",
+  "Dismiss this update": "Ocultar esta versão",
+  "Update": "Atualizar",
+  "Lyrics": "Letra",
+  "Official osu! website": "Site oficial do osu!",
+  "Mixer": "Mixer",
+  "Paste lyrics": "Colar letra",
+  "Change sort order": "Alterar ordem",
+  "Refresh": "Atualizar",
+  "Song, artist or mapper": "Música, artista ou mapper",
+  "All": "Todas",
+  "Favorites": "Favoritos",
+  "Settings": "Configurações",
+  "Language": "Idioma",
+  "Appearance": "Aparência",
+  "Support the creator": "Apoiar o criador",
+  "Free": "Livre",
+  "System": "Sistema",
+  "Large": "Grande",
+  "Shape": "Forma",
+  "Rounded": "Arredondada",
+  "Rectangle": "Retângulo",
+  "Background": "Fundo",
+  "Theme": "Tema",
+  "Fade": "Gradiente",
+  "With vinyl": "Com vinil",
+  "Static": "Estática",
+  "Progress": "Progresso",
+  "Text": "Texto",
+  "Monochrome": "Monocromático",
+  "Auto": "Auto",
+  "Hide capsule": "Ocultar cápsula",
+  "Wave": "Onda",
+  "Title": "Título",
+  "Graphite": "Grafite",
+  "Light": "Claro",
+  "Midnight": "Meia-noite",
+  "Custom": "Personalizado",
+  "Center": "Centro",
+  "Off": "Não",
+  "Equalizer": "Equalizador",
+  "Flat": "Neutro",
+  "Bass boost": "Mais graves",
+  "Vocals": "Vozes",
+  "Electronic": "Eletrônica",
+  "Reset to defaults": "Restaurar padrões",
+  "Beatmaps": "Mapas",
+  "Original": "Original",
+  "Player": "Reprodutor",
+  "Save": "Salvar",
+  "Apply": "Aplicar",
+  "Play": "Reproduzir",
+  "Pause": "Pausar",
+  "Left": "Esquerda",
+  "Right": "Direita",
+  "Size": "Tamanho",
+  "Classic": "Clássico",
+  "Newest first": "Mais recentes",
+  "Artist A–Z": "Artista A–Z",
+  "Artist Z–A": "Artista Z–A",
+  "Shortest first": "Mais curtas primeiro",
+  "Longest first": "Mais longas primeiro",
+  "Invalid theme or file error": "Erro de arquivo ou tema"
+}),
+zh:()=>({
+  "Sync listening stats and badges": "同步收听统计和徽章",
+  "Applies to new accounts on this PC. Data stays on this device until you sign in.": "适用于此电脑上的新账号。登录前数据仅保存在本机。",
+  "Saves badges, track titles and listening stats to your account.": "将徽章、曲名和收听统计保存到你的账号。",
+  "New plays stay on this PC. Your existing backup is kept.": "新的播放记录仅保存在本机。已有备份将保留。",
+  "Progress restored. Sync is on.": "进度已恢复，同步已开启。",
+  "By default, signing in syncs badges, track titles, artists and listening stats, including existing stats on this PC. You can turn this off in General settings and keep your existing backup.": "登录时默认同步徽章、曲名、艺术家和收听统计，包括此电脑上已有的统计数据。你可以在常规设置中关闭同步，已有备份会保留。",
+  "Enable sync": "开启同步",
+  "Disable sync": "关闭同步",
+  "Headphones": "耳机",
+  "Line": "直线",
+  "Seek marker": "播放位置标记",
+  "From center": "从中心",
+  "Spectrum direction": "频谱方向",
+  "When paused or switched off, the player shows regular bars.": "暂停或关闭时显示普通柱状图。",
+  "Record label": "自定义唱片",
+  "Show record": "显示唱片",
+  "Bars": "柱状",
+  "Visualizer style": "可视化样式",
+  "Player view": "播放器外观",
+  "No matches": "无匹配结果",
+  "Room": "房间",
+  "Remove from favorites": "取消收藏",
+  "osu! gallery": "osu! 图库",
+  "Performance": "性能",
+  "Cancel": "取消",
+  "Loading…": "加载中…",
+  "Export": "导出",
+  "Import": "导入",
+  "Done": "完成",
+  "Preview": "预览",
+  "Themes": "主题",
+  "Mini player": "迷你播放器",
+  "Capsule": "胶囊",
+  "Shuffle": "随机播放",
+  "Queue": "队列",
+  "Now playing": "正在播放",
+  "Up next": "下一首",
+  "Next": "下一首",
+  "Library": "曲库",
+  "System default": "跟随系统",
+  "Create room": "创建房间",
+  "Room code": "房间码",
+  "Accept": "接受",
+  "Decline": "拒绝",
+  "Leave room": "离开房间",
+  "Listener": "听众",
+  "Allow track and speed changes": "允许切换歌曲和调整速度",
+  "Back to player": "返回播放器",
+  "Catch up": "同步进度",
+  "Listening together": "一起听歌",
+  "Host paused playback": "房主已暂停",
+  "Connecting…": "正在连接…",
+  "Reconnecting…": "正在重连…",
+  "Room closed": "房间已关闭",
+  "Sign in with osu!": "使用 osu! 登录",
+  "Signed in": "已登录",
+  "Cover": "封面",
+  "Choose cover": "选择封面",
+  "Use track artwork": "使用歌曲封面",
+  "Visualizer": "可视化",
+  "Playlists": "播放列表",
+  "Collections": "收藏集",
+  "Add to playlist": "添加到歌单",
+  "New playlist": "新建歌单",
+  "Edit playlist": "编辑歌单",
+  "Updates": "更新",
+  "Connections": "连接",
+  "Update available": "发现新版本",
+  "Dismiss this update": "忽略此版本",
+  "Update": "更新",
+  "Lyrics": "歌词",
+  "Official osu! website": "osu! 官网",
+  "Mixer": "混音",
+  "Paste lyrics": "粘贴歌词",
+  "Change sort order": "更改排序",
+  "Refresh": "刷新",
+  "Song, artist or mapper": "曲名、艺人或谱师",
+  "All": "全部",
+  "Favorites": "收藏",
+  "Settings": "设置",
+  "Language": "语言",
+  "Appearance": "外观",
+  "Support the creator": "支持作者",
+  "Free": "可用",
+  "System": "跟随系统",
+  "Large": "大",
+  "Shape": "形状",
+  "Rounded": "圆角",
+  "Rectangle": "矩形",
+  "Background": "背景",
+  "Theme": "主题",
+  "Fade": "渐变",
+  "With vinyl": "黑胶唱片",
+  "Static": "静态",
+  "Progress": "进度",
+  "Text": "文字",
+  "Monochrome": "单色",
+  "Auto": "自动",
+  "Hide capsule": "隐藏胶囊",
+  "Wave": "波形",
+  "Title": "标题",
+  "Graphite": "石墨",
+  "Light": "浅色",
+  "Midnight": "午夜",
+  "Custom": "自定义",
+  "Center": "居中",
+  "Off": "关闭",
+  "Equalizer": "均衡器",
+  "Flat": "原声",
+  "Bass boost": "低音增强",
+  "Vocals": "人声",
+  "Electronic": "电子",
+  "Reset to defaults": "恢复默认设置",
+  "Beatmaps": "谱面",
+  "Original": "原图",
+  "Player": "播放器",
+  "Save": "保存",
+  "Apply": "应用",
+  "Play": "播放",
+  "Pause": "暂停",
+  "Left": "左",
+  "Right": "右",
+  "Size": "大小",
+  "Classic": "经典",
+  "Newest first": "最新优先",
+  "Artist A–Z": "艺人 A–Z",
+  "Artist Z–A": "艺人 Z–A",
+  "Shortest first": "时长从短到长",
+  "Longest first": "时长从长到短",
+  "Invalid theme or file error": "主题或文件错误"
+})
+}
+let extra
 const language=()=>locale
 let locale='ru'
 const bindings=[]
-function tr(key){return translations.get(key)?.[locale]||key}
+function tr(key){const row=translations.get(key)
+  return row?.[locale]||extra?.[row?.en]||row?.en||key}
 function setLanguage(code){
-  locale=['ru','en','ja'].includes(code)?code:'ru'
+  if(code!==locale)extra=Object.hasOwn(extraLanguages,code)?extraLanguages[code]():null
+  locale=extra||['ru','en','ja'].includes(code)?code:'ru'
   if(typeof document==='undefined')return
   document.documentElement.lang=locale
   for(const apply of bindings)apply()
@@ -1106,8 +2048,26 @@ if(typeof document!=='undefined'){
       ['Потяните за обложку на панели задач или переместите капсулу в примере. Размер зависит от свободного места.','Капсула работает на горизонтальной панели X11. Выберите свободное место на панели.']
     ])translations.set(key,translations.get(replacement))
   }
-  for(const el of document.body.querySelectorAll('*')){
-    for(const node of el.childNodes){
+  bindTranslations(document.body)
+  setLanguage(localStorage.lang||'en')
+}
+function bindTranslations(root){
+  const first=bindings.length
+  // Avoid materialising childNodes lists and looking up four absent
+  // attributes on every element of the desktop shell at Linux startup.
+  const linux=globalThis.player?.platform==='linux'&&root===document.body&&typeof document.createTreeWalker==='function'
+  if(linux){
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      const key=node.data.trim()
+      if(key&&translations.has(key))bindings.push(()=>{
+        const value=tr(key)
+        if(node.data!==value)node.data=value
+      })
+    }
+  }
+  for(const el of root.querySelectorAll(linux?'[title],[placeholder],[aria-label],[alt]':'*')){
+    if(!linux)for(const node of el.childNodes){
       if(node.nodeType!==3)continue
       const key=node.textContent.trim()
       if(translations.has(key))bindings.push(()=>{node.textContent=tr(key)})
@@ -1121,6 +2081,6 @@ if(typeof document!=='undefined'){
       })
     }
   }
-  setLanguage(localStorage.lang||'en')
+  if(root!==document.body)for(let i=first;i<bindings.length;i++)bindings[i]()
 }
 if(typeof module!=='undefined')module.exports={tr,setLanguage,language}

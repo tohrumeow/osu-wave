@@ -175,6 +175,7 @@
     <string name="pc_offline">"Check that osu!wave is open on your PC. You can still play saved songs."</string>
     <string name="pc_guide">"On your PC, open Connect and select Connect phone. Use the same Wi-Fi the first time."</string>
     <string name="pc_qr">"Use QR code"</string>
+    <string name="pc_original_audio">Use original audio when available (faster, may use more space)</string>
     <string name="pc_saveone">"Download"</string>
     <string name="pc_empty">"Get music from your PC or explore osu! maps in Connect."</string>
     <string name="pc_failed">"Could not load music. Try again or open osu!."</string>
@@ -334,4 +335,7 @@
     <string name="part_text">Text</string>
     <string name="part_mono">Monochrome</string>
     <string name="part_restore">Restore preset</string>
+    <string name="batch_result">Added %1$d · Duplicates %2$d · Skipped %3$d</string>
+    <string name="batch_cancelled">Cancelled</string>
+    <string name="batch_cancelling">Finishing current file…</string>
 </resources>

@@ -18,6 +18,68 @@ struct Favorites {
         store.set(Array(files), forKey: "favoriteFiles")
     }
 
+    static func acknowledge(_ key: String, liked: Bool, peer: String, store: UserDefaults = .standard) {
+        let name = "linkedLikes/" + peer
+        var known = Set(store.stringArray(forKey: name) ?? [])
+        if liked { known.insert(key) } else { known.remove(key) }
+        store.set(Array(known), forKey: name)
+    }
+
+    mutating func applyPaired(_ source: PCList, catalog: Catalog, peer: String, pending: Set<String> = []) {
+        // The desktop omits the entire favorites group after the last unlike.
+        let group = source.groups.first { $0.kind == "favorites" || ($0.kind == nil && $0.name == "♥") }
+        let key = "linkedLikes/" + peer
+        let previous = Set(store.stringArray(forKey: key) ?? [])
+        let ids = Set(group?.ids ?? [])
+        let index = Catalog.Index(catalog.music)
+        var current = Set<String>(), added = Set<String>(), removed = Set<String>()
+        for item in source.songs {
+            let ref = item.reference
+            let remote = ref.pcKey
+            if pending.contains(remote) {
+                if previous.contains(remote) { current.insert(remote) }
+                continue
+            }
+            if ids.contains(item.id) {
+                current.insert(remote)
+                added.insert(index.resolve(ref).file ?? remote)
+            } else if previous.contains(remote) {
+                removed.insert(remote)
+                if let file = index.resolve(ref).file { removed.insert(file) }
+            }
+        }
+        files.subtract(removed)
+        files.formUnion(added)
+        if current != previous { store.set(Array(current), forKey: key) }
+        store.set(Array(files), forKey: "favoriteFiles")
+    }
+
+    mutating func resolvePC(_ music:[Song],source:PCList?) {
+        guard (source != nil && source?.favoriteSync != true) || files.contains(where:{$0.hasPrefix("pc/")}) else {return}
+        let local = Catalog.Index(music)
+        var migrated = false
+        if let source,source.favoriteSync != true {
+            let ids = Set(source.groups.first(where:{$0.kind=="favorites" || $0.name=="♥"})?.ids ?? [])
+            var incoming = Set<String>()
+            for item in source.songs where ids.contains(item.id) { incoming.insert(item.reference.pcKey) }
+            mergeDesktop(incoming)
+        }
+        if !files.isEmpty {
+            for song in music where song.file != nil && files.contains(song.pcKey) {
+                guard let file = local.resolve(Song(title:song.title,artist:song.artist,setId:song.setId,mapId:song.mapId)).file else { continue }
+                files.remove(song.pcKey); files.insert(file); migrated=true
+            }
+            if let source {
+                for item in source.songs where files.contains(item.reference.pcKey) {
+                    if let file=local.resolve(item.reference).file {
+                        files.remove(item.reference.pcKey); files.insert(file); migrated=true
+                    }
+                }
+            }
+        }
+        if migrated {store.set(Array(files),forKey:"favoriteFiles")}
+    }
+
     mutating func mergeBackup(_ favorites: Set<String>, catalog: Catalog) {
         files.formUnion(favorites)
         store.set(Array(files), forKey: "favoriteFiles")
@@ -48,6 +110,13 @@ struct Song: Codable, Hashable {
     var bpm: Int? = nil
     var modes: Int? = nil
 }
+extension Song {
+    var pcKey: String {
+        if let setId, setId>0, let mapId, mapId>0 { return "pc/\(setId)/\(mapId)" }
+        return "pc/\(setId ?? 0)/\(artist)/\(title)"
+    }
+}
+
 struct Playlist: Codable, Equatable {
     var name: String
     var songs: [Song]
@@ -179,6 +248,7 @@ struct Catalog: Codable {
     }
 
     final class ImportReport {
+        var phoneVorbis = false
         var existing: Index?
         var playlists: [Playlist] = []
         var progress: ((Int, Int) -> Void)?
@@ -245,7 +315,7 @@ struct Catalog: Codable {
                 nested.append(entry)
                 largestMap = max(largestMap, Int(entry.uncompressedSize))
             }
-            if ["mp3","wav","m4a","aac","flac","aiff"].contains((key as NSString).pathExtension) {
+            if ["mp3","wav","m4a","aac","flac","aiff"].contains((key as NSString).pathExtension) || (report.phoneVorbis && (key as NSString).pathExtension == "ogg") {
                 audioBytes += Int(entry.uncompressedSize)
             }
         }
@@ -303,12 +373,11 @@ struct Catalog: Codable {
             if let expected = report.restore {
                 guard Int(fields["BeatmapSetID"] ?? "") == expected.setId,
                       expected.mapId == nil || Int(fields["BeatmapID"] ?? "") == expected.mapId else { continue }
-                background = nil
             }
             guard let name = safe((fields["AudioFilename"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))) else { continue }
             let path = (key.lastIndex(of: "/").map { String(key[...$0]) } ?? "") + name
             let ext = (name as NSString).pathExtension
-            guard ["mp3","wav","m4a","aac","flac","aiff"].contains(ext), let audio = entries[path] else { continue }
+            guard ["mp3","wav","m4a","aac","flac","aiff"].contains(ext) || (report.phoneVorbis && ext == "ogg"), let audio = entries[path] else { continue }
             if acceptsLists, fields["WaveCompact"] == "1",
                let set = Int(fields["BeatmapSetID"] ?? ""), set > 0,
                let map = Int(fields["BeatmapID"] ?? ""), map > 0,
@@ -336,9 +405,25 @@ struct Catalog: Codable {
                     rejected.insert(path)
                     continue
                 }
-                let file = digest + "." + ext
+                var file = digest + "." + ext
+                var source = tmp
+                let decoded = part(in: folder)
+                defer { if source == decoded { try? FileManager.default.removeItem(at: decoded) } }
+                if ext == "ogg" {
+                    try handle.synchronize()
+                    let limit = min(128 << 20,(report.available(folder) ?? Int.max) - (8 << 20))
+                    guard limit > 44 else { report.lowSpace = true; break }
+                    let data = try Data(contentsOf: tmp, options: .mappedIfSafe)
+                    let ok = data.withUnsafeBytes { bytes in
+                        wave_import_vorbis(bytes.bindMemory(to: UInt8.self).baseAddress,data.count,decoded.path,limit)
+                    }
+                    guard ok != 0 else { rejected.insert(path); report.skipped += 1; continue }
+                    source = decoded
+                    let wav = try Data(contentsOf: decoded,options: .mappedIfSafe)
+                    file = SHA256.hash(data: wav).map { String(format: "%02x",$0) }.joined() + ".wav"
+                }
                 let dest = folder.appendingPathComponent(file)
-                if !FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.moveItem(at: tmp, to: dest) }
+                if !FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.moveItem(at: source, to: dest) }
                 files[path] = file
             }
             if let name = background, let file = files[path],
@@ -347,11 +432,19 @@ struct Catalog: Codable {
                 artBudget -= Int(image.uncompressedSize)
                 // A missing or malformed background must never reject a playable track.
                 let dest = folder.appendingPathComponent(file + ".jpg")
-                if !FileManager.default.fileExists(atPath: dest.path) {
+                let recording = folder.appendingPathComponent(file)
+                let needsPreview = !FileManager.default.fileExists(atPath: dest.path)
+                let needsOriginal = fields["WaveCompact"] != "1" && Art.background(for: recording) == nil
+                if needsPreview || needsOriginal {
                     try? autoreleasepool {
                         var bytes = Data()
                         try read(image, limit: 12 << 20) { bytes.append($0) }
-                        try Art.thumbnail(bytes, edge: 800)?.write(to: dest, options: .atomic)
+                        guard let preview = Art.thumbnail(bytes, edge: 800) else { return }
+                        if needsPreview { try preview.write(to: dest, options: .atomic) }
+                        if needsOriginal, let ext = Art.originalExtension(bytes),
+                           (report.available(folder) ?? Int.max) > bytes.count + (8 << 20) {
+                            try bytes.write(to: recording.appendingPathExtension("bg").appendingPathExtension(ext), options: .atomic)
+                        }
                     }
                 }
             }
@@ -364,6 +457,9 @@ struct Catalog: Codable {
                 return value
             }
             let mode = Int(fields["Mode"] ?? (fields["WaveCompact"] == "1" ? "-1" : "0")) ?? -1
+            if fields["WaveCompact"] != "1", let file = files[path] {
+                RoomHits.store(data, beside: folder.appendingPathComponent(file), map: id("BeatmapID") ?? 0)
+            }
             rows.append(Song(title: label("Title"), artist: label("Artist"), setId: id("BeatmapSetID"),
                              mapId: id("BeatmapID"), file: files[path], version: fields["Version"], bpm: bpm, modes: (0...3).contains(mode) ? (1 << mode) : nil))
             if report.restore != nil { break }
@@ -492,7 +588,7 @@ struct Catalog: Codable {
         }
     }
 
-    mutating func importBatch(_ urls: [URL], folder: URL, destination: URL,
+    mutating func importBatch(_ urls: [URL], folder: URL, destination: URL, phoneVorbis: Bool = false,
                               progress: @escaping (String) -> Void) throws -> Int {
         var known = Set(music)
         var skipped = 0, processed = 0
@@ -529,6 +625,7 @@ struct Catalog: Codable {
                 if let stamp, session?.completed[relative] == stamp { continue }
                 let label = inputs.count == 1 ? position : "\(position) · \(offset + 1)/\(inputs.count)"
                 let report = ImportReport()
+                report.phoneVorbis = phoneVorbis
                 if input.pathExtension.lowercased() == "zip" {
                     if existing == nil { existing = Index(music) }
                     report.existing = existing

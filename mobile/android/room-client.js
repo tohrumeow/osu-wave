@@ -5,6 +5,22 @@ const mobileRoom=(()=>{
   const clock=()=>performance.now()
   let allowed=false,permission=false,step=0
   let mod=null
+  let hostQueue=false,guestQueue=false,pending,request,reply,serial=0
+  function confirm(id,status) {
+    if(!pending||id!==pending.id)return
+    clearTimeout(pending.timer)
+    const complete=pending.complete
+    request=pending=null
+    complete(status)
+  }
+  function queueTrack(setId,mapId) {
+    if(!hostQueue||pending)return 'busy'
+    return new Promise(complete=>{
+      const id=++serial
+      request={setId,mapId,id}
+      pending={id,complete,timer:setTimeout(()=>confirm(id,'busy'),2500)}
+    })
+  }
   let requestedPage=0,failed=false,chosen=null
   function snapshot(page){
     if(Number.isSafeInteger(page)&&page>=0)requestedPage=page
@@ -27,7 +43,7 @@ const mobileRoom=(()=>{
         receiver=element
       }}:null,
       peerFactory:async(_,id)=>{
-        const peer=await createRelayPeer(host,code,id)
+        const peer=await createRelayPeer(host,code,id,WebSocket,true)
         peer.on('route',next=>route=next)
         return peer
       },
@@ -35,14 +51,14 @@ const mobileRoom=(()=>{
         state=next
         member=other
         digits=token
-        if(next!=='live'){mod=null;frame=null;allowed=false;step=0;chosen=null;failed=false}
+        if(next!=='live'){guestQueue=false;reply=null;if(pending)confirm(pending.id,'denied');mod=null;frame=null;allowed=false;step=0;chosen=null;failed=false}
       },
-      canSkip:()=>permission,
+      canSkip:()=>permission,canQueue:()=>hostQueue,onQueue:queueTrack,onQueueResult:result=>{reply=result},
       onPick:(setId,mapId)=>{chosen={setId,mapId}},
       onPickFailed:()=>{failed=true},
       onRate:(rate,preserve,all,hash)=>{mod={rate,preserve,all,hash}},
       onSkip:delta=>{step=delta},
-      onFrame:(data,latency,enabled)=>{frame=data;received=clock()-latency;allowed=enabled}
+      onFrame:(data,latency,enabled,selectable,queue)=>{guestQueue=!!queue;frame=data;received=clock()-latency;allowed=enabled}
     })
     link.start()
   }
@@ -88,10 +104,14 @@ const mobileRoom=(()=>{
     if(!host&&link&&now)link.needAudio(missing===now.hash?missing:null)
     if(receiver)receiver.muted=paused||!now||missing!==now.hash
     if(meter&&(!measure||!receiver||receiver.muted))levels(false)
-    return {state,rateChange,canRate:!!link&&link.canRate(),route,directState,canStream:!!link&&link.canStream(),pick,pickFailed,member,digits,requestedPage,invite:state==='waiting'?invite:'',now,allowed,delta}
+    const queueRequest=request,queueReply=reply
+    request=reply=null
+    return {state,queueRequest,queueReply,guestQueue,rateChange,canRate:!!link&&link.canRate(),route,directState,canStream:!!link&&link.canStream(),pick,pickFailed,member,digits,requestedPage,invite:state==='waiting'?invite:'',now,allowed,delta}
   }
   return {begin,tick,spectrum:()=>levels(receiver&&!receiver.muted),accept:()=>link&&link.accept(),reject:()=>link&&link.reject(),page:n=>link&&link.requestPage(n),
     permit:value=>{permission=value===true;if(!permission){mod=null;step=0;chosen=null}link&&link.pulse()},
+    enqueue:(id,map)=>link&&link.enqueue(id,map)===true,
+    confirm,permitQueue:value=>{hostQueue=value===true;if(!hostQueue&&pending)confirm(pending.id,'denied');link&&link.pulse()},
     pick:(id,map)=>link&&link.pick(id,map)===true,
     rate:(value,preserve,all)=>link&&link.rate(value,preserve,all),
     skip:delta=>link&&link.skip(delta),stop:()=>link&&link.finish()}

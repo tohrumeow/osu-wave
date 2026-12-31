@@ -15,6 +15,22 @@ targets:
     platform: iOS
     sources:
       - Sources
+      - {path: ../RoomFriends.html, buildPhase: resources}
+      - {path: ../markers.json, buildPhase: resources}
+      - {path: ../profile-icons, type: folder, buildPhase: resources}
+      - {path: ../../src/assets/wrapped-cut.jpg, buildPhase: resources}
+      - {path: Poster/poster.html, buildPhase: resources}
+      - {path: Poster/poster.js, buildPhase: resources}
+      - {path: ../../docs/library.png, buildPhase: resources}
+      - {path: ../../docs/site/v221/phone-player.png, buildPhase: resources}
+      - {path: ../Community.html, buildPhase: resources}
+      - {path: ../../docs/site/manifest.js, buildPhase: resources}
+      - {path: ../../src/assets/seek-stickers.png, buildPhase: resources}
+      - {path: ../../src/assets/markers, type: folder, buildPhase: resources}
+      - {path: ../room-hit0.wav, buildPhase: resources}
+      - {path: ../room-hit1.wav, buildPhase: resources}
+      - {path: ../room-hit2.wav, buildPhase: resources}
+      - {path: ../room-hit3.wav, buildPhase: resources}
       - Assets.xcassets
       - {path: ../android/res/drawable-nodpi/absolute.jpg, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/classic_hero.png, buildPhase: resources}
@@ -30,6 +46,8 @@ targets:
       - {path: ../android/res/drawable-nodpi/glyph_gear.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/glyph_telegram.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/glyph_tiktok.png, buildPhase: resources}
+      - {path: ../android/res/drawable-nodpi/glyph_discord.png, buildPhase: resources}
+      - {path: ../android/res/drawable-nodpi/desktop_grain.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/glyph_globe.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/glyph_headphones.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/glyph_heart.png, buildPhase: resources}
@@ -71,6 +89,8 @@ targets:
       - {path: ../android/res/drawable-nodpi/pc_stage.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/pc_mobile.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/pc_paper.png, buildPhase: resources}
+      - {path: ../android/res/drawable-nodpi/desktop_label.png, buildPhase: resources}
+      - {path: ../android/res/drawable-nodpi/desktop_grooves.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/pc_record.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/pc_gloss.png, buildPhase: resources}
       - {path: ../android/res/drawable-nodpi/player_dots.png, buildPhase: resources}
@@ -96,9 +116,10 @@ targets:
       path: out/Info.plist
       properties:
         CFBundleDisplayName: osu!wave
+        CFBundleName: osu!wave
         CFBundleLocalizations: [en, ru, ja, zh-Hans, es, fr, pt-BR, de]
-        CFBundleShortVersionString: "2.1.93"
-        CFBundleVersion: "93"
+        CFBundleShortVersionString: "3.0.0"
+        CFBundleVersion: "168"
         UIAppFonts: [manrope.ttf]
         NSCameraUsageDescription: "Scan the osu!wave Connect QR code on your computer."
         NSBonjourServices: ["_osuwave._tcp"]

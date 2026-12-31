@@ -44,8 +44,9 @@
     for(const button of choices)button.setAttribute('aria-pressed',String(button.dataset.design===draft.design))
     show(editor,draft)
   }
-  edit.onclick=()=>{
-    if(edit.hidden)return
+  edit.onclick=()=>{if(!edit.hidden)openEditor()}
+  el('recordSettings').onclick=openEditor
+  function openEditor(){
     draft=read()
     refresh()
     editor.showModal()

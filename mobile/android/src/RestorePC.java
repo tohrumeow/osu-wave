@@ -1,6 +1,6 @@
 package com.tohrumeow.osuwave.preview;
 
-import android.app.AlertDialog;
+
 import android.content.Context;
 import android.util.AtomicFile;
 import android.widget.*;
@@ -302,11 +302,11 @@ final class RestorePC {
         android.app.Dialog dialog=new android.app.Dialog(home,android.R.style.Theme_Material_NoActionBar);
         LinearLayout body=Home.line(home,true);
         int pad=Home.dp(home,14);
-        body.setClipToPadding(false);WaveUI.edge(dialog.getWindow());WaveUI.insets(home,body,740,21);body.setBackground(home.design.surface());
+        body.setClipToPadding(false);WaveUI.insets(home,body,740,21);body.setBackground(home.design.surface());
         boolean cloud=ticket.startsWith("cloud:");
         LinearLayout header=WaveUI.header(home,dialog,t(cloud?R.string.cloud_music:R.string.pc_restore));
         LinearLayout.LayoutParams end=new LinearLayout.LayoutParams(Home.dp(home,44),Home.dp(home,44));
-        end.rightMargin=-Home.dp(home,11);
+
         header.addView(WaveUI.icon(home,R.drawable.glyph_refresh,21,Home.PINK,t(R.string.wave_refresh),()->{
             dialog.dismiss();open(home,app,cloud);
         }),end);body.addView(header,-1,-2);
@@ -488,7 +488,7 @@ final class RestorePC {
                 if(app.allowedMirrors()==0)home.chooseMirrors(start);
                 else start.run();
             };
-            new AlertDialog.Builder(home).setTitle(t(R.string.mirror_download)+" · "+selected.size())
+            new WaveDialog.Builder(home).setTitle(t(R.string.mirror_download)+" · "+selected.size())
                 .setMessage(t(R.string.pc_notice)).setNegativeButton(t(R.string.cancel),null)
                 .setPositiveButton(t(R.string.pc_saveone),(d,w)->authorized.run()).show();
         });

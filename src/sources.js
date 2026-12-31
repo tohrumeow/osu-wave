@@ -108,7 +108,28 @@ function bindNameSettings(){
 function createSources(){
   const dialog=$('folders'),notice=$('folderNotice'),found=$('foundSources')
   const confirm=$('disconnectSource')
-  let rows=[]
+  let rows=[],total=0
+  const picker=$('scanChoice')
+  function displayMode(manual){
+    picker.value=manual?'manual':'auto'
+    $('scanHint').textContent=tr(manual?'Используется сохранённый список. Нажмите «Проверить сейчас», чтобы найти карты.':'Изменения в папках отслеживаются автоматически.')
+  }
+  if(player.performanceMode&&picker){
+    $('scanOptions').hidden=false
+    displayMode(player.manualLibrary)
+    dialog.addEventListener('beforetoggle',event=>{
+      if(event.newState==='open')player.library('scan-setting').then(r=>{if(r)displayMode(r.manualLibrary)})
+    })
+    picker.onchange=async()=>{
+      const next=picker.value==='manual'
+      picker.disabled=true
+      try{
+        const result=await player.library({manualLibrary:next})
+        displayMode(result.manualLibrary)
+      }catch{displayMode(!next);message('Не удалось сохранить настройки')}
+      finally{picker.disabled=busy}
+    }
+  }
   const name=info=>info.type==='lazer'?'osu!lazer':info.type==='stable'?'osu!stable':info.type||'osu!'
   const number=n=>n.toLocaleString(language())
   const problems={
@@ -161,6 +182,7 @@ function createSources(){
   }
   function lock(value){
     for(const button of dialog.querySelectorAll('#findSources,#foundSources button,#roots button,#add,#rescan'))button.disabled=value
+    if(picker)picker.disabled=value
     $('doDisconnect').disabled=value
   }
   function describe(info,details){
@@ -224,6 +246,17 @@ function createSources(){
     }
   }
   function draw(){
+    if(player.performanceMode&&picker){
+      const label=$('rescan').lastChild
+      if(label?.nodeType===Node.TEXT_NODE)label.textContent=tr('Проверить сейчас')
+      const count=key=>rows.reduce((n,r)=>n+(r[key]||0),0)
+      const entries=count('entries')
+      const skipped=rows.reduce((n,r)=>n+(r.skipped?.audio||0),0)
+      $('scanReport').textContent=[
+        [tr('Карты с аудио'),count('maps')],[tr('Записи'),entries],[tr('Объединено'),Math.max(0,entries-total)],
+        [tr('Треки'),total],[tr('Без аудио'),skipped],[tr('Ошибки чтения'),count('errors')+rows.reduce((n,r)=>n+(r.skipped?.folders||0),0)]
+      ].map(([label,n])=>label+' '+number(n)).join(' · ')
+    }
     const roots=$('roots')
     roots.replaceChildren()
     for(const info of rows){
@@ -247,5 +280,5 @@ function createSources(){
   function update(result){
     rows=result.sourceInfo||result.roots.map(root=>({root,tracks:0}))
   }
-  return {draw,update,lock,message,reset}
+  return {draw,update,lock,message,reset,count(n){total=n},displayMode}
 }

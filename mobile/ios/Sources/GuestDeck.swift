@@ -19,10 +19,13 @@ final class GuestDeck {
     private var sampleRate: Double { file.processingFormat.sampleRate }
     var length: Double { Double(file.length) / sampleRate }
     var playing: Bool { engine.isRunning && node.isPlaying }
+    private var lastPosition = 0.0
     var elapsed: Double {
-        guard playing, let time = node.lastRenderTime, let offset = node.playerTime(forNodeTime: time),
-              offset.sampleRate > 0 else { return start }
-        return min(length, start + max(0, Double(offset.sampleTime) / offset.sampleRate))
+        // AVAudioSession may stop the engine before the interruption arrives.
+        guard node.isPlaying, let time = node.lastRenderTime, let offset = node.playerTime(forNodeTime: time),
+              offset.sampleRate > 0 else { return lastPosition }
+        lastPosition = min(length, start + max(0, Double(offset.sampleTime) / offset.sampleRate))
+        return lastPosition
     }
 
     init(_ url: URL, duration: Double? = nil) throws {
@@ -74,8 +77,9 @@ final class GuestDeck {
         let epoch = generation
         node.stop()
         start = min(length, max(0, position))
+        lastPosition = start
         guard play else { engine.pause(); return }
-        if start >= length { start = 0 }
+        if start >= length { start = 0; lastPosition = 0 }
         if !engine.isRunning {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback)

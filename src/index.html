@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' file: wss://0.peerjs.com/peerjs wss://connect.osuwave.app/api/room; img-src https://osu.ppy.sh/wiki/images/shared/news/ file: data: https://assets.ppy.sh https://a.ppy.sh; media-src blob: file: https://b.ppy.sh https://assets.ppy.sh/artists/; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' file: wss://0.peerjs.com/peerjs wss://rooms.osuwave.app/api/room; img-src https://tohrumeow.github.io/osu-wave/site/screens/ https://osu.ppy.sh/wiki/images/shared/news/ file: data: https://assets.ppy.sh https://a.ppy.sh; media-src blob: file: https://b.ppy.sh https://assets.ppy.sh/artists/; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
   <title>osu!wave</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="shelf.css">
@@ -19,10 +19,12 @@
   <link rel="stylesheet" href="vinyl.css">
   <link rel="stylesheet" href="guide.css">
   <link rel="stylesheet" href="connect.css">
+  <script defer src="transport-link.js"></script>
   <script defer src="capsule.js"></script>
   <script defer src="i18n.js"></script>
   <script defer src="shortcuts.js"></script>
   <script defer src="icons.js"></script>
+  <script defer src="theme-file.js"></script>
   <script defer src="themes.js"></script>
   <script defer src="sound.js"></script>
   <script defer src="pitch.js"></script>
@@ -74,12 +76,22 @@
 <body>
 <header>
   <button id="home" title="Библиотека"><img class="logo" src="../dist/wave.png" alt="">osu!wave</button>
+  <button id="community" data-win="community" title="Вступить в Discord osu!wave">
+    <svg width="19" height="16" viewBox="0 0 24 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M20.3 2.1A20 20 0 0 0 15.4.6l-.6 1.3a19 19 0 0 0-5.6 0L8.6.6a20 20 0 0 0-4.9 1.5C1.2 5.9.4 10 .8 14.8a20 20 0 0 0 6 3.1l1.3-2.1-1.9-.9.5-.4a13.6 13.6 0 0 0 10.6 0l.5.4-1.9.9 1.3 2.1a20 20 0 0 0 6-3.1c.4-4.8-.4-8.9-2.9-12.7ZM10.3 10c0 3-4 3-4 0s4-3 4 0Zm7.4 0c0 3-4 3-4 0s4-3 4 0Z"/></svg>
+    <span>Discord</span><small hidden><b></b><span>в сети</span></small>
+  </button>
   <button id="telegram" data-win="telegram" data-icon="telegram" title="Telegram · @osuwave"></button>
   <button id="tiktok" data-win="tiktok" data-icon="tiktok" title="TikTok · @osuwaveuwu"></button>
   <button id="online" data-icon="link" title="Карты и загрузки">Карты</button>
   <button id="settings" data-icon="folder" title="Управление папками">Папки</button>
-  <button id="phoneConnect" hidden data-icon="phone" aria-haspopup="dialog" aria-controls="phoneDialog" title="Подключить телефон">Connect</button>
+  <button id="phoneConnect" hidden data-icon="phone" aria-haspopup="dialog" aria-controls="phoneDialog" title="osu!wave Connect" aria-label="osu!wave Connect"></button>
   <div class="spacer"></div>
+  <button id="winter" popovertarget="winterPanel" title="Зимнее оформление" aria-label="Зимнее оформление">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 2v20M3.34 7l17.32 10M3.34 17l17.32-10M9 4l3 2.6L15 4M9 20l3-2.6 3 2.6M3.6 10.4l3.7-1.1-.7-3.8M17.4 18.5l-.7-3.8 3.7-1.1M3.6 13.6l3.7 1.1-.7 3.8M17.4 5.5l-.7 3.8 3.7 1.1"/>
+    </svg>
+  </button>
+  <button id="openHistory" data-icon="news" title="История обновлений" aria-haspopup="dialog" aria-controls="releaseHistory"></button>
   <button id="openRoom" data-icon="headphones" aria-haspopup="dialog" aria-controls="room" title="Listen Together">Комната</button>
   <button id="appearance" data-icon="gear" title="Настройки и горячие клавиши" aria-haspopup="dialog" aria-controls="preferences">Настройки</button>
   <button id="themes" data-icon="palette" title="Темы">Темы</button>
@@ -88,7 +100,7 @@
     <button id="bar" data-win="toggleBar" aria-pressed="false" title="Показать на панели задач"><span class="bar-shape" aria-hidden="true"></span>Капсула</button>
   </div>
   <button id="profileMenu" title="Профиль" popovertarget="profileActions">
-    <span id="smallAvatar" data-icon="user"></span><span id="profileName">Профиль</span><span id="supportBadge" title="osu!wave Supporter" aria-label="osu!wave Supporter" hidden>♥</span><span data-icon="chevron"></span>
+    <span id="smallAvatar" data-icon="user"></span><span id="profileName">Профиль</span><span id="supportBadge" title="osu!wave Supporter" aria-label="osu!wave Supporter" data-icon="heart" hidden></span><span data-icon="chevron"></span>
   </button>
   <div class="system">
     <button id="playerScreen" data-icon="theater" title="На весь экран" aria-pressed="false" hidden></button>
@@ -97,6 +109,19 @@
     <button data-win="quit" data-icon="close" title="Выход"></button>
   </div>
 </header>
+<div id="winterPanel" popover>
+  <b>Зимнее оформление</b>
+  <label>Снег<input type="checkbox" id="snowSwitch"></label>
+  <div class="snowModes" role="group" aria-label="Вид снега">
+    <button type="button" data-snow="classic" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="8" r="2"/><circle cx="16" cy="5" r="1.2"/><circle cx="14" cy="15" r="2.6"/><circle cx="5" cy="18" r="1.2"/></svg><span>Обычный</span></button>
+    <button type="button" data-snow="flakes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10.6l4-1.1-1.1-4M20 13.4l-4 1.1 1.1 4M4 13.4l4 1.1-1.1 4M20 10.6l-4-1.1 1.1-4"/></svg><span>Снежинки</span></button>
+    <button type="button" data-snow="circles" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="13" r="6.5"/><circle cx="18" cy="6" r="3" opacity=".55"/></svg><span>Круги</span></button>
+  </div>
+  <label>Гирлянда<input type="checkbox" id="garlandSwitch"></label>
+  <small>Без анимаций снег остаётся неподвижным.</small>
+</div>
+<div id="snow" aria-hidden="true"></div>
+<div id="garland" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></div>
 <div id="guideRoot">
   <div id="guideStrip" hidden>
     <span id="guideProgress" aria-hidden="true"></span>
@@ -123,6 +148,7 @@
   <p id="roomStatus" role="status"></p>
   <p id="roomMember" hidden></p>
   <label id="roomShareControl" hidden><input type="checkbox" id="roomAllowSkip"> Разрешить гостю менять треки и скорость</label>
+  <label id="roomQueueControl" hidden><input type="checkbox" id="roomAllowQueue"> Разрешить гостю добавлять треки в очередь</label>
   <label id="roomListControl" hidden><input type="checkbox" id="roomShareList"> Показывать всю очередь, включая треки из библиотеки</label>
   <p id="roomGuide" class="roomNote">Гость видит активный плейлист и добавленные в очередь треки.</p>
   <div id="roomLogin" hidden>
@@ -159,6 +185,25 @@
     <label id="roomShare"><input type="checkbox" id="roomDiscord"> Разрешить вход через активность Discord</label>
     <p id="roomDiscordHint" class="roomNote"></p>
   </div>
+  <div id="roomFriends" hidden>
+    <div class="line">
+      <button id="roomInviteFriends" data-icon="user" aria-controls="friendPicker" aria-expanded="false">Пригласить друзей</button>
+      <button id="friendConnect">Принимать приглашения от друзей osu!</button>
+      <button id="friendOff" hidden>Отключить</button>
+    </div>
+    <p id="friendHelp" class="roomNote">Приглашения доступны взаимным друзьям, которые включили их в osu!wave. Для этого нужен доступ к списку друзей в osu!</p>
+    <p id="friendStatus" role="status" hidden></p>
+    <div id="friendPicker" hidden>
+      <input id="friendSearch" type="search" autocomplete="off" maxlength="32" placeholder="Найти друга по нику" aria-label="Найти друга по нику">
+      <ul id="friendRows"></ul>
+      <p class="roomNote" id="friendEmpty" hidden></p>
+      <div class="line" id="friendPages" hidden>
+        <button id="friendPrev" data-icon="prev" title="Предыдущая страница"></button>
+        <span id="friendPage"></span>
+        <button id="friendNext" data-icon="next" title="Следующая страница"></button>
+      </div>
+    </div>
+  </div>
   <div id="roomVerify" hidden>
     <p>Сверьте эти символы с другом</p><b id="roomDigits"></b>
     <div class="line" id="roomDecision"><button id="roomAdmit" class="pink">Принять</button><button id="roomReject">Отклонить</button></div>
@@ -170,14 +215,17 @@
     </div>
     <progress id="roomProgress" value="0" max="1"></progress>
     <div class="line roomTimes"><span id="roomPosition"></span><span id="roomSpeed"></span></div>
+    <p id="roomHits" hidden></p>
     <p id="roomNext"></p>
     <div id="roomQueue" hidden>
-      <div class="line"><b>Плейлист комнаты</b><span id="roomRange"></span>
+      <div class="line"><b id="roomListTitle">Плейлист комнаты</b><span id="roomRange"></span>
+        <button id="roomCurrent" hidden title="Сейчас играет"></button>
         <button id="roomPrev" data-icon="chevron" title="Предыдущая страница"></button>
         <button id="roomMore" data-icon="chevron" title="Следующая страница"></button>
       </div>
       <ol id="roomSongs"></ol>
     </div>
+    <p class="roomNote" id="guestQueueHint" hidden>В библиотеке нажмите «…» → «В очередь комнаты». Трек должен быть у ведущего.</p>
     <p class="roomNote" id="roomQueueHint">Запустите плейлист, чтобы показать его гостю целиком. В библиотеке добавляйте треки через «…» или откройте всю очередь.</p>
     <div class="line" id="roomSound">
       <label for="roomVolume">Громкость</label><input id="roomVolume" type="range" min="0" max="100">
@@ -189,6 +237,12 @@
     </div>
   </div>
   <div class="line" id="roomActions" hidden><button id="roomLeave">Выйти из комнаты</button><button class="pink" id="roomHide">К плееру</button></div>
+</dialog>
+<dialog id="friendOffer" aria-labelledby="friendOfferHeading">
+  <h2 id="friendOfferHeading">Listen Together</h2>
+  <div class="line"><span id="friendFace"></span><div><strong id="friendName"></strong><p>приглашает вас слушать музыку вместе</p></div></div>
+  <p id="friendPrivacy"></p>
+  <div class="line"><button id="friendDecline" autofocus>Отклонить</button><button id="friendAccept" class="pink">Принять</button></div>
 </dialog>
 <main>
   <aside id="player">
@@ -234,6 +288,7 @@
     <div class="time">
       <canvas id="wave" aria-hidden="true"></canvas>
       <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+      <span id="seekHead" aria-hidden="true" hidden></span>
       <div id="abRegion" hidden>
         <i></i>
         <input type="range" id="markA" min="0" step="any" aria-label="Начало фрагмента">
@@ -265,7 +320,8 @@
         <button id="nm" title="Обычная скорость">1×</button>
         <button id="dt" data-icon="dt" title="Double Time · ×1,5">DT</button>
         <button id="nc" data-icon="nc" title="Nightcore · ×1,5 с повышением тона">NC</button>
-        <button id="speedToggle" popovertarget="speedMenu" title="Скорость, тон и повтор фрагмента" data-icon="chevron"><span></span></button>
+        <button id="dc" data-icon="dc" title="Daycore · ×0,75 с понижением тона">DC</button>
+        <button id="speedToggle" popovertarget="speedMenu" title="Скорость, тон и повтор фрагмента" data-icon="chevron"></button>
       </div>
       <div class="volume">
         <button id="queueToggle" data-icon="queue" title="Очередь" aria-controls="queuePane" aria-expanded="false"></button>
@@ -282,6 +338,7 @@
       <div role="status"><div class="resumeHeading"><b>Подключите диск с музыкой</b><small id="resumeTrack" dir="auto"></small></div><span>Очередь и позиция сохранены. Можно выбрать другой трек.</span></div>
       <div class="resumeActions"><button id="resumeRetry" data-icon="refresh">Проверить снова</button><button id="resumeSkip">Пропустить</button></div>
     </div>
+    <button id="transferNotice" hidden><span></span><b></b><small></small><progress max="100"></progress></button>
     <div id="updateNotice" hidden>
       <button id="reviewUpdate" data-icon="down"><span id="updateLabel"></span> <b id="newVersion"></b></button>
       <button id="dismissUpdate" data-icon="close" title="Скрыть это обновление"></button>
@@ -318,7 +375,7 @@
       <button id="localOnly" data-icon="check" title="Только полные треки" aria-pressed="false" hidden>На диске</button>
       <button id="editList" data-icon="edit" title="Изменить плейлист" hidden></button>
       <button id="shareList" data-icon="share" title="Поделиться плейлистом" hidden></button>
-      <button id="sort" data-icon="sort" title="Сменить сортировку"><span></span></button>
+      <label id="sort" data-icon="sort" title="Сменить сортировку"><span></span><select id="sortChoice" aria-label="Сменить сортировку"></select></label>
       <button id="downloads" data-icon="folder" title="Открыть загрузки" hidden></button>
       <button id="refresh" title="Обновить вручную" data-icon="refresh"></button>
     </div>
@@ -327,7 +384,7 @@
     <select id="albumEdition" aria-label="Источник треков" hidden></select>
     <div class="search" id="trackSearch">
       <label data-icon="search" for="query"></label>
-      <input id="query" type="search" placeholder="Трек, исполнитель или маппер" aria-label="Поиск">
+      <input id="query" type="search" title="Сюда можно вставить ссылку на трек osu!wave" placeholder="Трек, исполнитель или маппер" aria-label="Поиск">
       <button id="filtersOpen" data-icon="sliders" title="Фильтры" popovertarget="filtersPane"></button>
     </div>
     <button id="filterReset" data-icon="close" title="Сбросить фильтры" hidden><span></span></button>
@@ -380,6 +437,7 @@
   </div>
   <label class="soundRow"><input type="checkbox" id="mixHits">Хитсаунды карты</label>
   <button id="mixSettings" data-icon="sliders">Сложность и скин</button>
+  <button id="mashOpen" data-icon="shuffle">Мешап</button>
   <p id="mixHint" hidden>Выберите локальный трек с картой.</p>
 </div>
 <div id="outputMenu" class="soundMenu" popover>
@@ -397,11 +455,10 @@
   </div>
   <input id="rateSlider" type="range" min="25" max="200" step="1" aria-label="Скорость воспроизведения">
   <div class="soundRow rateTicks"><span>0.25×</span><span>2×</span></div>
-  <div class="soundRow presets">
-    <button id="dc">Daycore</button><button id="normalRate">1×</button><button id="nightRate">Nightcore</button>
-  </div>
+  <label class="soundRow pitchRow"><input id="rememberMod" type="checkbox" disabled>Запомнить мод для этого трека</label>
   <label class="soundRow pitchRow"><input id="keepPitch" type="checkbox">Сохранять высоту звука</label>
   <label class="soundRow pitchRow"><input id="enableAB" type="checkbox" disabled>Повтор фрагмента A–B</label>
+  <p id="abHint">После выбора B отрезок сохранится для этого трека.</p>
   <div id="tonePane">
     <div class="soundRow"><b>Сдвиг тона</b><span id="toneUnits">Полутоны</span><button id="toneReset" title="Сбросить тон" data-icon="refresh"></button></div>
     <div class="soundRow toneScale">
@@ -438,15 +495,46 @@
   <div class="filterFoot"><small id="filterTotal" role="status"></small><button class="pink" id="filtersDone">Готово</button></div>
 </div>
 <div id="songActions" popover>
+  <button id="queueRoom" data-icon="queue" hidden>В очередь комнаты</button>
   <button id="queueFirst" data-icon="playNext">Играть следующим</button>
   <button id="queueLast" data-icon="queue">В конец очереди</button>
   <button id="queueOpen" data-icon="list">Показать очередь</button>
   <button id="chooseVersion" data-icon="sliders" hidden>Версии трека</button>
+  <button id="chooseCover" data-icon="image" hidden>Выбрать обложку</button>
   <button id="openArtist" data-icon="user" hidden>К исполнителю</button>
+  <button id="findInService" data-icon="search" aria-controls="musicServices" aria-expanded="false">Найти в…</button>
   <button id="editSongName" data-icon="edit">Название и язык</button>
+  <button id="copyTrack" data-icon="link" hidden>Скопировать ссылку на трек</button>
   <button id="copyMap" data-icon="link" hidden>Скопировать ссылку на карту</button>
   <button id="hideTrack" data-icon="hide">Скрыть трек</button>
+  <div id="musicServices" hidden>
+    <button id="backToSong" data-icon="back">Меню трека</button>
+    <button data-service="spotify">Spotify</button>
+    <button data-service="apple">Apple Music</button>
+    <button data-service="youtube">YouTube Music</button>
+  </div>
 </div>
+<dialog id="coverPicker" aria-labelledby="coverHeading">
+  <button class="exit" data-icon="close" title="Закрыть"></button>
+  <h2 id="coverHeading">Выбрать обложку</h2>
+  <p id="coverSong"></p>
+  <div id="coverGrid"></div>
+  <p id="coverHint" role="status"></p>
+  <div class="line"><button id="coverReset" data-icon="refresh">Исходная обложка</button>
+    <button id="coverPrevious" data-icon="prev" title="Предыдущий"></button>
+    <button id="coverNext" data-icon="next" title="Следующий"></button></div>
+</dialog>
+<template id="trackShareTemplate">
+<dialog id="trackShare" aria-labelledby="shareTitle">
+  <button class="exit" data-icon="close" title="Закрыть"></button>
+  <h2 id="shareTitle">Ссылка на трек</h2>
+  <strong id="shareSong"></strong>
+  <label><input id="shareTime" type="checkbox"><span>Начать с</span> <b id="shareAt"></b></label>
+  <label><input id="shareMod" type="checkbox"><span>Музыкальный мод</span> <b id="shareMode"></b></label>
+  <p>Вставьте ссылку в поиск osu!wave. У получателя должна быть эта карта.</p>
+  <div class="line"><button class="pink" id="shareCopy">Скопировать ссылку</button></div>
+</dialog>
+</template>
 <dialog id="nameDialog" aria-labelledby="nameDialogHeading">
   <button class="exit" data-icon="close" title="Закрыть"></button>
   <h2 id="nameDialogHeading">Название и язык</h2>
@@ -489,8 +577,10 @@
     <div id="theaterMedia">
       <div id="theaterAlbum">
         <img id="theaterCover" alt="">
-        <h2 id="theaterTitle"></h2>
-        <p id="theaterArtist"></p>
+        <div id="theaterCaption">
+          <h2 id="theaterTitle"></h2>
+          <p id="theaterArtist"></p>
+        </div>
         <canvas id="spectrum" width="1440" height="152" aria-hidden="true"></canvas>
       </div>
     </div>
@@ -518,9 +608,44 @@
           <option value="lines">Строки</option><option value="karaoke">Караоке</option>
           <option value="focus">Фокус</option><option value="read">Весь текст</option>
         </select>
+        <button id="lyricLook" title="Оформление текста" aria-label="Оформление текста" aria-controls="lyricStyle" aria-expanded="false">Aa</button>
         <button id="lyricEdit" data-icon="sliders" title="Настроить" aria-expanded="false"></button>
         <button id="lyricClose" data-icon="close" title="Закрыть"></button>
       </div>
+      <section id="lyricStyle" aria-label="Оформление текста" hidden>
+        <div class="lyricStyleRow">
+          <label for="lyricFont">Шрифт</label>
+          <button id="lyricSystem">Системные шрифты</button>
+        </div>
+        <select id="lyricFont" aria-label="Шрифт"></select>
+        <input id="lyricFamily" type="text" maxlength="96" spellcheck="false" placeholder="Название установленного шрифта" hidden>
+        <div id="lyricSample" aria-hidden="true"><span>Aa Бб</span> あ 한 字</div>
+        <label class="lyricStyleRow"><span>Размер текста</span>
+          <input id="lyricSize" type="range" min="80" max="125" step="5" value="100">
+          <output id="lyricPercent" for="lyricSize">100%</output>
+        </label>
+        <div class="lyricStyleRow">
+          <span>Подсветка</span>
+          <div id="lyricColors" role="group" aria-label="Цвет подсветки">
+            <input id="lyricColor" type="color" value="#ff80ab" title="Свой цвет" aria-label="Свой цвет">
+          </div>
+        </div>
+        <label class="lyricStyleRow" id="lyricCoverRow"><span>Обложка</span>
+          <select id="lyricShape" aria-label="Форма обложки">
+            <option value="square">Квадрат</option>
+            <option value="original">Без обрезки</option>
+            <option value="circle">Круг</option>
+          </select>
+        </label>
+        <label class="lyricStyleRow"><span>Размер превью</span>
+          <input id="lyricArtSize" type="range" min="70" max="100" step="5" value="100">
+          <output id="lyricArtPercent" for="lyricArtSize">100%</output>
+        </label>
+        <div class="lyricStyleRow">
+          <label><input id="lyricNoMeter" type="checkbox"> Скрывать визуализатор</label>
+          <button id="lyricDefault">Сбросить</button>
+        </div>
+      </section>
       <div id="lyricStamp" hidden><span role="status"></span><button id="lyricFinish">Готово</button></div>
       <div id="lyricEditor" hidden>
         <div class="lyricActions">
@@ -676,7 +801,8 @@
   <h3>osu.ppy.sh</h3>
   <p>Галерея загружает изображения с osu! при просмотре. Поиск по художникам работает на устройстве. Ссылки на архив сообщества открывают Google Drive в браузере.</p>
   <p>Вход открывает osu.ppy.sh в браузере. Сервис osu!wave проверяет профиль через OAuth и возвращает в плеер ID и ник. Вводите пароль только на osu.ppy.sh.</p>
-  <p id="cloudPrivacy" hidden>В Preview после входа через osu! сервер выдаёт ключ синхронизации. На сервере сохраняются ID карт, названия, исполнители, размеры, контрольные суммы, частые прослушивания, любимые и плейлисты с названиями. Аудио и пути остаются на ПК. Удалить список можно в Connect.</p>
+  <p id="cloudPrivacy" hidden>В Preview после входа через osu! сервер выдаёт ключ синхронизации. На сервере сохраняются ID карт, названия, исполнители, размеры, контрольные суммы, частые прослушивания, любимые, плейлисты и коллекции с названиями. Аудио и пути остаются на ПК. Удалить список можно в Connect.</p>
+  <p>При входе по умолчанию синхронизируются значки, названия треков, исполнители и статистика прослушиваний, включая сохранённую на этом ПК. Отключить синхронизацию можно в общих настройках. Копия в аккаунте сохранится.</p>
     <button id="oauthAlternative" data-icon="link">Другой способ входа (OAuth)</button>
     <p>Для OAuth вход проходит в браузере. Локальный адрес 127.0.0.1 принимает одноразовый ответ. Плеер отправляет Client ID и Client Secret только на osu.ppy.sh, не сохраняет их и токены. Плеер запрашивает отзыв токена после проверки ID.</p>
   <p>Поиск отправляет ник или ID на osu!. Плеер хранит на устройстве копию профиля и публичных подборок. Чтобы удалить её, откройте меню профиля и выйдите из osu!wave. При запуске данные старше суток обновляются автоматически.</p>
@@ -686,7 +812,7 @@
   <h3>Discord Rich Presence</h3>
   <p>Если включить статус, Discord получит название трека, исполнителя, мод и время воспроизведения. Для карт с публичным ID также передаются ссылки на обложку и карту osu!. Локальные файлы, пути и данные профиля osu! не передаются.</p>
   <h3>Listen Together</h3>
-  <p>Для комнат ow2 сервер osu!wave на Vercel получает IP и передаёт зашифрованные команды. В комнатах ow1 используются PeerJS, Google STUN и по выбору ваш TURN. В этом режиме собеседник может видеть ваш IP. До подтверждения собеседники видят ник и ID друг друга. После подтверждения друг видит текущую карту, активный плейлист и добавленные вручную треки. Всю очередь библиотеки можно открыть отдельно. При автозагрузке зеркало видит IP и ID набора карт. Также передаются контрольная сумма записи и команды воспроизведения. Discord получает код только при включённом приглашении.</p>
+  <p>В комнатах ow2 выделенный сервер osu!wave видит IP и пересылает зашифрованные команды. Для прямой связи используется Google STUN. В комнатах ow1 используются PeerJS, Google STUN и по выбору ваш TURN. При прямом соединении собеседник может видеть ваш IP. До подтверждения собеседники видят ник и ID друг друга. После подтверждения друг видит текущую карту, активный плейлист и добавленные вручную треки. Всю очередь библиотеки можно открыть отдельно. При автозагрузке зеркало видит IP и ID набора карт. Также передаются контрольная сумма записи и команды воспроизведения. Discord получает код только при включённом приглашении.</p>
   <h3>Медиа и карты</h3>
   <p>Поиск текста отправляет название и исполнителя в LRCLIB и, по выбору, Lyrics.ovh. MyMemory получает только название и языки при включённом переводе. Сервисы видят ваш IP. Аудио, пути и вставленный текст остаются на устройстве.</p>
   <p>a.ppy.sh и assets.ppy.sh отдают аватары и обложки, b.ppy.sh — превью. Серверы видят ваш IP и запрошенные ресурсы. Изображения могут остаться в кэше.</p>
@@ -713,6 +839,11 @@
   </div>
   <input type="range" id="capsulePosition" min="0" max="100">
   <p>Потяните за обложку на панели задач или переместите капсулу в примере. Размер зависит от свободного места.</p>
+  <label id="panelPlacementRow" hidden>Размещение<select id="panelPlacement">
+    <option value="auto">Автоматически</option>
+    <option value="gap">Только на панели задач</option>
+    <option value="above">Рядом с панелью задач</option>
+  </select></label>
   <div id="capsuleParts">
     <div data-part="frame" role="group" aria-label="Рамка"><strong>Рамка</strong><button value="pill">Капсула</button><button value="soft">Скруглённая</button><button value="square">Прямоугольник</button></div>
     <div data-part="backdrop" role="group" aria-label="Фон"><strong>Фон</strong><button value="plain">Тема</button><button value="fade">С затемнением</button><button value="full">На весь фон</button></div>
@@ -787,30 +918,57 @@
     <button data-win="telegram" data-icon="telegram">Telegram</button>
   </div>
 </dialog>
-<dialog id="preferences">
+<dialog id="releaseHistory" aria-labelledby="historyTitle">
   <button class="exit" data-icon="close" title="Закрыть"></button>
+  <div class="line"><h2 id="historyTitle">История обновлений</h2>
+    <button id="refreshHistory" data-icon="refresh" title="Обновить вручную"></button>
+  </div>
+  <p id="historyStatus" role="status" hidden></p>
+  <div id="releaseList" tabindex="0" role="region" aria-labelledby="historyTitle"></div>
+</dialog>
+<dialog id="widgetPage" aria-labelledby="widgetTitle">
+  <button class="exit" data-icon="close" title="Закрыть"></button>
+  <h2 id="widgetTitle">Пользовательские виджеты</h2>
+  <p>Выберите виджет в каталоге и запустите его отдельно. Если он запросит ключ, создайте его в локальном API.</p>
+  <button id="widgetCatalog" data-icon="site">Открыть Extensions</button>
+  <h3>Приложения с доступом</h3>
+  <div id="widgetAccess" role="status"></div>
+  <button id="widgetManage" data-icon="gear">Настроить доступ</button>
+</dialog>
+<dialog id="preferences">
   <div class="settingsHead">
+    <button class="exit" data-icon="close" title="Закрыть"></button>
     <h2>Настройки</h2>
     <button id="helpOpen" data-icon="help" title="Справка"></button>
     <div class="settingsSearch" data-icon="search">
-      <input id="settingQuery" type="search" autocomplete="off" placeholder="Поиск настроек" aria-label="Поиск настроек" aria-controls="settingMatches">
+      <input id="settingQuery" type="search" autocomplete="off" placeholder="Поиск" aria-label="Поиск настроек" aria-controls="settingMatches">
     </div>
   </div>
   <div id="settingMatches" hidden></div>
-  <label>Язык<select id="lang"><option value="ru">Русский</option><option value="en">English</option><option value="ja">日本語</option></select></label>
-  <div class="tabs"><button class="active" id="lookTab">Общие</button><button id="audioTab">Аудио</button><button id="miniTab">Мини-плеер</button><button id="capsuleTab">Капсула</button><button id="keyTab">Горячие клавиши</button><button id="updateTab">Обновления</button></div>
+  <label>Язык<select id="lang"><option value="ru">Русский</option><option value="en">English</option><option value="ja">日本語</option><option value="de">Deutsch</option><option value="es">Español</option><option value="fr">Français</option><option value="pt">Português</option><option value="zh">简体中文</option></select></label>
+  <div class="tabs"><button class="active" id="lookTab">Общие</button><button id="playerTab">Вид плеера</button><button id="audioTab">Аудио</button><button id="miniTab">Мини-плеер</button><button id="capsuleTab">Капсула</button><button id="keyTab">Горячие клавиши</button><button id="updateTab">Обновления</button></div>
   <div id="capsulePane" hidden></div>
   <div id="lookPane">
   <h3>Библиотека</h3>
   <button id="librarySettings" data-icon="folder">Папки и названия треков</button>
   <button id="transferOpen" data-icon="down">Перенос данных</button>
   <div class="connectionHead"><h3>Подключения</h3><button id="discordHelp" data-icon="help" title="Как показать трек в Discord?"></button></div>
+  <label id="listeningSyncRow">
+    <span>Синхронизация статистики и значков<small id="listeningSyncHint"></small></span>
+    <input id="listeningSync" type="checkbox" checked disabled aria-label="Синхронизация статистики и значков" aria-describedby="listeningSyncHint">
+  </label>
+  <label>Discord в верхней панели<select id="communityDisplay">
+    <option value="online">Кнопка и онлайн</option>
+    <option value="link">Только кнопка</option>
+    <option value="hidden">Скрыть</option>
+  </select></label>
   <label id="discordRow">
     <span>Показывать трек в Discord<small id="discordStatus" role="status"></small></span>
     <input id="discord" type="checkbox" aria-label="Показывать трек в Discord" aria-describedby="discordStatus">
   </label>
   <button id="lastButton" data-icon="headphones" hidden>Last.fm</button>
   <button id="phoneSettings" data-icon="phone" hidden>osu!wave Connect</button>
+  <button id="widgetOpen" data-icon="widgets" aria-haspopup="dialog" aria-controls="widgetPage">Пользовательские виджеты</button>
   <details id="localApi">
     <summary>Локальный API</summary>
     <p>Ключ действует до выхода из плеера. Передавайте его только доверенным приложениям.</p>
@@ -833,10 +991,36 @@
     <small id="startupInfo" role="status"></small>
   </div>
   <h3>Оформление</h3>
+  <label>Темы<select id="quickLook"><option>Desktop</option><option>Classic</option><option>Vinyl</option></select></label>
   <label>Анимации интерфейса<input type="checkbox" id="animations" checked></label>
   <label id="powerRow">
     <span>Энергосбережение<small id="powerHint">Без анимаций, сторибордов и фонового сравнения треков.</small></span>
     <input id="powerSave" type="checkbox" aria-label="Энергосбережение" aria-describedby="powerHint">
+  </label>
+  <div id="performanceOptions" hidden>
+    <h3>Производительность</h3>
+    <label>Режим
+      <select id="performanceMode">
+        <option value="standard">Standard</option>
+        <option value="light">Lightweight</option>
+        <option value="gaming">Gaming Mode</option>
+      </select>
+    </label>
+    <small id="modeHint" aria-live="polite"></small>
+    <button id="keepGaming" hidden>Оставить Gaming Mode после игры</button>
+    <label>Включать Gaming Mode при запуске osu!<input id="autoGame" type="checkbox"></label>
+  </div>
+  <label id="graphicsRow" hidden>
+    <span>Аппаратное ускорение<small id="graphicsHint">Видеокарта собирает кадры, процессор отрисовывает элементы интерфейса. Изменения вступят в силу после перезапуска.</small></span>
+    <input id="graphicsMode" type="checkbox" aria-describedby="graphicsHint">
+  </label>
+  <label>Освобождать память в трее
+    <select id="trayDelay">
+      <option value="0">Выкл.</option>
+      <option value="1">Через 1 минуту</option>
+      <option value="5" selected>Через 5 минут</option>
+      <option value="15">Через 15 минут</option>
+    </select>
   </label>
   <div class="cursorRow" id="taskbarRow">
     <label for="taskbar">Плеер на панели задач</label>
@@ -848,23 +1032,53 @@
     <button id="cursorOpen" data-icon="sliders">Настроить</button>
     <input id="customCursor" type="checkbox" checked>
   </div>
+  <button id="defaults">По умолчанию</button>
+  </div>
+  <div id="playerPane" hidden>
+  <h3>Визуализатор</h3>
   <label id="waveRow">
-    <span>Живая волна<small id="waveHint">Реагирует на музыку с ПК. Нужны включённые анимации.</small></span>
-    <input id="liveWave" type="checkbox" aria-describedby="waveHint">
+    <span>Живая волна<small id="waveHint">На паузе и при выключении остаются обычные столбики.</small><small id="meterSaving" hidden>Отключено в режиме энергосбережения</small></span>
+    <input id="liveWave" type="checkbox" aria-describedby="waveHint meterSaving">
   </label>
+  <label>Стиль визуализатора<select id="waveStyle">
+    <option value="bars">Столбики</option>
+    <option value="wave">Волна</option>
+  </select></label>
+  <label>Направление спектра<select id="waveOrigin">
+    <option value="left">Слева</option>
+    <option value="center">Из центра</option>
+    <option value="right">Справа</option>
+  </select></label>
+  <div id="seekMarkers" role="group" aria-labelledby="markerTitle">
+    <span id="markerTitle">Маркер перемотки</span>
+    <div id="markerGrid">
+      <button data-marker="line" aria-label="Линия"></button>
+      <button data-marker="pippi" aria-label="Pippi"></button>
+      <button data-marker="headphones" aria-label="Наушники"></button>
+      <button data-marker="whitecat" aria-label="WhiteCat"></button>
+      <button data-marker="pekora" aria-label="Chibi Pekora"></button>
+      <button data-marker="frog" aria-label="Frog"></button>
+      <button data-marker="luna" aria-label="Luna"></button>
+    </div>
+  </div>
+  <h3>Обложка</h3>
+  <label>Показывать пластинку<input id="showRecord" type="checkbox" checked></label>
   <label>Вращение пластинки<input id="spin" type="checkbox" checked></label>
+  <button id="recordSettings" data-icon="palette">Оформление пластинки</button>
+  <h3>Фон</h3>
   <label>Зернистость<input type="range" min="0" max="100" id="grain" value="48"></label>
   <label>Пиксельный фон<input type="range" min="0" max="100" id="dots" value="55"></label>
-  <button id="defaults">По умолчанию</button>
   </div>
   <div id="audioPane" hidden>
     <label class="fadeLabel" for="fadeTime">Плавный переход<output id="fadeValue" for="fadeTime"></output></label>
     <input id="fadeTime" type="range" min="0" max="12" step=".5" value="0">
     <div class="fadeScale"><span>Выкл.</span><span id="fadeMax"></span></div>
+    <label>Плавная смена вручную (1 с)<input id="manualFade" type="checkbox"></label>
     <label>Выравнивать громкость треков<input id="normalize" type="checkbox"></label>
     <label>Ударные в Nightcore<input id="drums" type="checkbox" checked></label>
     <label>Хитсаунды карты<input id="hits" type="checkbox" aria-controls="hitOptions"></label>
     <div id="hitOptions" hidden>
+      <label>По умолчанию самая сложная карта<input id="hitTop" type="checkbox"></label>
       <label>Сложность карты<select id="hitChart"></select></label>
       <label>Скин хитсаундов<select id="hitSkin"><option value="">Встроенные звуки</option></select></label>
       <label>Использовать только хитсаунды скина<input id="hitSkinOnly" type="checkbox"></label>
@@ -894,7 +1108,7 @@
     <p>Переходы, выравнивание громкости и эквалайзер работают с локальными треками.</p>
   </div>
   <div id="miniPane" hidden>
-    <div id="miniStage"><div id="miniSample"><img alt=""><div class="miniLabel"><span></span><small></small></div></div></div>
+    <div id="miniStage"><div id="miniSample"><img decoding="async" alt=""><div class="miniLabel"><span></span><small></small></div></div></div>
     <div class="miniActions">
       <button id="miniOpen" data-icon="mini">Открыть мини-плеер</button>
       <button id="miniResetPosition">Сбросить положение</button>
@@ -940,7 +1154,12 @@
   </div>
   <div id="updatePane" hidden>
     <div class="buildInfo"><b>osu!wave <span id="installedVersion"></span></b><button id="checkUpdate" data-icon="refresh">Проверить</button></div>
+    <details id="previewHighlights" hidden><summary>V3.0 · Unified Desktop</summary>
+      <p>Fix 1 · Startup &amp; Audio<br>Fix 2 · Performance Modes<br>Fix 3 · Library &amp; Rooms<br>Fix 4 · Studio, Profiles &amp; Sharing</p>
+    </details>
     <div id="updateStatus" role="status"></div>
+    <div id="updateMeter" class="fileMeter" hidden></div>
+    <p id="downloadHint" hidden>Скачает и проверит файл обновления, затем удалит его без установки.</p>
     <div id="releaseDetails" hidden>
       <h3>Что нового</h3>
       <ul id="updateNotes"></ul>
@@ -1022,6 +1241,9 @@
             </div>
           </div>
           <div id="phoneLinked" hidden>
+            <label for="phonePlaylist">Плейлисты для телефона</label>
+            <select id="phonePlaylist"></select>
+            <p id="playlistHint" hidden>На телефоне сохраните плейлисты в разделе «С ПК». Аудио загружается отдельно.</p>
             <div class="connectRow">
               <button id="phoneRoute" class="connectPrimary" hidden></button>
               <button id="phoneSync" data-icon="refresh" hidden>Обновить каталог</button>
@@ -1143,10 +1365,14 @@
 </dialog>
 <dialog id="wrappedView" aria-labelledby="wrappedTitle">
   <button class="exit" data-icon="close" title="Закрыть"></button>
-  <h2 id="wrappedTitle">osu!wave Wrapped</h2>
+  <div class="wrappedHead">
+    <h2 id="wrappedTitle">osu!wave Wrapped</h2>
+    <select id="wrappedSleeve" aria-label="Обложка"><option value="angel">Cut</option><option value="blossom">Blossom</option></select>
+  </div>
   <canvas id="wrappedArt" width="1080" height="1350" role="img"></canvas>
   <div class="wrappedTools">
     <select id="wrappedPeriod" aria-label="Период"></select>
+    <button id="wrappedCopy" data-icon="copy" title="Копировать изображение" aria-label="Копировать изображение"><span>Копировать</span></button>
     <button id="wrappedExport" class="primary" data-icon="down">Сохранить PNG</button>
   </div>
   <p id="wrappedInfo" role="status"></p>
@@ -1158,6 +1384,11 @@
   <p>Для stable выберите Songs, для lazer — папку с client.realm и files.</p>
   <div id="foundSources" hidden></div>
   <p id="folderNotice" role="status" hidden></p>
+  <div id="scanOptions" hidden>
+    <label>Проверка библиотеки<select id="scanChoice"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select></label>
+    <p id="scanHint"></p>
+    <p id="scanReport" role="status"></p>
+  </div>
   <div id="roots"></div>
   <div class="line"><button id="add" class="pink">Добавить папку</button><button id="rescan" data-icon="refresh">Обновить вручную</button></div>
   <h3>Язык треков</h3>
@@ -1194,8 +1425,8 @@
 <dialog id="web">
   <button class="exit" data-icon="close" title="Закрыть"></button>
   <h2>Карты и загрузки</h2>
-  <p>Откройте каталог osu! или вставьте ссылку на набор карт. Скачанные карты добавятся в плеер. Для загрузки может потребоваться вход на сайте.</p>
-  <form><input required id="url" aria-label="Ссылка на карту" placeholder="https://osu.ppy.sh/beatmapsets/41823"><button class="pink">Слушать</button></form>
+  <p>Вставьте ссылку на трек osu!wave или набор карт osu!. Для скачивания карты может потребоваться вход на сайте.</p>
+  <form><input required id="url" aria-label="Ссылка на трек или карту" placeholder="https://osu.ppy.sh/beatmapsets/41823"><button class="pink">Слушать</button></form>
   <p id="message"></p>
   <div class="mapActions"><button id="openMaps" data-icon="import">Скачать на osu!</button><button id="pickMaps" data-icon="folder">Импорт .osz</button></div>
   <div id="mapJobs" aria-live="polite"></div>
@@ -1206,11 +1437,56 @@
   <h2>Темы</h2>
   <div class="tabs" id="studioTabs">
     <button id="studioPlayer" aria-pressed="true" aria-controls="studioMain" data-icon="palette">Плеер</button>
-    <button id="studioMini" class="active" aria-pressed="true" aria-controls="studioDesign"><span class="mini-shape" aria-hidden="true"></span>Мини-плеер</button>
+    <button id="studioMini" aria-pressed="false" aria-controls="studioDesign"><span class="mini-shape" aria-hidden="true"></span>Мини-плеер</button>
     <button id="studioBar" aria-pressed="false" aria-controls="studioCapsule"><span class="bar-shape" aria-hidden="true"></span>Капсула</button>
+    <button id="studioCommunity" aria-pressed="false" aria-controls="studioWidgets" data-icon="widgets">Пользовательские</button>
+  </div>
+  <div id="studioWidgets" hidden>
+    <div id="widgetSections">
+      <button data-category="player"><span data-icon="palette"></span>Темы плеера<span data-icon="chevron"></span></button>
+      <button data-category="mini"><span><span class="mini-shape" aria-hidden="true"></span></span>Темы мини-плеера<span data-icon="chevron"></span></button>
+      <button data-category="capsule"><span><span class="bar-shape" aria-hidden="true"></span></span>Капсулы<span data-icon="chevron"></span></button>
+    </div>
+    <div id="widgetPageView" hidden>
+      <div class="line" id="widgetNav">
+        <button id="widgetBack" data-icon="back" title="Вернуться"></button>
+        <strong id="widgetHeading"></strong>
+        <button id="widgetReload" data-icon="refresh" title="Обновить каталог"></button>
+      </div>
+      <div id="widgetListing">
+        <div id="widgetPlatforms" role="group" aria-label="Платформа">
+          <button data-os="Windows">Windows</button>
+          <button data-os="Linux">Linux</button>
+          <button data-os="Android">Android</button>
+          <button data-os="iOS">iOS · iPhone / iPad</button>
+        </div>
+        <div id="widgetChoices" class="lookGrid" role="group" aria-label="Пользовательские виджеты"></div>
+        <button id="moreWidgets" hidden>Показать ещё</button>
+      </div>
+      <div id="widgetDetails" hidden>
+        <div id="widgetBody">
+          <div id="widgetMedia" hidden>
+            <div id="widgetPreview"></div>
+            <div id="widgetPages"></div>
+          </div>
+          <div>
+            <strong id="widgetBy"></strong>
+            <p id="widgetSummary"></p>
+            <div id="widgetVersions"></div>
+            <p id="widgetRights"></p>
+          </div>
+        </div>
+        <p id="widgetRequirements">Сторонний виджет. Проверьте автора и файлы перед запуском.</p>
+        <div class="actions">
+          <button id="widgetPermissions" data-icon="gear">Настроить доступ</button>
+          <button id="widgetDownload" data-icon="site" class="pink">Скачать на GitHub</button>
+        </div>
+      </div>
+      <div id="widgetNotice" role="status" hidden></div>
+    </div>
   </div>
   <div id="studioMain">
-    <div id="playerLooks" role="group" aria-label="Темы"></div>
+    <div id="playerLooks" class="lookGrid" role="group" aria-label="Темы"></div>
     <div id="wallTools">
       <button id="chooseWall" data-icon="image">Свой фон</button>
       <button id="clearWall">Сбросить</button>
@@ -1254,6 +1530,9 @@
       </div>
       <div class="save">
         <input id="themeName" maxlength="24" placeholder="Название своей темы" aria-label="Название темы">
+        <input id="themeFileInput" type="file" accept=".osuwavetheme" hidden>
+        <button id="importTheme">Импорт</button>
+        <button id="exportTheme">Экспорт</button>
         <button id="saveTheme">Сохранить</button>
       </div>
       <div class="actions"><button id="removeTheme">Удалить тему</button><span id="themeStatus" role="status"></span><button id="apply" class="pink">Применить</button></div>

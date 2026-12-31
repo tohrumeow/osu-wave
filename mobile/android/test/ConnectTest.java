@@ -35,6 +35,26 @@ public final class ConnectTest {
         assert zip.length>audio.length;
         try {new ConnectLink(invite,true).pair("123456");throw new AssertionError();}
         catch(IOException expected){}
+        // A short network response must not leave partial bytes in front of
+        // the retried block. The peer transport uses the original 1 MiB size.
+        byte[] expected=new byte[(2<<20)+19];
+        for(int i=0;i<expected.length;i++)expected[i]=(byte)(i%251);
+        int[] requests={0},committed={0};
+        client.peer=new ConnectLink.Direct(){
+            public byte[] read(String route,String token,int limit){
+                int offset=Integer.parseInt(route.substring(route.lastIndexOf('/')+1));
+                assert offset==committed[0]&&limit<=1048576;
+                if(++requests[0]==2)return new byte[7];
+                return Arrays.copyOfRange(expected,offset,offset+limit);
+            }
+            public void close(){}
+        };
+        File part=File.createTempFile("wave-transfer-",".zip");
+        try{
+            client.downloadPart("/inbox/fixture/0",part,expected.length,n->committed[0]=n);
+            assert requests[0]==4&&committed[0]==expected.length;
+            assert Arrays.equals(expected,java.nio.file.Files.readAllBytes(part.toPath()));
+        }finally{part.delete();}
         System.out.println("Java pairing, pin, invite reuse, catalog, ZIP and seek passed");
     }
 }

@@ -39,12 +39,61 @@ final class Sleeve extends FrameLayout {
     }
     private ImageButton play,heart;
     private SeekBar seek;
+    void markerChanged(){if(seek!=null)seek.invalidate();}
     private boolean dragging;
     private Drawable backdrop;
     private byte[] peaks;
     private TextView chart;
     private java.util.concurrent.Future<?> analysis;
     private final ExecutorService analysisPool=Executors.newSingleThreadExecutor();
+    private void chartLabel(Maps.Track track,String info){
+                android.text.SpannableString label=new android.text.SpannableString(info);
+                if(info.startsWith("★"))label.setSpan(new android.text.style.ForegroundColorSpan(PINK),0,
+                    info.indexOf("  ")<0?info.length():info.indexOf("  "),0);
+                int arrow=info.lastIndexOf('\ufffc');
+                if(arrow>=0)label.setSpan(new android.text.style.ImageSpan(
+                    WaveUI.glyph(home,R.drawable.glyph_chevron,12,home.design.muted())),arrow,arrow+1,0);
+                chart.setText(label);chart.setVisibility(info.isEmpty()?INVISIBLE:VISIBLE);
+                chart.setClickable(MapArt.map(track)>0);
+    }
+    ListView difficulties(Player p){
+        Maps.Track song=p.track;
+        if(song==null)return null;
+        java.util.LinkedHashMap<Integer,String> choices=new java.util.LinkedHashMap<>();
+        for(java.util.Set<Integer> maps:song.ids.values())for(int id:maps)if(id>0)choices.put(id,"osu!  ·  #"+id);
+        if(choices.isEmpty())return null;
+        int selected=song.chosenMap>0?song.chosenMap:MapArt.map(song);
+        String current=chart.getText().toString().replace("\ufffc","").trim();
+        if(!current.isEmpty())choices.put(selected,current);
+        java.util.ArrayList<Integer> ids=new java.util.ArrayList<>(choices.keySet());
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>(choices.values());
+        labels.add(TrackOptions.lang("Open in osu!","Открыть на сайте osu!")+"  ↗");
+        ListView menu=GraphiteMenu.show(home,chart,t(R.string.wave_charts),labels,i->{
+            if(p.track!=song)return;
+            if(i==ids.size()){
+                try{home.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://osu.ppy.sh/b/"+selected)));}
+                catch(android.content.ActivityNotFoundException e){home.toast(t(R.string.no_browser));}
+                return;
+            }
+            song.chosenMap=ids.get(i);
+            String name=labels.get(i);int bpm=name.indexOf("│");
+            song.chartLabel=bpm<0?name+"  \ufffc":name.substring(0,bpm).trim()+"  \ufffc   "+name.substring(bpm);
+            chartLabel(song,song.chartLabel);
+        },0,ids.indexOf(selected),null);
+        if(ids.size()>1&&menu!=null){
+            int set=MapArt.set(song);
+            worker.execute(()->{
+                MapArt.mapNames(app,set,choices);
+                home.runOnUiThread(()->{
+                    if(!menu.isShown()||p.track!=song)return;
+                    for(int i=0;i<ids.size();i++)labels.set(i,choices.get(ids.get(i)));
+                    ((BaseAdapter)menu.getAdapter()).notifyDataSetChanged();
+                });
+            });
+        }
+        return menu;
+    }
     private void analyze(Player p){
         if(analysis!=null)analysis.cancel(true);
         analysis=null;peaks=null;chart.setVisibility(INVISIBLE);
@@ -55,18 +104,11 @@ final class Sleeve extends FrameLayout {
             String info=MapArt.details(app,track);
             home.runOnUiThread(()->{
                 if(dialog==null||id!=generation)return;
-                android.text.SpannableString label=new android.text.SpannableString(info);
-                if(info.startsWith("★"))label.setSpan(new android.text.style.ForegroundColorSpan(PINK),0,
-                    info.indexOf("  ")<0?info.length():info.indexOf("  "),0);
-                int arrow=info.lastIndexOf('\ufffc');
-                if(arrow>=0)label.setSpan(new android.text.style.ImageSpan(
-                    WaveUI.glyph(home,R.drawable.glyph_chevron,12,home.design.muted())),arrow,arrow+1,0);
-                chart.setText(label);chart.setVisibility(info.isEmpty()?INVISIBLE:VISIBLE);
-                chart.setClickable(MapArt.map(track)>0);
+                chartLabel(track,info);
             });
         });
-        if(ms<=0||p.guest!=null)return;
-        android.media.MediaDataSource stream=track.remote?p.analysisStream():null;
+        if(ms<=0)return;
+        android.media.MediaDataSource stream=track.remote&&p.guest==null?p.analysisStream():null;
         analysis=analysisPool.submit(()->{
             try{
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -142,6 +184,7 @@ final class Sleeve extends FrameLayout {
         return new LinearLayout(home){
             {setGravity(Gravity.CENTER_VERTICAL);}
             final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+            final Paint progressInk=new Paint(Paint.ANTI_ALIAS_FLAG);
             final float radius=dp(home,16),inset=dp(home,1);
             Bitmap painted;
             int width,height;
@@ -167,6 +210,14 @@ final class Sleeve extends FrameLayout {
                     canvas.drawRoundRect(inset,inset,width-inset,height-inset,radius,radius,paint);
                 }else{painted=null;paint.setShader(null);}
                 super.dispatchDraw(canvas);
+                Player player=app.player;
+                if("tablet-mini".equals(getTag())&&player!=null&&player.ready&&player.duration()>0){
+                    float f=Math.max(0,Math.min(1,player.position()/(float)player.duration()));
+                    float y=getHeight()-dp(home,3);
+                    progressInk.setColor(0x55ffffff);canvas.drawRect(radius,y,getWidth()-radius,getHeight(),progressInk);
+                    progressInk.setColor(PINK);canvas.drawRect(radius,y,radius+(getWidth()-2*radius)*f,getHeight(),progressInk);
+                    if(player.playing&&hasWindowFocus()&&isShown())postInvalidateDelayed(500);
+                }
             }
         };
     }
@@ -267,6 +318,7 @@ final class Sleeve extends FrameLayout {
     }
     void reloadCover(Player p){key=null;update(p);}
     void update(Player p){
+        getChildAt(0).setVisibility(WaveUI.showDisc(home)?VISIBLE:GONE);
         if(p==null||p.track==null||p.track.file==null){
             setVisibility(GONE);
             if(dialog!=null)dialog.dismiss();
@@ -303,7 +355,7 @@ final class Sleeve extends FrameLayout {
         public void run(){
             Player p=app.player;
             if(dialog==null||!app.visible||p==null)return;
-            if(analysis==null&&p.ready&&p.duration()>0&&p.guest==null&&key!=null)analyze(p);
+            if(analysis==null&&p.ready&&p.duration()>0&&key!=null)analyze(p);
             if(!dragging){
                 seek.setMax(Math.max(1,p.duration()));
                 seek.setProgress(p.position());
@@ -311,7 +363,11 @@ final class Sleeve extends FrameLayout {
                 total.setText(stamp(p.duration()));
                 if(!label.contentEquals(time.getText()))time.setText(label);
             }
-            if(p.playing)timer.postDelayed(this,500);
+            if(p.playing){
+                boolean live=p.guest!=null&&p.track!=null&&p.track.remote&&seek.hasWindowFocus();
+                if(live)seek.invalidate();
+                timer.postDelayed(this,live?65:500);
+            }
         }
     };
     void clear(){
@@ -329,37 +385,73 @@ final class Sleeve extends FrameLayout {
     private ImageButton icon(LinearLayout row,int res,int label,Runnable action,int side){
         int size=side==67?30:res==R.drawable.glyph_chevron?26:res==R.drawable.glyph_dots?25:
             res==R.drawable.glyph_next||res==R.drawable.glyph_heart?27:23;
-        ImageButton b=WaveUI.icon(home,res,size,WHITE,t(label),action);
+        ImageButton b=WaveUI.icon(home,res,size,WHITE,t(label),action);b.setBackground(null);
         row.addView(b,dp(home,side),dp(home,side));
         return b;
     }
     Dialog speedSheet(Player p){
-        Dialog sheet=new Dialog(home);
-        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout body=line(home,true);
-        int pad=dp(home,18);
-        body.setPadding(pad,pad,pad,pad);body.setBackground(WaveUI.panel(home,21));
+        Dialog sheet=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout page=line(home,true),body=line(home,true),loop=line(home,true),hits=line(home,true);
+        int pad=dp(home,22);page.setPadding(pad,dp(home,6),pad,dp(home,10));
         LinearLayout header=line(home,false);
-        TextView heading=text(home,t(R.string.rate_speed),19,WHITE);
+        TextView heading=text(home,t(R.string.wave_mods),21,WHITE);
         heading.setTypeface(face(home,true));header.addView(heading,stretch());
-        TextView reset=home.button("1×",()->p.rate(1));
-        header.addView(reset,dp(home,52),dp(home,42));body.addView(header,-1,-2);
+        ImageButton reset=WaveUI.icon(home,R.drawable.glyph_refresh,19,MUTED,TrackOptions.lang("Reset","Сброс"),()->p.rate(1));
+        Solid.reset(reset);header.addView(reset,dp(home,44),dp(home,44));page.addView(header,-1,-2);
+        LinearLayout tabs=line(home,false);
+        LinearLayout.LayoutParams tabSize=new LinearLayout.LayoutParams(-1,dp(home,48));tabSize.topMargin=dp(home,8);page.addView(tabs,tabSize);
+        LinearLayout[] pages={body,loop,hits};String[] names={t(R.string.rate_speed),TrackOptions.lang("Loop A–B","Петля A–B"),TrackOptions.lang("Hitsounds","Хитсаунды")};
+        for(int i=0;i<3;i++){
+            int n=i;TextView tab=home.button(names[i],()->{
+                for(int j=0;j<3;j++){
+                    pages[j].setVisibility(n==j?VISIBLE:GONE);TextView button=(TextView)tabs.getChildAt(j);
+                    WaveUI.tab(home,button,j==n,true);button.setTextColor(j==n?WHITE:MUTED);
+                }
+            });
+            tab.setMinHeight(0);tab.setTextSize(13);tabs.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
+            pages[i].setGravity(Gravity.TOP);page.addView(pages[i],new LinearLayout.LayoutParams(-1,-2,1));
+        }
+        tabs.getChildAt(0).performClick();
         LinearLayout change=line(home,false);
-        TextView value=text(home,"",28,PINK);value.setTypeface(face(home,true));value.setGravity(Gravity.CENTER);
+        TextView value=text(home,"",38,WHITE);value.setTypeface(face(home,true));value.setGravity(Gravity.CENTER_VERTICAL);
         value.setTag("rateValue");
-        SeekBar slider=new SeekBar(home);slider.setTag("rateSlider");slider.setMax(175);
+        SeekBar slider=new ToolPage.Ruler(home);slider.setTag("rateSlider");slider.setMax(175);
         slider.setProgressTintList(ColorStateList.valueOf(PINK));slider.setThumbTintList(ColorStateList.valueOf(WHITE));
-        Switch pitch=new Switch(home);pitch.setText(t(R.string.rate_pitch));pitch.setTextColor(WHITE);
-        pitch.setThumbTintList(ColorStateList.valueOf(PINK));pitch.setTrackTintList(ColorStateList.valueOf(0x55ff80ab));
+        Switch pitch=Solid.toggle(home,t(R.string.rate_pitch));
+        LinearLayout readout=line(home,true);readout.addView(value);
+        LinearLayout detail=line(home,false);TextView mod=text(home,"",13,Solid.PINK),tempo=text(home,"",13,MUTED);
+        mod.setTypeface(face(home,true));detail.addView(mod);detail.addView(tempo);readout.addView(detail);
+        String label=p.track.chartLabel!=null?p.track.chartLabel:chart!=null&&chart.getVisibility()==VISIBLE&&java.util.Objects.equals(chart.getTag(),p.track.file)?chart.getText().toString():"";
+        java.util.regex.Matcher bpm=java.util.regex.Pattern.compile("(\\d+)\\s*BPM").matcher(label);
+        float[] beats={bpm.find()?Float.parseFloat(bpm.group(1)):0};
+        Maps.Track selected=p.track;
+        if(beats[0]==0&&selected.file!=null&&!selected.remote)worker.execute(()->{
+            File path=new File(app.getDir("music",0),selected.file+".chart");
+            try(java.io.DataInputStream in=new java.io.DataInputStream(new java.io.FileInputStream(path))){
+                in.readInt();in.readUTF();float speed=Float.parseFloat(in.readUTF());
+                if(speed>0&&speed<10000)home.runOnUiThread(()->{
+                    if(p.track!=selected||!sheet.isShowing())return;
+                    beats[0]=speed;tempo.setText("  ·  "+Math.round(speed*p.speed)+" BPM");
+                });
+            }catch(java.io.IOException|NumberFormatException unavailable){}
+        });
         TextView less=home.button("−",()->slider.setProgress(slider.getProgress()-1));
         TextView more=home.button("+",()->slider.setProgress(slider.getProgress()+1));
-        for(TextView step:new TextView[]{less,more}){WaveUI.select(step,false,12);step.setTextSize(21);}
-        change.addView(less,dp(home,48),dp(home,48));change.addView(value,stretch());change.addView(more,dp(home,48),dp(home,48));
-        body.addView(change,-1,dp(home,62));body.addView(slider,-1,dp(home,44));body.addView(pitch,-1,dp(home,48));
+        LinearLayout steps=line(home,false);steps.setGravity(Gravity.CENTER_VERTICAL);
+        WaveUI.rounded(steps,WaveUI.choice(home,false,11));
+        for(TextView step:new TextView[]{less,more}){
+            step.setBackgroundColor(Color.TRANSPARENT);step.setMinHeight(0);step.setTextSize(21);step.setTextColor(WHITE);
+            if(step==more){View bar=new View(home);bar.setBackgroundColor(0x32ffffff);steps.addView(bar,dp(home,1),dp(home,21));}
+            steps.addView(step,dp(home,52),dp(home,46));
+        }
+        change.addView(readout,stretch());change.addView(steps,-2,-2);body.addView(change,new LinearLayout.LayoutParams(-1,dp(home,103),.38f));
+        body.addView(slider,-1,dp(home,66));slider.setContentDescription(t(R.string.rate_speed));
+        LinearLayout presetsRow=line(home,false);
+        body.addView(presetsRow,new LinearLayout.LayoutParams(-1,dp(home,128),.62f));
+        Solid.divide(home,body);body.addView(pitch,-1,-2);
         Room room=app.activeRoom;
         if(room!=null){
-            Switch scope=new Switch(home);
-            scope.setText(t(R.string.room_all_rates));scope.setTextColor(WHITE);
+            Switch scope=Solid.toggle(home,t(R.string.room_all_rates));
             scope.setChecked(room.allTracks);
             scope.setOnCheckedChangeListener((b,on)->{room.allTracks=on;p.rate(p.speed,p.preserve);});
             body.addView(scope,-1,dp(home,46));
@@ -367,21 +459,22 @@ final class Sleeve extends FrameLayout {
         float[] rates={.75f,1.5f,.75f,1.5f};
         String[] labels={"Half Time","Double Time","Daycore","Nightcore"};
         TextView[] presets=new TextView[4];
-        for(int i=0;i<4;i+=2){
-            LinearLayout row=line(home,false);body.addView(row,-1,-2);
-            for(int j=i;j<i+2;j++){
-                TextView b=presets[j]=home.button(labels[j],null);b.setTag(labels[j]);
-                b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(home,46),1);
-                int gap=dp(home,3);slot.setMargins(gap,gap,gap,gap);row.addView(b,slot);
-            }
+        String[] shortNames={"HT","DT","DC","NC"};
+        for(int j=0;j<4;j++){
+            TextView b=presets[j]=home.button(shortNames[j],null);b.setTag(labels[j]);b.setContentDescription(labels[j]);
+            b.setTextSize(14);
+            b.setPadding(0,dp(home,9),0,dp(home,9));
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(home,81),1);
+            if(j>0)slot.leftMargin=dp(home,9);presetsRow.addView(b,slot);
         }
         Runnable refresh=()->{
             updateMod(p);
-            value.setText(String.format(java.util.Locale.ROOT,"%.2f×",p.speed));
+            value.setText(String.format(Words.locale(),"%.2f×",p.speed));
+            mod.setText(p.speed==1?TrackOptions.lang("Normal","Обычная"):TrackOptions.lang("Custom","Своя"));
+            tempo.setText(beats[0]>0?"  ·  "+Math.round(p.speed*beats[0])+" BPM":"");
             for(int i=0;i<4;i++){
                 boolean on=p.preserve==(i<2)&&Math.abs(p.speed-rates[i])<.001;
-                WaveUI.select(presets[i],on,11);
+                if(presets[i].isSelected()!=on||presets[i].getForeground()==null)Solid.preset(home,presets[i],i,on);if(on)mod.setText(labels[i]);
             }
             if(home.tablet!=null)home.tablet.sync();
         };
@@ -405,33 +498,39 @@ final class Sleeve extends FrameLayout {
             }
         });
         sync.run();
-        body.addView(home.button(t(R.string.back),sheet::dismiss),-1,-2);
-        ScrollView scroll=new ScrollView(home);scroll.setVerticalScrollBarEnabled(false);scroll.addView(body);sheet.setContentView(scroll);
-        sheet.getWindow().setBackgroundDrawable(new ColorDrawable(0));sheet.show();
-        sheet.getWindow().setLayout(Math.min(home.getResources().getDisplayMetrics().widthPixels-dp(home,32),dp(home,420)),-2);
+        if(p.inRoom()||p.track.remote){
+            for(LinearLayout panel:new LinearLayout[]{loop,hits}){
+                if(p.inRoom())ProfilePage.section(home,panel,home.button(t(R.string.room),()->{sheet.dismiss();home.openRoom();}));
+                else ProfilePage.section(home,panel,text(home,t(R.string.import_first),15,MUTED));
+            }
+        }else p.options.panel(home,body,loop,hits,sync,sheet);
+        ToolPage.show(home,sheet,page,p,()->peaks);
         return sheet;
     }
     Dialog mixerSheet(Player p){
-        Dialog sheet=new Dialog(home);
-        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout body=line(home,true);
-        int pad=dp(home,18);
-        body.setPadding(pad,pad,pad,pad);
+        Dialog sheet=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout body=line(home,true);int pad=dp(home,22);body.setPadding(pad,dp(home,6),pad,dp(home,19));
         LinearLayout top=line(home,false);
         TextView title=text(home,t(R.string.wave_mix),21,WHITE);
         title.setTypeface(face(home,true));top.addView(title,stretch());
-        TextView percent=text(home,"",15,PINK);
-        top.addView(percent);body.addView(top,-1,dp(home,34));
+        TextView percent=text(home,"",13,MUTED);
+        ImageButton reset=WaveUI.icon(home,R.drawable.glyph_refresh,19,MUTED,TrackOptions.lang("Reset","Сброс"),()->{});
+        Solid.reset(reset);top.addView(reset,dp(home,44),dp(home,44));body.addView(top,-1,-2);
         SeekBar volume=level(t(R.string.wave_mix),100,Math.round(p.gain*100),n->{
             p.volume(n/100f);percent.setText(n+"%");
             if(home.tablet!=null)home.tablet.sync();
         });
         percent.setText(Math.round(p.gain*100)+"%");
-        body.addView(volume,-1,dp(home,46));
+        volume.setProgressTintList(ColorStateList.valueOf(WHITE));
+        LinearLayout output=line(home,false);ImageButton speaker=WaveUI.icon(home,R.drawable.glyph_headphones,21,WHITE,t(R.string.wave_mix),()->{
+            float v=p.gain>0?0:1;p.volume(v);volume.setProgress((int)(v*100));percent.setText((int)(v*100)+"%");
+        });speaker.setImageDrawable(Solid.icon(home,4,21,WHITE));output.addView(speaker,dp(home,30),dp(home,46));output.addView(volume,stretch());output.addView(percent);
+        body.addView(output,new LinearLayout.LayoutParams(-1,dp(home,62),.2f));
         View divider=new View(home);divider.setBackgroundColor(0x20ffffff);body.addView(divider,-1,1);
-        TextView heading=text(home,t(R.string.eq_title),16,WHITE);
-        heading.setTypeface(face(home,true));heading.setGravity(Gravity.CENTER_VERTICAL);body.addView(heading,-1,dp(home,48));
+        TextView heading=text(home,t(R.string.eq_title),18,WHITE);
+        heading.setTypeface(face(home,true));heading.setGravity(Gravity.CENTER_VERTICAL);LinearLayout eqTitle=line(home,false);eqTitle.addView(heading,stretch());body.addView(eqTitle,-1,dp(home,56));
         WaveTone eq=p.tone;
+        reset.setVisibility(GONE);
         if(!eq.open()){
             body.addView(text(home,t(R.string.eq_missing),14,MUTED));
         }else{
@@ -440,50 +539,54 @@ final class Sleeve extends FrameLayout {
             Runnable render=()->{
                 for(int i=0;i<presets.length;i++){
                     boolean on=i==eq.preset;
-                    WaveUI.select(presets[i],on,11);
+                    Solid.state(presets[i],on);
                 }
                 for(int i=0;i<values.length;i++){
                     int db=eq.levels[i];
                     sliders[i].setProgress(db-eq.min);
-                    values[i].setText((db>0?"+":"")+db+" dB");
-                    values[i].setTextColor(db==0?MUTED:PINK);
+                    values[i].setText((db>0?"+":"")+db+TrackOptions.lang(" dB"," дБ"));
+                    values[i].setTypeface(face(home,true));
                 }
             };
-            for(int i=0;i<6;i+=2){
-                LinearLayout row=line(home,false);
-                for(int j=i;j<i+2;j++){
-                    int n=j;
-                    TextView b=presets[j]=home.button(t(WaveTone.LABELS[n]),()->{
-                        if(eq.choose(n))render.run();else home.toast(t(R.string.eq_missing));
-                    });
-                    b.setTag("eq"+n);b.setSingleLine(true);b.setMinHeight(0);
-                    b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                    int gap=dp(home,3);
-                    LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(home,42),1);
-                    slot.setMargins(gap,gap,gap,gap);row.addView(b,slot);
-                }
-                body.addView(row,-1,-2);
+            reset.setVisibility(VISIBLE);
+            reset.setOnClickListener(v->{if(eq.choose(0))render.run();});
+            LinearLayout row=line(home,false),more=line(home,false);body.addView(row,-1,-2);
+            LinearLayout.LayoutParams extra=new LinearLayout.LayoutParams(-1,-2);extra.topMargin=dp(home,8);
+            body.addView(more,extra);more.setVisibility(eq.preset>=4?VISIBLE:GONE);
+            TextView all=text(home,TrackOptions.lang("All","Все")+"  ⌄",13,MUTED);all.setGravity(Gravity.CENTER);
+            all.setOnClickListener(v->{boolean open=more.getVisibility()!=VISIBLE;more.setVisibility(open?VISIBLE:GONE);
+                all.setText(TrackOptions.lang("All","Все")+(open?"  ⌃":"  ⌄"));});
+            eqTitle.addView(all,dp(home,55),dp(home,46));
+            String[] compact={TrackOptions.lang("Flat","Ровный"),TrackOptions.lang("Bass boost","Больше баса"),TrackOptions.lang("Vocals","Вокал"),TrackOptions.lang("Treble","Высокие")};
+            for(int i=0;i<presets.length;i++){
+                int n=i;TextView b=presets[i]=home.button(i<4?compact[i]:t(WaveTone.LABELS[i]),()->{
+                    if(eq.choose(n))render.run();else home.toast(t(R.string.eq_missing));
+                });
+                b.setTag("eq"+n);b.setTextSize(13);b.setMinHeight(0);b.setPadding(0,0,0,0);
+                b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                LinearLayout group=i<4?row:more;
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(home,44),i==1?1.46f:i==2?.91f:1);
+                if(group.getChildCount()>0)lp.leftMargin=dp(home,7);group.addView(b,lp);
             }
+            HorizontalScrollView bands=new HorizontalScrollView(home);bands.setFillViewport(true);
+            LinearLayout rack=line(home,false);bands.addView(rack,new FrameLayout.LayoutParams(-2,-1));
+            LinearLayout.LayoutParams area=new LinearLayout.LayoutParams(-1,dp(home,196),.8f);area.topMargin=dp(home,17);area.bottomMargin=dp(home,9);body.addView(bands,area);
             for(int i=0;i<values.length;i++){
-                int n=i,f=eq.hz[i];
-                LinearLayout row=line(home,false);
-                String hz=f<1000?f+" Hz":String.format(java.util.Locale.ROOT,"%.1f kHz",f/1000f);
-                row.addView(text(home,hz,12,MUTED),dp(home,64),-2);
-                sliders[i]=level(hz,eq.max-eq.min,eq.levels[i]-eq.min,value->{
+                int n=i,f=eq.hz[i];String hz=f<1000?f+TrackOptions.lang(" Hz"," Гц"):java.text.NumberFormat.getInstance(Words.locale()).format(f/1000f)+TrackOptions.lang(" kHz"," кГц");
+                LinearLayout band=line(home,true);band.setGravity(Gravity.CENTER);
+                values[i]=text(home,"",12,WHITE);band.addView(values[i],-2,dp(home,30));
+                sliders[i]=new ToolPage.Fader(home,eq.max-eq.min,eq.levels[i]-eq.min,value->{
                     if(eq.edit(n,value+eq.min))render.run();else home.toast(t(R.string.eq_missing));
                 });
-                row.addView(sliders[i],new LinearLayout.LayoutParams(0,dp(home,46),1));
-                values[i]=text(home,"",12,WHITE);values[i].setGravity(Gravity.END);
-                row.addView(values[i],dp(home,49),-2);
-                body.addView(row,-1,-2);
+                sliders[i].setContentDescription(hz);band.addView(sliders[i],new LinearLayout.LayoutParams(-1,0,1));
+                band.addView(text(home,hz,11,MUTED),-2,dp(home,32));
+                rack.addView(band,new LinearLayout.LayoutParams(dp(home,56),-1,1));
             }
             render.run();
         }
-        body.addView(home.button(t(R.string.done),sheet::dismiss),-1,-2);
-        ScrollView scroll=new ScrollView(home);scroll.setVerticalScrollBarEnabled(false);scroll.addView(body);scroll.setBackground(WaveUI.panel(home,21));
-        scroll.setClipToOutline(true);sheet.setContentView(scroll);
-        sheet.getWindow().setBackgroundDrawable(new ColorDrawable(0));sheet.show();
-        sheet.getWindow().setLayout(Math.min(home.getResources().getDisplayMetrics().widthPixels-dp(home,32),dp(home,440)),-2);
+        if(p.track!=null&&!p.track.remote&&!p.inRoom())ToolPage.action(home,body,TrackOptions.lang("Mashup","Мэшап"),R.drawable.glyph_sliders,()->{sheet.dismiss();LocalMix.open(home,p);});
+        ToolPage.action(home,body,TrackOptions.lang("Seek marker","Маркер перемотки"),R.drawable.glyph_palette,()->SeekArt.show(home));
+        ToolPage.show(home,sheet,body,p,()->peaks);
         return sheet;
     }
     private SeekBar level(String name,int max,int value,java.util.function.IntConsumer onChange){
@@ -500,27 +603,12 @@ final class Sleeve extends FrameLayout {
     void tools(Player p,int which,int label){
         if(p.track==null)return;
         if(which==0){mixerSheet(p);return;}
-        if(p.guest!=null&&(which!=1||!p.guest.canRate())){home.toast(t(R.string.skip_locked));return;}
         if(which==3){p.showQueue(home);return;}
         if(which==1){
             speedSheet(p);
             return;
         }
-        Dialog sheet=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
-        LinearLayout body=line(home,true);body.setGravity(Gravity.TOP);
-        body.setBackground(home.design.surface());WaveUI.insets(home,body,560,20);
-        body.addView(WaveUI.header(home,sheet,t(label)),-1,-2);
-        body.addView(labels(home,p.track.title,p.track.artist),-1,dp(home,72));
-        {
-            String file=p.track.file;
-            android.content.SharedPreferences prefs=home.getSharedPreferences("localLyrics",0);
-            EditText lyrics=new EditText(home);lyrics.setHint(t(R.string.wave_paste));lyrics.setTextColor(WHITE);
-            lyrics.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(50000)});
-            lyrics.setText(prefs.getString(file,""));lyrics.setGravity(Gravity.TOP);
-            body.addView(lyrics,new LinearLayout.LayoutParams(-1,0,1));
-            sheet.setOnDismissListener(d->prefs.edit().putString(file,lyrics.getText().toString()).apply());
-        }
-        sheet.setContentView(body);sheet.show();
+        LyricsPage.open(home,p,previews);
     }
     void expand(){
         if(home.tablet!=null)return;
@@ -544,7 +632,6 @@ final class Sleeve extends FrameLayout {
         Spectrum meter=new Spectrum(home);meter.setVisibility(GONE);
         ImageButton spectrum=icon(head,R.drawable.glyph_bars,R.string.spectrum_mode,()->{},44);
         icon(head,R.drawable.glyph_dots,R.string.pc_more,()->{
-            if(p.guest!=null){home.openRoom();return;}
             Maps.Track selected=p.track;
             java.util.List<String> actions=new java.util.ArrayList<>(java.util.Arrays.asList(t(R.string.add_to),t(R.string.wave_mods),t(R.string.wave_mix)));
             if(home.backgroundFor(selected)!=null)actions.add(t(R.string.bg_save));
@@ -582,20 +669,7 @@ final class Sleeve extends FrameLayout {
         metadata.setPadding(0,0,0,dp(home,12));heart.setTranslationX(dp(home,10));
         controls.addView(metadata,-1,-2);
         chart=text(home,"",12,home.design.muted());
-        chart.setOnClickListener(v->{
-            if(p.track==null)return;
-            java.util.List<String> labelsForMaps=new java.util.ArrayList<>();
-            java.util.List<Integer> ids=new java.util.ArrayList<>();
-            for(java.util.Set<Integer> maps:p.track.ids.values())for(int id:maps)if(id>0){
-                ids.add(id);labelsForMaps.add("osu! · #"+id);
-            }
-            if(ids.isEmpty())return;
-            WaveUI.choices(home,t(R.string.wave_charts),labelsForMaps,i->{
-                try{home.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://osu.ppy.sh/b/"+ids.get(i))));}
-                catch(android.content.ActivityNotFoundException e){home.toast(t(R.string.no_browser));}
-            });
-        });
+        chart.setOnClickListener(v->difficulties(p));
         chart.setGravity(Gravity.CENTER_VERTICAL);chart.setPadding(0,0,0,dp(home,15));controls.addView(chart,-1,dp(home,33));
         LinearLayout buttons=line(home,false);buttons.setGravity(Gravity.CENTER);buttons.setTag("playbackControls");
         int gap=dp(home,8);
@@ -641,15 +715,17 @@ final class Sleeve extends FrameLayout {
             }
         });
         seek=new SeekBar(home){
+            final SeekArt art=new SeekArt(home);
             final Paint bars=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected synchronized void onDraw(Canvas c){
                 float progress=getProgress()/(float)Math.max(1,getMax());
                 int width=getWidth(),bar=dp(home,2);
                 float y=getHeight()/2f,height=Math.min(getHeight(),dp(home,38));
                 int count=Math.max(1,(int)(width/(getResources().getDisplayMetrics().density*4)));
-                if(peaks!=null){
+                float[] live=p.guest!=null&&hasWindowFocus()?p.guest.levels():null;
+                if(live!=null||peaks!=null&&peaks.length>0){
                     for(int i=0;i<count;i++){
-                        float level=(peaks[i*peaks.length/count]&255)/255f;
+                        float level=live!=null?live[i*live.length/count]:(peaks[i*peaks.length/count]&255)/255f;
                         float size=Math.max(bar,Math.round(level*(height-dp(home,4))));
                         int x=i*width/count;
                         bars.setColor(i/(float)count<progress?0xffff7aa9:0xff8d8a91);
@@ -659,6 +735,7 @@ final class Sleeve extends FrameLayout {
                     bars.setColor(0xff625f65);c.drawRect(0,y-bar/2f,width,y+bar/2f,bars);
                     bars.setColor(PINK);c.drawRect(0,y-bar/2f,width*progress,y+bar/2f,bars);
                 }
+                if(art.draw(this,c,progress))return;
                 int end=Math.round((width-bar)*progress);
                 bars.setColor(0xffff7eac);c.drawRect(end,y-height/2,end+bar,y+height/2,bars);
             }
@@ -714,7 +791,7 @@ final class Sleeve extends FrameLayout {
             LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,dp(home,19));
             slot.topMargin=dp(home,7);cell.addView(link,slot);
             cell.setOnClickListener(v->tools(p,n,names[n]));
-            cell.setEnabled(n<=1||p.guest==null);
+            link.setBackground(null);
             tray.addView(cell,new LinearLayout.LayoutParams(0,dp(home,60),1));
         }
         View rule=new View(home);rule.setBackgroundColor(0x20ffffff);

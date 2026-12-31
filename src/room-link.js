@@ -40,8 +40,7 @@ function directRoomAudio(host,config,send){
     })
     if(closed)return
     const packet={type:'audioSDP',sdp:pc.localDescription.sdp}
-    if(JSON.stringify(packet).length>4096)return fail()
-    send(packet)
+    if(send(packet)===false)return fail()
   }
   async function start(){
     config.change('pending')
@@ -78,7 +77,7 @@ function directRoomAudio(host,config,send){
     gate:frame=>{if(tap&&!closed)tap.track.enabled=!!frame&&!!frame.song&&frame.playing}}
 }
 
-function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,snapshot,canSkip=()=>false,onSkip,onRate,onPick,onPickFailed,random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}){
+function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,snapshot,canSkip=()=>false,onSkip,onRate,onPick,onPickFailed,canQueue=()=>false,onQueue,onQueueResult,random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}){
   const rules=typeof module!=='undefined'&&module.exports?require('./room.js'):waveRoom
   if(!rules.validCode(code))throw Error('Invalid invitation')
   const self=rules.member(profile)
@@ -96,7 +95,11 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     stream=directRoomAudio(host,{...direct,change(state,element){
       if(state==='off'&&stream)failed=true
       direct.change(state,element)
-    }},packet=>send({...packet,audioId:id}))
+    }},packet=>{
+      const message={...packet,audioId:id}
+      if(JSON.stringify(message).length>4096)return false
+      send(message)
+    })
     stream.start()
   }
   function needAudio(hash){
@@ -120,15 +123,19 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
   const capable=!!direct&&code.startsWith('ow2-')&&typeof RTCPeerConnection==='function'&&(!host||!!direct.source)
   function admit(){
     const audio=capable&&remoteAudio
+    awaitingPing=true
+    lastAdmission=performance.now()
     send({type:'accept',audio})
     live(audio)
   }
   let remoteAudio=false
   let peer,remote,link,status='connecting',closed=false,approved='',candidate='',challenge='',last=0
-  let seq=0,pings=new Map(),clock=roomClock(),waiting=0,token=0,deadline=Date.now()+25000
-  let expiry=Date.now()+600000,beat,attempt=0,connectAt=0,lastPush=0
+  let seq=0,pings=new Map(),clock=roomClock(),waiting=0,token=0,deadline=performance.now()+25000
+  let expiry=performance.now()+600000,beat,attempt=0,connectAt=0,lastPush=0
   const visitor=random(),enc=new TextEncoder()
-  let page=0
+  let recoveryAt=0,awaitingPing=false,lastAdmission=0
+  // Omit the page while following playback. Zero explicitly requests the first page.
+  let page,pageAt
   let allowed=false,lastSkip=-Infinity
   const permitsSkip=()=>!!onSkip&&canSkip()===true
   let rateEnabled=false
@@ -138,7 +145,14 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     send({type:'rate',value,preserve,all,hash:currentHash})
     return true
   }
-  let selectable=false
+  let selectable=false,queueEnabled=false,lastQueue=-Infinity
+  const permitsQueue=()=>!!onQueue&&canQueue()===true
+  function enqueue(setId,mapId=0){
+    if(closed||host||status!=='live'||!queueEnabled||!rules.ref({setId}))return false
+    if(mapId!==0&&!rules.ref({setId,mapId}).mapId)return false
+    send({type:'enqueue',setId,mapId})
+    return true
+  }
   function pick(setId,mapId=0){
     if(closed||host||status!=='live'||!allowed||!selectable||!rules.ref({setId}))return false
     if(mapId!==0&&!rules.ref({setId,mapId}).mapId)return false
@@ -158,7 +172,7 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
   function state(next){
     if(closed)return
     status=next
-    if(next!=='live')allowed=selectable=false
+    if(next!=='live')allowed=selectable=queueEnabled=false
     change(next,candidate.slice(0,6).toUpperCase(),member)
   }
   function send(data){
@@ -184,8 +198,8 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     ++token
     conn.close()
     if(approved){
-      if(status!=='reconnecting')deadline=Date.now()+45000
-      connectAt=Date.now()+1200
+      if(status!=='reconnecting')deadline=performance.now()+45000
+      connectAt=performance.now()+1200
       state('reconnecting')
     }else if(host){
       candidate=''
@@ -196,7 +210,7 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
   // duration. Always reply to the guest, even without a usable recording.
   function snapshotFrame(sequence){
     try{
-      const data=snapshot(page)
+      const data=snapshot(page,pageAt)
       if(data){
         const frame=rules.frame({...data,seq:sequence})
         if(frame)return frame
@@ -209,16 +223,18 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     lastPush=performance.now()
     const frame=snapshotFrame(0)
     gate(frame)
-    if(frame)send({type:'sync',frame,skip:permitsSkip(),pick:!!onPick,mods:!!onRate})
+    if(frame)send({type:'sync',frame,skip:permitsSkip(),pick:!!onPick,mods:!!onRate,queue:permitsQueue()})
   }
   function ping(){
     if(pings.size>=8)pings.delete(pings.keys().next().value)
     pings.set(++seq,performance.now())
-    send({type:'ping',seq,page})
+    send({type:'ping',seq,page,pageAt,stalled:performance.now()-last>3500})
   }
   function live(audio){
-    last=Date.now()
+    last=performance.now()
+    recoveryAt=last+5000
     pings.clear()
+    page=pageAt=undefined
     clock=roomClock()
     state('live')
     if(!closed&&link&&link.enableDirect)link.enableDirect()
@@ -237,6 +253,14 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     if(closed||link!==conn||!msg||typeof msg!=='object')return
     const id=token
     if(msg.type==='bye')return approved||!host?finish('ended'):lost(conn)
+    if(!host&&status==='pending'&&msg.type==='waiting'){
+      waiting=performance.now()
+      return
+    }
+    if(host&&msg.type==='waiting'&&status==='request'){
+      send({type:'waiting'})
+      return
+    }
     if(status==='live'){
       if(host&&available&&!failed&&msg.type==='audioNeed'&&currentHash&&msg.hash===currentHash){
         if(!Number.isSafeInteger(msg.audioId)||msg.audioId<1||stream&&msg.audioId!==audioId)return
@@ -252,28 +276,50 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
         if(msg.type==='audioSDP'){stream.accept(msg.sdp);return}
       }
       if(host&&msg.type==='ping'&&Number.isSafeInteger(msg.seq)&&msg.seq>0){
-        last=Date.now()
+        awaitingPing=false
+        last=performance.now()
+        // The listener may still reach us while our replies no longer arrive.
+        if(msg.stalled===true&&link.recover&&last>=recoveryAt){
+          recoveryAt=last+8000
+          link.recover()
+          return
+        }
         if(performance.now()-lastPush<40)return
         lastPush=performance.now()
-        page=Number.isSafeInteger(msg.page)&&msg.page>0?msg.page:0
+        page=Number.isSafeInteger(msg.page)&&msg.page>=0?msg.page:undefined
+        pageAt=Number.isSafeInteger(msg.pageAt)&&msg.pageAt>=-1?msg.pageAt:undefined
         const frame=snapshotFrame(msg.seq)
         gate(frame)
-        if(frame)send({type:'sync',frame,skip:permitsSkip(),pick:!!onPick,mods:!!onRate})
+        if(frame)send({type:'sync',frame,skip:permitsSkip(),pick:!!onPick,mods:!!onRate,queue:permitsQueue()})
       }else if(host&&msg.type==='rate'&&onRate&&permitsSkip()){
         if(Number.isFinite(msg.value)&&msg.value>=.25&&msg.value<=2&&
-           typeof msg.preserve==='boolean'&&typeof msg.all==='boolean'&&msg.hash&&msg.hash===snapshot(page)?.hash){
+           typeof msg.preserve==='boolean'&&typeof msg.all==='boolean'&&msg.hash&&msg.hash===(snapshot(page,pageAt)||{}).hash){
           onRate(Math.round(msg.value*100)/100,msg.preserve,msg.all,msg.hash)
         }
       }else if(host&&msg.type==='skip'&&permitsSkip()&&(msg.delta===1||msg.delta===-1)){
         const now=performance.now()
         if(now-lastSkip>=500){lastSkip=now;onSkip(msg.delta)}
+      }else if(host&&msg.type==='enqueue'){
+        // A guest may request an ID only. Resolve it against the host's own files.
+        const ref=rules.ref(msg),now=performance.now()
+        let result='denied'
+        if(permitsQueue()&&ref&&(ref.mapId||msg.mapId===0)){
+          if(now-lastQueue<500)result='busy'
+          else{
+            lastQueue=now
+            result=onQueue(ref.setId,ref.mapId)
+          }
+        }
+        send({type:'queueResult',result})
+      }else if(!host&&msg.type==='queueResult'){
+        if(['added','missing','denied','busy','duplicate'].includes(msg.result))onQueueResult?.(msg.result)
       }else if(host&&msg.type==='pick'&&onPick&&permitsSkip()){
         const ref=rules.ref(msg)
         const now=performance.now()
         if(!ref||now-lastSkip<500||!ref.mapId&&msg.mapId!==0)return send({type:'pickFailed'})
         lastSkip=now
         // A missing song may take seconds to fetch. Keep answering sync pings.
-        Promise.resolve(onPick(ref.setId,ref.mapId)).catch(()=>false).then(ok=>{
+        Promise.resolve().then(()=>onPick(ref.setId,ref.mapId)).catch(()=>false).then(ok=>{
           if(!closed&&conn===link&&ok===false)send({type:'pickFailed'})
         })
       }else if(!host&&msg.type==='pickFailed'){
@@ -286,15 +332,16 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
         if(frame.seq){
           sample=(now-pings.get(frame.seq))/2
           pings.delete(frame.seq)
-          if(sample>2000){last=Date.now();return}
+          if(sample>2000){last=performance.now();return}
         }
-        last=Date.now()
+        last=performance.now()
         allowed=msg.skip===true
         rateEnabled=msg.mods===true
         selectable=msg.pick===true
+        queueEnabled=msg.queue===true
         const reading=clock(frame,now,sample)
         currentHash=frame.song?frame.hash:''
-        onFrame(reading.frame,reading.latency,allowed,selectable)
+        onFrame(reading.frame,reading.latency,allowed,selectable,queueEnabled)
       }
       return
     }
@@ -337,15 +384,15 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     link=conn
     challenge=candidate=''
     token++
-    waiting=Date.now()
-    let chain=Promise.resolve(),count=0,windowStart=Date.now()
+    waiting=performance.now()
+    let chain=Promise.resolve(),count=0,windowStart=performance.now()
     conn.on('open',()=>{
       if(link!==conn||closed)return
       if(host){challenge=random();send({type:'challenge',value:challenge})}
     })
     conn.on('data',msg=>{
       if(closed||link!==conn)return
-      if(Date.now()-windowStart>1000){count=0;windowStart=Date.now()}
+      if(performance.now()-windowStart>1000){count=0;windowStart=performance.now()}
       try{
         if(++count>40||(JSON.stringify(msg)||"").length>4096)return lost(conn)
       }catch(ignored){return lost(conn)}
@@ -361,14 +408,33 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
     catch(ignored){finish('failed')}
   }
   function check(){
-    const now=Date.now()
+    const now=performance.now()
     if(closed)return
     if(!approved&&now>expiry)return finish('expired')
     if((status==='connecting'||status==='reconnecting')&&now>deadline)return finish('failed')
     if(status==='live'){
       if(now-last>16000)return lost(link)
+      // A stalled route must not wait for the full room timeout. This also
+      // handles one-way failures where the socket itself still looks alive.
+      if(link&&link.recover&&now-last>5000&&now>=recoveryAt){
+        recoveryAt=now+8000
+        link.recover()
+      }
+      // Only the already verified listener may receive an admission retry.
+      // An accepted duplicate is ignored by a live listener.
+      if(host&&awaitingPing&&approved&&now-lastAdmission>=1800){
+        lastAdmission=now
+        send({type:'accept',audio:available})
+        pulse()
+      }
       if(!host)ping()
     }else if(status==='reconnecting'&&now>=connectAt&&!link)connect()
+    else if(status==='pending'&&link&&link.recover&&now-waiting>12000&&now>=recoveryAt){
+      // Check the path while a verified guest waits for approval.
+      recoveryAt=now+12000
+      if(now-waiting>23000){link.recover();waiting=now}
+      else send({type:'waiting'})
+    }
     if(link&&status!=='live'&&!candidate&&now-waiting>(approved?7000:15000))lost(link)
     if(peer&&peer.disconnected&&!peer.destroyed&&now>attempt){
       attempt=now+4000
@@ -399,12 +465,13 @@ function createRoomLink({host,code,profile,peerFactory,change,direct,onFrame,sna
       peer.on('close',()=>finish('failed'))
     }catch(ignored){finish('failed')}
   }
-  function requestPage(index){
-    if(closed||host||status!=='live'||!Number.isSafeInteger(index)||index<0)return
+  function requestPage(index,position){
+    if(closed||host||status!=='live'||(index!==undefined&&(!Number.isSafeInteger(index)||index<0)))return
     page=index
+    pageAt=index===undefined?undefined:position
     ping()
   }
-  return {start,finish,accept,needAudio,canStream:()=>available&&!failed,pulse,requestPage,skip,pick,rate,canRate:()=>allowed&&rateEnabled,reject:()=>lost(link)}
+  return {start,finish,accept,needAudio,canStream:()=>available&&!failed,pulse,requestPage,skip,pick,enqueue,rate,canRate:()=>allowed&&rateEnabled,reject:()=>lost(link)}
 }
 // A queued relay response can arrive late enough to undo a recent seek.
 // Explicit host changes (seq 0) always win. For periodic replies confirm a

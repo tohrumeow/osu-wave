@@ -34,10 +34,8 @@ final class MobileDesign {
         return new LayerDrawable(new Drawable[]{base,overlay});
     }
     Drawable surface(){
-        BitmapDrawable paper=(BitmapDrawable)h.getDrawable(desktop()?R.drawable.pc_paper:
-            vinyl()?R.drawable.vinyl_paper:R.drawable.classic_paper).mutate();
-        paper.setTileModeXY(Shader.TileMode.REPEAT,Shader.TileMode.REPEAT);
-        return tintVariant(paper,variant());
+        if(wallpaper()&&h.appearance!=null)return h.appearance.pageBackground();
+        return tintVariant(Graphite.paper(h),variant());
     }
     boolean wallpaper(){
         return !desktop()&&!vinyl()&&h.getSharedPreferences("wave",0).getInt("background",0)!=0;
@@ -71,35 +69,14 @@ final class MobileDesign {
     }
     int variant(){return vinyl()?h.getSharedPreferences("wave",0).getInt("introStyle",0):0;}
     private TextView action(LinearLayout parent,String name,Runnable tap,boolean qr){
-        boolean badge=qr&&vinyl()&&variant()!=1,outline=qr&&variant()==1;
-        int radius=vinyl()&&variant()!=2?9:15;
         LinearLayout row=line(h,false);row.setGravity(Gravity.CENTER);
-        row.setMinimumHeight(px(qr&&vinyl()?63:54));
-        row.setPadding(px(12),px(6),px(12),px(6));
-        GradientDrawable g=bg(h,qr?(outline?0x09ff80ab:PINK):vinyl()?0x08ffffff:0x0dffffff,radius);
-        g.setStroke(px(1),badge?0x94ff80ab:outline?PINK:qr?0:0x15ffffff);
-        row.setBackground(g);row.setClipToOutline(true);
-        TextView v=title(name,qr&&vinyl()?16:15);
-        if(badge){
-            row.setBackgroundResource(R.drawable.scan_texture);
-            row.setOutlineProvider(new ViewOutlineProvider(){
-                public void getOutline(View view,Outline o){o.setRoundRect(0,0,view.getWidth(),view.getHeight(),px(radius));}
-            });
-            g.setColor(0);row.setForeground(g);row.setElevation(px(4));
-            ImageView scan=new ImageView(h);scan.setImageResource(R.drawable.glyph_qr);scan.setColorFilter(0xff28151e);
-            scan.setPadding(px(6),px(6),px(6),px(6));scan.setBackground(bg(h,PINK,7));
-            row.addView(scan,px(39),px(39));v.setGravity(Gravity.CENTER_VERTICAL);v.setPadding(px(14),0,px(4),0);
-            row.addView(v,stretch());
-            ImageView arrow=new ImageView(h);arrow.setImageResource(R.drawable.glyph_right);arrow.setColorFilter(PINK);
-            row.addView(arrow,px(19),px(19));
-        }else{
-            if(qr){
-                int ink=outline?PINK:0xff25151e;v.setTextColor(ink);
-                v.setCompoundDrawables(WaveUI.glyph(h,R.drawable.glyph_qr,outline?26:21,ink),null,null,null);
-                v.setCompoundDrawablePadding(px(10));
-            }
-            row.addView(v,-2,-2);
-        }
+        row.setMinimumHeight(px(54));row.setPadding(px(12),px(6),px(12),px(6));
+        WaveUI.rounded(row,new RippleDrawable(android.content.res.ColorStateList.valueOf(0x20ffffff),
+            WaveUI.choice(h,qr,WaveUI.RADIUS),null));
+        TextView v=text(h,name,15,qr?PINK:WHITE);
+        v.setTypeface(face(h,true));v.setGravity(Gravity.CENTER);v.setSingleLine(false);
+        if(qr)introIcon(v,R.drawable.scan_badge);
+        row.addView(v,-2,-2);
         row.setOnClickListener(x->tap.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=px(qr?15:11);
         parent.addView(row,lp);return v;
@@ -113,7 +90,10 @@ final class MobileDesign {
         if(!preview)h.getSharedPreferences("wave",0).edit().putBoolean("skipWelcome",true).apply();
         preview=false;h.refresh();return true;
     }
-    void resetIntro(){if(intro!=null){((ViewGroup)intro.getParent()).removeView(intro);intro=null;}}
+    void resetIntro(){
+        if(intro!=null)((ViewGroup)intro.getParent()).removeView(intro);
+        intro=null;account=scan=hint=null;
+    }
     void showIntro(){preview=true;h.refresh();}
     private ScrollView intro(){
         boolean square=vinyl()&&variant()!=2;
@@ -140,7 +120,15 @@ final class MobileDesign {
         int available=split?height-220:height-(square?535:526)+(compact?9:0)-(RestorePC.available(app)?65:0);
         float scale=Math.min(1f,Math.min(width/394f,Math.max(98,available)/(square?310f:302f)));
         int side=Math.round(px(246)*scale*(square?.965f:.83f));
-        ImageView art=new ImageView(h);art.setImageResource(vinyl()?R.drawable.absolute:R.drawable.jacket0);
+        ImageView art=new ImageView(h);
+        // jacket0 is 768 px. Keep at least one source pixel per screen pixel.
+        if(!vinyl()&&side<=384){
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inSampleSize=side<=192?4:2;
+            Bitmap sampled=BitmapFactory.decodeResource(h.getResources(),R.drawable.jacket0,opts);
+            if(sampled!=null&&sampled.getWidth()>=side)art.setImageBitmap(sampled);
+        }
+        if(art.getDrawable()==null)art.setImageResource(vinyl()?R.drawable.absolute:R.drawable.jacket0);
         FrameLayout hero=new FrameLayout(h);hero.setClipChildren(false);
         FrameLayout deck=WaveUI.deck(h,art,side);deck.setRotation(square||desktop()?0:-9);
         hero.addView(deck,new FrameLayout.LayoutParams(WaveUI.deckWidth(h,side),side,Gravity.CENTER));
@@ -193,7 +181,7 @@ final class MobileDesign {
             hint.setText(t(h.paired?R.string.linked_pc:R.string.wave_guide));
         }
         if(show)account.setText(t(app.login.profile()==null?R.string.sign_in:R.string.cloud_music));
-        if(!show&&intro!=null){frame.removeView(intro);intro=null;account=scan=hint=null;}
+        if(!show&&intro!=null)resetIntro();
         frame.getChildAt(0).setVisibility(show?View.GONE:View.VISIBLE);
     }
     private void sound(){
@@ -217,7 +205,7 @@ final class MobileDesign {
     private void performance(){
         LinearLayout body=page(t(R.string.wave_performance));
         android.content.SharedPreferences prefs=h.getSharedPreferences("wave",0);
-        Switch load=new Switch(h);load.setText(t(R.string.wave_data));load.setTypeface(face(h,false));
+        Switch load=Solid.toggle(h,"");load.setText(t(R.string.wave_data));load.setTypeface(face(h,false));
         load.setChecked(prefs.getBoolean("onlineArt",true));
         load.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("onlineArt",on).apply();h.refresh();});
         body.addView(load,-1,px(64));
@@ -237,7 +225,7 @@ final class MobileDesign {
                     names[i]=Words.size(bytes,limits[i]>=1000);
                     if(bytes==Player.cacheLimit(h))selected=i;
                 }
-                new AlertDialog.Builder(h).setTitle(t(R.string.cache_music)+" · "+Words.size(used,used>=1000000000L))
+                new WaveDialog.Builder(h).setTitle(t(R.string.cache_music)+" · "+Words.size(used,used>=1000000000L))
                     .setSingleChoiceItems(names,selected,(dialog,i)->{
                         h.getSharedPreferences("wave",0).edit().putInt("streamCacheMB",limits[i]).apply();
                         dialog.dismiss();
@@ -261,7 +249,10 @@ final class MobileDesign {
         if(h.tablet==null)entry(system,t(R.string.support_author),this::support,"support",R.drawable.glyph_liked,"");
         entry(system,t(R.string.language),()->Words.choose(h),"language",R.drawable.glyph_globe,Words.language());
         String version="";
-        try{version=h.getPackageManager().getPackageInfo(h.getPackageName(),0).versionName.replace("-preview"," Preview ");}catch(Exception ignored){}
+        try{
+            version=h.getPackageManager().getPackageInfo(h.getPackageName(),0).versionName.replace("-preview"," Preview ");
+            if(version.matches("[0-9]+[.][0-9]+[.]0"))version=version.substring(0,version.length()-2);
+        }catch(Exception ignored){}
         entry(system,t(R.string.wave_updates),()->h.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
             android.net.Uri.parse("https://github.com/tohrumeow/osu-wave/releases"))),"updates",R.drawable.glyph_refresh,version);
         entry(system,t(R.string.wave_help),this::guide,"guide",R.drawable.glyph_help,"");
@@ -281,8 +272,8 @@ final class MobileDesign {
             query.setText("");query.setVisibility(open?View.VISIBLE:View.GONE);
             if(open){query.requestFocus();h.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(query,0);}
         });
-        LinearLayout.LayoutParams end=new LinearLayout.LayoutParams(px(44),px(44));end.rightMargin=-px(11);
-        header.addView(find,end);body.addView(header,-1,-2);body.addView(query,-1,px(45));
+        find.setTag("settings-search");
+        header.addView(find,px(48),px(48));body.addView(header,-1,-2);body.addView(query,-1,px(45));
         String user=app.login.profile()==null?t(R.string.sign_in):app.login.profile().optString("username");
         LinearLayout card=line(h,false);styleGroup(card);card.setPadding(px(15),px(15),px(15),px(15));
         ImageView avatar=new ImageView(h){
@@ -296,30 +287,16 @@ final class MobileDesign {
             }
         };
         MapArt.avatar(avatar,app.login.profile());
-        card.addView(avatar,px(47),px(47));LinearLayout name=labels(h,user,t(R.string.wave_profile));
+        FrameLayout portrait=new FrameLayout(h);
+        ImageView frame=new ImageView(h);
+        portrait.addView(avatar,new FrameLayout.LayoutParams(px(47),px(47),Gravity.CENTER));
+        portrait.addView(frame,-1,-1);card.addView(portrait,px(64),px(64));
+        LinearLayout name=labels(h,user,t(R.string.wave_profile));
         TextView username=(TextView)name.getChildAt(0);username.setTextSize(19);username.setLetterSpacing(-.037f);
         card.addView(name,stretch());card.addView(image(R.drawable.glyph_right,muted()),px(16),px(16));
         card.setOnClickListener(v->{panel.dismiss();h.account();});
         LinearLayout.LayoutParams profile=new LinearLayout.LayoutParams(-1,-2);profile.topMargin=px(10);body.addView(card,profile);
-        if(app.login.profile()!=null)new Thread(()->{
-            String token=app.login.cloud();
-            if(token.isEmpty())return;
-            java.net.HttpURLConnection c=null;
-            try{
-                c=(java.net.HttpURLConnection)new java.net.URL("https://connect.osuwave.app/api/support").openConnection();
-                c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(8000);
-                c.setRequestProperty("Authorization","Bearer "+token);
-                if(c.getResponseCode()!=200)return;
-                try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(),"UTF-8"))){
-                    if(new org.json.JSONObject(reader.readLine()).optBoolean("supporter")&&token.equals(app.login.cloud()))
-                        username.post(()->{if(username.isAttachedToWindow()){
-                            TextView badge=(TextView)name.getChildAt(1);
-                            badge.setText("♥  osu!wave Supporter");badge.setTextColor(PINK);
-                        }});
-                }
-            }catch(Exception offline){ /* Keep the usual profile label. */ }
-            finally{if(c!=null)c.disconnect();}
-        }).start();
+        ProfileStyle.load(h,app,username,(TextView)name.getChildAt(1),frame);
         LinearLayout left=body,right=body;
         if(wide){
             LinearLayout columns=line(h,false);columns.setGravity(Gravity.TOP);
@@ -329,6 +306,7 @@ final class MobileDesign {
         }
         LinearLayout phoneApp=wide?null:applicationGroup(right);
         LinearLayout links=group(right,R.string.wave_links);
+        entry(links,"osu!wave Wrapped",()->Recap.show(h,app),"wrapped",R.drawable.glyph_playlists,TrackOptions.lang("On device","Локально"));
         entry(links,"osu!wave Connect",()->h.connect.open(""),"pc",R.drawable.glyph_phone,app.connectedPC!=null?t(R.string.wave_connected):"");
         entry(links,"Last.fm",()->app.listening.settings(h,false),"lastfm",R.drawable.glyph_headphones,h.getSharedPreferences("listening",0).contains("session")?"●":"");
         LinearLayout player=group(left,R.string.wave_player);
@@ -365,7 +343,7 @@ final class MobileDesign {
                 }
             }
         });
-        sc.setVerticalScrollBarEnabled(false);WaveUI.edge(panel.getWindow());WaveUI.insets(h,sc,wide?1040:570,18);panel.setContentView(sc);panel.setOnDismissListener(d->panel=null);panel.show();
+        sc.setVerticalScrollBarEnabled(false);WaveUI.insets(h,sc,wide?1040:570,18);panel.setContentView(sc);panel.setOnDismissListener(d->panel=null);panel.show();
     }
     Dialog page;
     LinearLayout page(String title){

@@ -77,7 +77,7 @@ function install(data){
   return {token,port}
 }
 
-exports.attach=function(win,data,style,visible,failed,manual){
+exports.attach=function(win,data,style,visible,failed,manual,gnome=false){
   const web=win.webContents,waiting=new Set(),session=randomBytes(8).toString('hex')
   let cancelPlacement,notice,width,frame,revision=0,idle,closed=false
   const server=http.createServer({requestTimeout:5000},(req,res)=>{
@@ -112,18 +112,37 @@ exports.attach=function(win,data,style,visible,failed,manual){
         web.stopPainting()
         visible(false)
       },18000)
-      res.setHeader('Content-Type','application/json')
-      if(frame&&body!==frame.id)return res.end(JSON.stringify(frame))
+      if(frame&&body!==frame.id)return deliver(res)
       waiting.add(res)
-      const timeout=setTimeout(()=>res.end('{}'),15000)
+      const timeout=setTimeout(()=>res.end(gnome?'':'{}'),15000)
       res.once('close',()=>{clearTimeout(timeout);waiting.delete(res)})
     })
   })
   let token,port
+  function deliver(res){
+    if(gnome){
+      res.setHeader('Content-Type','application/octet-stream')
+      res.setHeader('X-Wave-Frame',frame.id)
+      res.setHeader('X-Wave-Size',frame.size)
+      return res.end(frame.pixels)
+    }
+    res.setHeader('Content-Type','application/json')
+    res.end(JSON.stringify(frame))
+  }
   function paint(event,dirty,image){
     if(closed||!detach.active||image.isEmpty())return
-    frame={width,id:session+':'+(++revision),image:'data:image/png;base64,'+image.toPNG().toString('base64')}
-    for(const res of waiting)res.end(JSON.stringify(frame))
+    const id=session+':'+(++revision)
+    if(gnome){
+      // On x64 the Electron surface is already premultiplied BGRA, which
+      // GNOME can paint directly without encoding or decoding PNG frames.
+      const pixels=image.toBitmap(),size=image.getSize()
+      if(!size.width||!size.height||pixels.length>524288)return
+      const factor=Math.sqrt(pixels.length/(4*size.width*size.height))
+      const w=Math.round(size.width*factor),h=Math.round(size.height*factor)
+      if(w*h*4!==pixels.length)return
+      frame={id,pixels,size:w+'x'+h}
+    }else frame={width,id,image:'data:image/png;base64,'+image.toPNG().toString('base64')}
+    for(const res of waiting)deliver(res)
     waiting.clear()
   }
   function detach(){
@@ -146,15 +165,22 @@ exports.attach=function(win,data,style,visible,failed,manual){
     if(detach.active)web.invalidate()
   }
   try{
-    ;({token,port}=install(data))
-    web.setFrameRate(14)
+    if(gnome){
+      token=randomBytes(32).toString('hex')
+      port=0
+    }else ({token,port}=install(data))
+    web.setFrameRate(gnome?24:30)
     web.stopPainting()
     web.on('paint',paint)
     detach.relayout()
     server.on('error',failed)
     server.listen(port,'127.0.0.1',()=>{
       if(closed||!manual)return
-      cancelPlacement=placeWidget()
+      if(gnome){
+        port=server.address().port
+        try{cancelPlacement=require('./linux-gnome.cjs').publish({token,port})}
+        catch{detach();failed();return}
+      }else cancelPlacement=placeWidget()
       notice=setTimeout(()=>{if(!closed&&!detach.active)manual()},9000)
     })
   }catch{failed()}

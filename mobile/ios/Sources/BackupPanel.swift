@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // Let Files copy the finished archive without loading a second copy into memory.
-private struct SaveBackup: UIViewControllerRepresentable {
+struct SaveBackup: UIViewControllerRepresentable {
     let file: URL
     let finish: (Bool) -> Void
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
@@ -97,7 +97,7 @@ struct BackupPanel: View {
                 Spacer()
                 WaveGlyph("right",16).foregroundStyle(WaveDesign.muted)
             }.padding(17).frame(maxWidth: .infinity, minHeight: 60)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                .background(WaveGraphite(radius: 16))
         }.buttonStyle(.plain)
     }
 

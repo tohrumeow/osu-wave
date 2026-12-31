@@ -68,7 +68,9 @@ function createListening(storage,music,failed=()=>{}){
     }
     return row
   }
+  let gameMixes
   function rebuild(){
+    gameMixes=null
     hiddenPaths=new Set()
     hiddenSets=new Set()
     for(const r of blocked){
@@ -81,6 +83,7 @@ function createListening(storage,music,failed=()=>{}){
     }
   }
   function hidden(t){
+    if(!blocked.length)return false
     return t.source==='превью'?hiddenSets.has(music.key(t)):hiddenPaths.has(paths.get(t.audio)?.audio||t.audio)
   }
   function hide(t){
@@ -143,15 +146,63 @@ function createListening(storage,music,failed=()=>{}){
     const unplayed=songs.filter(t=>!last.has(t)&&!plays.has(t)).sort(recent)
     // Rotate through the back catalogue daily instead of repeating Recently added.
     const offset=unplayed.length>50?Math.floor(now/86400000)%unplayed.length:0
+    // Account stats and Connect refresh more often than imported score data.
+    // Keep at most 50 references per mix until a rescan or visibility change.
+    if(!gameMixes){
+      gameMixes={}
+      for(const [key,main,tie] of [['lazerFrequent','lazerPlays','lazerPlayed'],['lazerRecent','lazerPlayed','lazerPlays']]){
+        const best=[]
+        for(const t of songs){
+          if(!(t[main]>0))continue
+          let lo=0,hi=best.length
+          while(lo<hi){
+            const mid=(lo+hi)>>1,other=best[mid]
+            if((t[main]-other[main]||((t[tie]||0)-(other[tie]||0)))>0)hi=mid
+            else lo=mid+1
+          }
+          if(lo>=50)continue
+          best.splice(lo,0,t)
+          if(best.length>50)best.pop()
+        }
+        if(best.length)gameMixes[key]=best
+      }
+    }
     return {
       frequent:songs.filter(t=>plays.has(t)).sort((a,b)=>plays.get(b)-plays.get(a)||(last.get(b)||0)-(last.get(a)||0)).slice(0,50),
       added:songs.filter(t=>t.added>0).sort(recent).slice(0,50),
       rediscover:songs.filter(t=>last.get(t)<now-14*86400000).sort((a,b)=>last.get(a)-last.get(b)).slice(0,50),
-      unplayed:unplayed.slice(offset).concat(unplayed.slice(0,offset)).slice(0,50)
+      unplayed:unplayed.slice(offset).concat(unplayed.slice(0,offset)).slice(0,50),
+      ...gameMixes
     }
   }
   sync([])
   return {sync,hidden,hide,restore,record,clear,resolve,totals,mixes,history:()=>history,
     list:()=>blocked.map(row=>({...(resolve(row)||row),hiddenRef:row}))}
+}
+// Only the long-lived audio host loads the account sync code. Guests keep
+// the original local save path, without a second script in the player frame.
+function listeningProgress(storage,send,audio){
+  let loading
+  const service={
+    prepare(){
+      return loading??=new Promise((resolve,reject)=>{
+        const script=document.createElement('script')
+        script.src='progress.js'
+        script.onload=()=>{
+          Object.assign(service,createProgress(storage,send,audio,(id,stats)=>service.summary?.(id,stats)))
+          resolve()
+        }
+        script.onerror=()=>{loading=null;reject(Error('Progress module unavailable'))}
+        document.head.append(script)
+      })
+    },
+    select:(_,stats)=>stats,
+    combined:stats=>stats,
+    save(stats){storage.listening=JSON.stringify(stats)},
+    played(){},
+    listened(){},
+    sync(){}
+  }
+  return service
 }
 if(typeof module!=='undefined')module.exports=createListening

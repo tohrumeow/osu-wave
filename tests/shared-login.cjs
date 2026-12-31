@@ -90,3 +90,11 @@ test('unconfigured shared sign-in never opens a browser and offers a direct path
   assert.ok(!opened&&failed.canSwitch&&failed.failure==='unconfigured')
   assert.ok((await client.handle('personal',true)).setup)
 })
+
+test('verified website sign-in without a keyring stays in memory',async()=>{
+  const storage={isEncryptionAvailable:()=>false,encryptString(){throw Error('must not persist')}}
+  const handle=require('../src/identity.cjs')('/unused',storage,null,undefined,undefined,async()=>({id:1234,username:'Test'}))
+  const result=await handle('site')
+  assert.equal(result.temporary,true)
+  assert.equal((await handle('info')).account.id,1234)
+})

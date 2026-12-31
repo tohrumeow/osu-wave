@@ -1,68 +1,3 @@
-function playbackRate(value){
-  const rate=Number(String(value).trim().replace(',','.'))
-  return Number.isFinite(rate)&&rate>0?Math.min(200,Math.max(25,Math.round(rate*100)))/100:1
-}
-
-// Markers always refer to the unmodified audio, even when the clock is sped up.
-function createSegment(audio,changed){
-  let a=null,b=null,timer
-  const active=()=>b!==null
-  const minimum=.25
-  function schedule(){
-    clearTimeout(timer)
-    if(!active()||audio.paused||audio.seeking||audio.ended||audio.readyState<2)return
-    const remaining=b-audio.currentTime
-    if(remaining<=.003||audio.currentTime<a-.01){
-      audio.currentTime=a
-      return
-    }
-    timer=setTimeout(schedule,Math.max(12,remaining*1000/audio.playbackRate))
-  }
-  function redraw(){
-    changed(a,b)
-    schedule()
-  }
-  function clear(){
-    a=b=null
-    redraw()
-  }
-  function mark(){
-    if(active()){clear();return true}
-    if(!Number.isFinite(audio.duration))return false
-    const at=audio.currentTime
-    if(a===null){
-      if(at+minimum>audio.duration)return false
-      a=at
-    }else{
-      if(at<a+minimum)return false
-      b=at
-      audio.currentTime=a
-    }
-    redraw()
-    return true
-  }
-  function move(which,value){
-    if(a===null||!Number.isFinite(value))return
-    if(which==='A')a=Math.max(0,Math.min(value,(b??audio.duration)-minimum))
-    else if(active())b=Math.min(audio.duration,Math.max(value,a+minimum))
-    if(active()&&(audio.currentTime<a||audio.currentTime>=b))audio.currentTime=a
-    redraw()
-  }
-  function restart(){
-    if(!active())return false
-    audio.currentTime=a
-    return true
-  }
-  for(const name of ['playing','pause','seeking','seeked','timeupdate','ratechange','waiting'])
-    audio.addEventListener(name,schedule)
-  audio.addEventListener('durationchange',()=>{
-    if(!Number.isFinite(audio.duration)||b>audio.duration)clear()
-    else redraw()
-  })
-  const outside=time=>active()&&(time<a||time>=b)
-  return {mark,clear,move,active,restart,redraw,outside}
-}
-
 function bindSegment(){
   const toggle=$('abToggle'),region=$('abRegion'),option=$('enableAB'),info=$('abInfo')
   const marker=(id,time)=>{
@@ -98,21 +33,36 @@ function bindSegment(){
   toggle.onclick=()=>{
     if(!option.checked||loop.active())return
     if(!loop.mark())toast(tr(region.hidden?'Поставьте A раньше конца трека':'Поставьте B позже A'))
+    else if(loop.active())trackPrefs.saveBounds(loop.points())
   }
   function disable(){
     option.checked=false
     loop.clear()
   }
-  option.onchange=()=>{
-    if(!option.checked)return disable()
+  function forget(){
+    if(trackPrefs.bounds())trackPrefs.saveBounds()
+    disable()
+  }
+  function recall(position){
+    if(!loop.restore(trackPrefs.bounds(),position))return false
+    option.checked=true
     audio.reconcile()
     loop.redraw()
+    return true
+  }
+  option.onchange=()=>{
+    if(!option.checked)return forget()
+    audio.reconcile()
+    if(!recall())loop.redraw()
     $('speedMenu').hidePopover()
     toggle.focus()
   }
-  $('abClear').onclick=disable
-  for(const key of ['A','B'])$('mark'+key).oninput=e=>loop.move(key,e.target.valueAsNumber)
-  return {...loop,clear:disable}
+  $('abClear').onclick=forget
+  for(const key of ['A','B'])$('mark'+key).oninput=e=>{
+    loop.move(key,e.target.valueAsNumber)
+    if(loop.active())trackPrefs.saveBounds(loop.points())
+  }
+  return {...loop,recall,clear:disable}
 }
 
 function drawTone(){
@@ -158,7 +108,7 @@ function bindMixer(){
   $('mixSettings').onclick=()=>{
     $('mixMenu').hidePopover()
     $('audioTab').click()
-    if(!$('preferences').open)$('preferences').showModal()
+    if(!$('preferences').open)$('appearance').click()
     $('hits').focus({preventScroll:true})
     $('hits').closest('label').scrollIntoView({block:'center'})
   }
@@ -209,6 +159,16 @@ function bindMixer(){
 }
 function bindSoundMenus(){
   const refreshMix=bindMixer()
+  $('mashOpen').onclick=async()=>{
+    $('mixMenu').hidePopover()
+    if(typeof openMashup==='undefined'){
+      const script=document.createElement('script')
+      script.src='mashup.js'
+      script.onload=()=>{script.remove();openMashup()}
+      script.onerror=()=>{script.remove();toast(tr('Ошибка загрузки'))}
+      document.head.append(script)
+    }else openMashup()
+  }
   function anchor(menu,button){
     const position=()=>{
       if(!menu.matches(':popover-open'))return
@@ -223,7 +183,7 @@ function bindSoundMenus(){
       if(menu.matches(':popover-open')){
         position()
         if(menu.id==='outputMenu')outputs.refresh()
-        if(menu.id==='speedMenu')drawTone()
+        if(menu.id==='speedMenu'){drawTone();drawTrackChoice()}
         if(menu.id==='mixMenu')refreshMix()
       }else if(menu.id==='outputMenu')outputs.cancelTest()
     }
@@ -239,9 +199,7 @@ function bindSoundMenus(){
   const custom=value=>{
     if(roomSession?.following())return roomSession.requestRate(playbackRate(value),$('keepPitch').checked)
     speeds.custom=playbackRate(value)
-    localStorage.customRate=speeds.custom
-    localStorage.keepPitch=$('keepPitch').checked
-    setSpeed('custom')
+    setSpeed('custom',undefined,$('keepPitch').checked)
   }
   input.onfocus=()=>input.select()
   input.onchange=()=>{
@@ -254,9 +212,11 @@ function bindSoundMenus(){
   }
   $('rateSlider').oninput=e=>custom(e.target.value/100)
   $('keepPitch').onchange=()=>custom(roomSession?.following()?input.value:audio.playbackRate)
-  $('normalRate').onclick=()=>setSpeed('nm')
-  $('nightRate').onclick=()=>setSpeed('nc')
-  $('dc').onclick=()=>setSpeed('dc')
+  $('rememberMod').onchange=e=>{
+    if(roomSession?.following()||!trackPrefs.available())return drawTrackChoice()
+    roomSession?.clearRate()
+    applySpeed(trackPrefs.remember(e.target.checked,speed,speeds[speed],audio.preservesPitch))
+  }
   function tone(n){
     tonePrefs.edit(current,$('toneLocal').checked,n)
     audio.refreshPitch()
@@ -277,11 +237,14 @@ function drawRate(id,rate){
   slider.style.setProperty('--progress',(slider.value-25)/175*100+'%')
   slider.setAttribute('aria-valuetext',rate+'×')
   $('keepPitch').checked=audio.preservesPitch
-  for(const [button,preset] of Object.entries({dc:'dc',normalRate:'nm',nightRate:'nc'}))
-    $(button).setAttribute('aria-pressed',String(id===preset))
-  const special=id==='custom'||id==='dc'
-  $('speedToggle').classList.toggle('active',special)
-  $('speedToggle').querySelector('span').textContent=special?(id==='dc'?'DC':rate+'×'):''
+  $('speedToggle').classList.toggle('active',id==='custom')
+  drawTrackChoice()
+}
+function drawTrackChoice(){
+  const personal=$('rememberMod')
+  personal.disabled=!trackPrefs.available()||!!roomSession?.following()
+  personal.checked=!personal.disabled&&trackPrefs.local()
+  $('abHint').hidden=personal.disabled
 }
 
 function outputRenderer(){
@@ -324,4 +287,4 @@ function outputRenderer(){
   }
 }
 
-if(typeof module!=='undefined')module.exports={playbackRate,createSegment}
+if(typeof module!=='undefined')module.exports=require('./decks.js')

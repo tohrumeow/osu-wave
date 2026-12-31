@@ -5,25 +5,39 @@ const {connect}=require('./profile.cjs')
 function identity(directory,storage,open,login=identify,lookup=connect,siteLogin){
   const file=join(directory,'profile.bin')
   let account=null,pending,refreshing=false
-  try{
-    if(fs.existsSync(file))account=JSON.parse(storage.decryptString(fs.readFileSync(file)))
-  }catch{account=null}
+  let temporary=false,locked=false
+  function restore(){
+    try{
+      locked=false
+      if(fs.existsSync(file))account=JSON.parse(storage.decryptString(fs.readFileSync(file)))
+    }catch{locked=true}
+  }
+  restore()
   function save(data){
-    if(!storage.isEncryptionAvailable()||storage.getSelectedStorageBackend?.()==='basic_text'){
-      account=data
-      return {account,temporary:true}
-    }
-    let encrypted
-    try{encrypted=storage.encryptString(JSON.stringify(data))}
-    catch{account=data;return {account,temporary:true}}
-    fs.writeFileSync(file+'.tmp',encrypted)
-    fs.renameSync(file+'.tmp',file)
+    temporary=true
     account=data
+    try{
+      if(!storage.isEncryptionAvailable()||storage.getSelectedStorageBackend?.()==='basic_text')
+        return {account,temporary:true}
+      const encrypted=storage.encryptString(JSON.stringify(data))
+      fs.writeFileSync(file+'.tmp',encrypted,{mode:0o600})
+      fs.renameSync(file+'.tmp',file)
+    }catch{return {account,temporary:true}}
+    temporary=locked=false
     return {account}
   }
   async function handle(action,value){
     if(action==='resume'){pending?.resume?.();return}
-    if(action==='info')return {account,redirect}
+    if(action==='flush'){
+      if(temporary&&account)save(account)
+      return
+    }
+    if(action==='info'){
+      // The desktop keyring may become available after AppImage startup.
+      if(temporary&&account)save(account)
+      else if(locked&&!pending)restore()
+      return {account,redirect,...(temporary||locked?{temporary:true}:{})}
+    }
     if(action==='register')return open('https://osu.ppy.sh/home/account/edit#oauth')
     if(action==='policy')return open('https://osu.ppy.sh/legal/en/Privacy')
     if(action==='visit'&&Number.isSafeInteger(value)&&value>0)return open('https://osu.ppy.sh/users/'+value)
@@ -32,6 +46,7 @@ function identity(directory,storage,open,login=identify,lookup=connect,siteLogin
       pending?.abort()
       for(const path of [file,file+'.tmp'])fs.rmSync(path,{force:true})
       account=null
+      temporary=locked=false
       return {account:null}
     }
     if((action==='login'||action==='site')&&!pending&&!account){

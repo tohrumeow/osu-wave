@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="22" viewBox="0 0 216 22">
+  <defs>
+    <radialGradient id="bulb" cx=".35" cy=".35"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bloom"><stop stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <g id="lamp">
+      <path d="M-1 -1h2v3h-2Z" fill="#62778c"/>
+      <circle cy="4" r="10" fill="url(#bloom)" opacity=".34"/>
+      <ellipse cy="4" rx="2.6" ry="3.6" fill="currentColor"/>
+      <ellipse cy="4" rx="2.6" ry="3.6" fill="url(#bulb)"/>
+    </g>
+  </defs>
+  <path d="M0 1 Q54 12 108 1 Q162 12 216 1" stroke="#719096" stroke-width="1" fill="none" opacity=".77"/>
+  <use href="#lamp" transform="translate(9 2.7) rotate(23)" color="#ff6699"/>
+  <use href="#lamp" transform="translate(36 6) rotate(-17)" color="#ffce71"/>
+  <use href="#lamp" transform="translate(63 6.4) rotate(-8)" color="#8cffe3"/>
+  <use href="#lamp" transform="translate(90 4) rotate(24)" color="#9b9eff"/>
+  <use href="#lamp" transform="translate(117 2.7) rotate(-26)" color="#ffc073"/>
+  <use href="#lamp" transform="translate(144 6) rotate(16)" color="#ff7daf"/>
+  <use href="#lamp" transform="translate(171 6.4) rotate(-15)" color="#76daff"/>
+  <use href="#lamp" transform="translate(198 4) rotate(25)" color="#98f59f"/>
+</svg>

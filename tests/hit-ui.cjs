@@ -37,7 +37,13 @@ async function check({js,until,delay,source,tracks,local}){
   assert.deepEqual(await levels('changeVolume(40)'),[.4,false,70,40,70])
   assert.deepEqual(await levels("$('mute').click();$('hitSync').value='linked';$('hitSync').onchange();$('hitDial').value=25;$('hitDial').oninput()"),[.25,true,25,25,25])
   assert.deepEqual(await levels("$('hitVolume').value=81;$('hitVolume').oninput()"),[.81,true,81,81,81])
-  await js("$('mute').click();$('hitSync').value='off';$('hitSync').onchange();changeVolume(window.startingVolume*100)")
+  for(const n of [0,100,47]){
+    assert.deepEqual(await levels("$('hitDial').value="+n+";$('hitDial').oninput()"),[n/100,true,n,n,n])
+  }
+  assert.deepEqual(await levels("$('mute').click();$('hitSync').value='off';$('hitSync').onchange();changeVolume(100)"),[1,false,47,100,47])
+  assert.deepEqual(await levels("$('hitDial').value=0;$('hitDial').oninput()"),[1,false,0,100,0])
+  assert.deepEqual(await levels("changeVolume(60);$('hitDial').value=35;$('hitDial').oninput();$('hitSync').value='relative';$('hitSync').onchange();changeVolume(0);changeVolume(100);changeVolume(60)"),[.6,false,35,60,35])
+  await js("$('hitSync').value='off';$('hitSync').onchange();changeVolume(window.startingVolume*100)")
   // Observe actual starts on the effects context, including native buffers.
   await js(`(()=>{
     const ctx=outputs.effects(),create=ctx.createBufferSource.bind(ctx)

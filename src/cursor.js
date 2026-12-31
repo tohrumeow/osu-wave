@@ -48,11 +48,13 @@
     saved=state
     root.classList.remove('skinCursor','skinArrow')
     root.style.removeProperty('--customShape')
+    root.style.removeProperty('--pressedShape')
     if(!state.image&&state.size===30&&state.corner)return
     try{
       const img=await (state.image?load(state.image):builtin)
       if(id!==stamp)return
       root.style.setProperty('--customShape',style(img,state))
+      if(state.image)root.style.setProperty('--pressedShape',style(img,{...state,size:Math.min(128,Math.round(state.size*1.16))}))
       root.classList.add(state.image?'skinCursor':'skinArrow')
     }catch{saved=defaults()}
   }
@@ -61,7 +63,7 @@
   // The native cursor handles normal motion. The trail is a single, short
   // history of pointer samples, painted only while the pointer is moving.
   const path=[],life=145
-  let mark,canvas,trailState,texture,frame=0,press,pressed,release,pressState
+  let mark,canvas,trailState,texture,frame=0,press,release,pressState
   function overlay(name,layer){
     const el=document.createElement('div')
     el.className=name
@@ -81,9 +83,9 @@
   }
   function clearPress(){
     clearTimeout(release)
-    pressed?.classList.remove('wavePressed')
+    root.classList.remove('wavePressed')
     press?.remove()
-    press=pressed=pressState=null
+    press=pressState=null
   }
   function resetPointer(){
     clearTrail()
@@ -164,21 +166,17 @@
   function expand(e,state,layer){
     clearPress()
     if(root.classList.contains('still'))return
-    const img=state.image
-    const size=img?state.size:26
-    const hotspot=n=>Math.round((size-1)*(img?n:.5))
-    const x=hotspot(state.x),y=hotspot(state.y)
-    press=overlay('wavePress',layer)
+    if(state.image){
+      if(state===saved)root.classList.add('wavePressed')
+      return
+    }
+    press=overlay('wavePress pulse',layer)
     pressState=state
     const face=document.createElement('i')
-    face.style.cssText='width:'+size+'px;height:'+size+'px;left:-'+x+'px;top:-'+y+'px;transform-origin:'+x+'px '+y+'px'
-    if(img)face.style.backgroundImage='url("'+img+'")'
-    else{
-      press.classList.add('pulse')
-      release=setTimeout(clearPress,250)
-    }
+    face.style.cssText='width:26px;height:26px;left:-13px;top:-13px'
     press.append(face)
     place(press,e.clientX,e.clientY)
+    release=setTimeout(clearPress,250)
   }
   function pointer(e){
     if(e.pointerType==='touch'||root.classList.contains('saving'))return
@@ -193,27 +191,14 @@
     if(target.isContentEditable||target.matches('textarea,input:not([type]),input:is([type=text],[type=search],[type=number],[type=password],[type=email],[type=url],[type=tel]),#cursorPoint')||
        e.clientX<0||e.clientY<0||e.clientX>=innerWidth||e.clientY>=innerHeight)return resetPointer()
     const layer=target.closest('dialog,[popover]')||document.body
-    if(e.type==='pointerdown')expand(e,state,layer)
+    if(e.type==='pointerdown'){clearTrail();expand(e,state,layer)}
     if(press&&(pressState!==state||press.parentNode!==layer))clearPress()
-    if(press&&state.image){
-      if(pressed!==target){
-        pressed?.classList.remove('wavePressed')
-        pressed=target
-        pressed.classList.add('wavePressed')
-      }
-      place(press,e.clientX,e.clientY)
-    }
-    if(state.trail&&e.type==='pointermove')trail(e,state,layer)
+    if(state.trail&&!e.buttons&&e.type==='pointermove')trail(e,state,layer)
     else if(!state.trail&&mark)clearTrail()
   }
   document.addEventListener('pointermove',pointer,{passive:true,capture:true})
   document.addEventListener('pointerdown',pointer,{passive:true,capture:true})
-  document.addEventListener('pointerup',()=>{
-    if(!press||!pressState.image)return
-    press.classList.add('released')
-    clearTimeout(release)
-    release=setTimeout(clearPress,145)
-  },true)
+  document.addEventListener('pointerup',()=>root.classList.remove('wavePressed'),true)
   root.addEventListener('pointerleave',resetPointer)
   for(const name of ['pointerleave','pointercancel','visibilitychange'])document.addEventListener(name,resetPointer)
   for(const name of ['blur','wave-power','wave-visibility'])window.addEventListener(name,resetPointer)

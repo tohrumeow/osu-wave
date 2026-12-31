@@ -18,6 +18,25 @@ public final class MapsTest {
     }
     public static void main(String[] args) throws Exception {
         {
+            String key=String.join("",Collections.nCopies(8,"ab0123ef"));
+            assert SongStream.cacheKey(key)&&!SongStream.cacheKey(key+"1");
+            assert !SongStream.cacheKey(key.substring(1))&&!SongStream.cacheKey("A"+key.substring(1));
+            assert !SongStream.cacheKey(key.substring(1)+"g");
+            Path cache=Files.createTempDirectory("wave-stream-cache");
+            Path entry=cache.resolve(key),other=cache.resolve("keep"),part=cache.resolve("loading-old");
+            try{
+                Files.write(entry,new byte[]{1,2,3});
+                Files.write(other,new byte[]{4});
+                Files.createDirectory(part);
+                assert Arrays.asList(SongStream.entries(cache.toFile())).contains(key)&&!Files.exists(part);
+                assert SongStream.trim(cache.toFile(),3)==3&&Files.exists(entry);
+                assert SongStream.trim(cache.toFile(),2)==0&&!Files.exists(entry)&&Files.exists(other);
+            }finally{
+                Files.deleteIfExists(entry);Files.deleteIfExists(other);
+                Files.deleteIfExists(part);Files.deleteIfExists(cache);
+            }
+        }
+        {
             Track remote=new Track("Sky","xi","pc-42-11");
             remote.remote=true;remote.add(42,11);remote.add(42,12);
             Index pc=new Index(Collections.singletonMap(remote.file,remote));
@@ -157,6 +176,14 @@ public final class MapsTest {
         assert MobileUpdate.newer("osu-wave-ios-v2.1-51-unsigned.ipa","v2.1",49)==null;
         File dir = Files.createTempDirectory("wave").toFile();
         try {
+            byte[] chart=("[HitObjects]\n1,2,100,1,2,0\n1,2,invalid,1,2\n1,2,200,1,12,0\n1,2,5,1,1\n").getBytes("UTF-8");
+            Maps.saveHits(()->new ByteArrayInputStream(chart),dir,"fixture",702);
+            try(DataInputStream hits=new DataInputStream(new FileInputStream(new File(dir,"fixture.hits-702")))){
+                assert hits.readInt()==(100<<4|2);
+                assert hits.readInt()==(200<<4|12);
+                assert hits.read()==-1;
+            }
+            Files.delete(new File(dir,"fixture.hits-702").toPath());
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             try (ZipOutputStream zip = new ZipOutputStream(buf)) {
                 for (int i=0;i<4;i++) {
@@ -175,7 +202,7 @@ public final class MapsTest {
             }
             File mirror=new File(dir,"test.osz");
             try(ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(mirror))){
-                entry(zip,"set/1.osu",chart(0,"song.mp3")+"\nVersion: Hard\n[TimingPoints]\n0,-100,4,0,0,100,0,0\n0,400,4,0,0,100,1,0\n[Events]\n0,0,\"art.jpg\",0,0");
+                entry(zip,"set/1.osu",chart(0,"song.mp3")+"\nVersion: Hard\n[TimingPoints]\n0,-100,4,0,0,100,0,0\n0,400,4,0,0,100,1,0\n[Events]\n0,0,\"art.jpg\",0,0\n[HitObjects]\n0,0,100,1,2");
                 entry(zip,"set/art.jpg","authentic");
                 entry(zip,"set/song.mp3","abc");
                 entry(zip,"set/unrelated.mp3","unrelated");
@@ -223,6 +250,11 @@ public final class MapsTest {
             try(DataInputStream data=new DataInputStream(new FileInputStream(info))){
                 assert data.readInt()==11 && data.readUTF().equals("Hard") && data.readUTF().equals("150");
             }
+            File restoredTiming=new File(dir,sha+".hits-11");
+            try(DataInputStream data=new DataInputStream(new FileInputStream(restoredTiming))){
+                assert data.readInt()==(100<<4|2)&&data.read()==-1;
+            }
+            Files.delete(restoredTiming.toPath());
             Files.delete(info.toPath());
             assert dir.list().length==2;
             Files.delete(new File(dir,sha).toPath());
@@ -255,6 +287,19 @@ public final class MapsTest {
             report.progress = (n,total) -> steps.add(n+"/"+total);
             assert archive(()->new ByteArrayInputStream(bundle.toByteArray()),dir,dir,(img,dest)->123,report).size()==2;
             assert steps.equals(java.util.Arrays.asList("1/2","2/2")) : steps;
+            ImportReport interrupted = new ImportReport();
+            interrupted.batch=new Batch();
+            interrupted.progress=(n,total)->{if(n==2)interrupted.batch.cancelled=true;};
+            assert archive(()->new ByteArrayInputStream(bundle.toByteArray()),dir,dir,(img,dest)->123,interrupted).isEmpty();
+            assert interrupted.batch.errors.size()==1 && interrupted.skipped==1;
+            ImportReport retry=new ImportReport();
+            retry.batch=new Batch();
+            List<Track> recovered=archive(()->new ByteArrayInputStream(bundle.toByteArray()),dir,dir,(img,dest)->123,retry);
+            assert recovered.size()==2 && retry.skipped==1;
+            retry.batch.record(recovered,Collections.emptyMap());
+            int distinct=retry.batch.added.size();
+            retry.batch.record(recovered,Collections.emptyMap());
+            assert distinct>0 && retry.batch.duplicates==4-distinct && retry.batch.added.size()==distinct;
             assert estimate[0]==RESERVE+bundle.size()+2L*buf.size()+7;
             String saved = archiveStamp("tree:map",128,1000);
             assert saved.equals(archiveStamp("tree:map",128,1000));

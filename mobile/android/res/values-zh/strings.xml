@@ -174,6 +174,7 @@
     <string name="pc_offline">"请在电脑上打开 osu!wave。已下载的歌曲仍可播放。"</string>
     <string name="pc_guide">"在电脑上打开 Connect 并选择连接手机。首次连接请使用同一 Wi-Fi。"</string>
     <string name="pc_qr">"使用二维码"</string>
+    <string name="pc_original_audio">优先下载原始音频（速度更快，可能占用更多空间）</string>
     <string name="pc_saveone">"下载"</string>
     <string name="pc_empty">"打开 Connect，从电脑获取音乐或查找 osu! 谱面。"</string>
     <string name="pc_failed">"加载失败。请重试或打开 osu!。"</string>
@@ -334,4 +335,7 @@
     <string name="part_text">文字</string>
     <string name="part_mono">单色</string>
     <string name="part_restore">恢复预设</string>
+    <string name="batch_result">新增 %1$d · 重复 %2$d · 跳过 %3$d</string>
+    <string name="batch_cancelled">已取消</string>
+    <string name="batch_cancelling">正在完成当前文件…</string>
 </resources>

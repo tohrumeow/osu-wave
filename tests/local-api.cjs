@@ -147,3 +147,4 @@ test('rejects malformed HTTP, untrusted hosts and WebSocket origins, invalidates
   await assert.rejects(player(fresh.key.split('.')[0]+'.'+token).state(),/401/)
   assert.equal((await player(fresh.key).state()).title,'Song')
 })
+

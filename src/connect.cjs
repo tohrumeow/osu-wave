@@ -126,7 +126,7 @@ async function certificate(host,remote=''){
 }
 
 // A session-local mapping, never populated from renderer-provided file paths.
-function liveLibrary(rate,limit=512*MB){
+function liveLibrary(rate,limit=512*MB,allowOriginals=true){
   if(![64,96,128].includes(rate))throw Error('Rate')
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'osuwave-connect-'))
   const files=new Map(),ready=new Map(),jobs=new Map()
@@ -166,7 +166,163 @@ function liveLibrary(rate,limit=512*MB){
       if(!stream)await handle.close()
     }
   }
-  const db={files,background,refresh,prepare,send,close,restore,id:url=>ids.get(url),get cached(){return total}}
+  let selected='',catalog,personalStart=0
+  function select(name){
+    if(legacyDirty)legacy()
+    if(typeof name!=='string')throw Error('Invalid playlist')
+    if(!name){selected='';db.catalog=catalog;return}
+    const data=JSON.parse(catalog)
+    const playlist=data.lists.slice(personalStart).find(p=>p.name===name)
+    if(!playlist)throw Error('Unavailable playlist')
+    selected=name
+    db.catalog=JSON.stringify({...data,lists:[playlist],favorites:[]})
+  }
+  let originals
+  async function original(id){
+    const row=files.get(id)
+    if(closed||!allowOriginals||!row)return
+    originals??=require('./phone-export.cjs').originalReader()
+    const bytes=await originals.read(row)
+    if(!closed&&files.get(id)===row)return bytes
+  }
+  // A single short-lived operation, scoped to a saved LAN pairing and current catalog.
+  let pendingRename,editable=new Set()
+  let shared=[],cursor=0,images=new Map(),legacyDirty=false
+  const hash=s=>require('node:crypto').createHash('sha256').update(s).digest('hex').slice(0,32)
+  const invalidListName=name=>/[\\\0-\x1f\x7f]|file:|:\/\/|[a-z]:\/|^(?:~?\/|\.\.\/)/i.test(name)
+  function pendingEdit(){
+    if(pendingRename&&!pendingRename.valid())pendingRename.finish(false)
+    return pendingRename?.data
+  }
+  function publish(lists,refreshing=false){
+    if(closed||!allowOriginals||!Array.isArray(lists)||lists.length>3000)return
+    const nextImages=new Map(),nextLists=[]
+    for(const p of lists){
+      if(!/^[a-f0-9-]{36}$/.test(p.key)||typeof p.name!=='string'||!p.name||p.name.length>90||
+        invalidListName(p.name)||!Array.isArray(p.songs))continue
+      const group={key:p.key,name:p.name,kind:'playlist',ids:p.songs.map(url=>ids.get(url)).filter(Boolean)}
+      if(typeof p.cover==='string'&&p.cover.length<3000000&&/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(p.cover)){
+        group.art=hash(p.cover)
+        nextImages.set(group.art,p.cover)
+      }
+      group.tag=hash(JSON.stringify(group))
+      nextLists.push(group)
+    }
+    if(!refreshing&&cursor&&nextLists.length===shared.length&&nextLists.every((p,i)=>p.tag===shared[i].tag))return
+    const previous=shared.find(g=>g.name===selected)
+    if(previous)selected=nextLists.find(g=>g.key===previous.key)?.name||selected
+    images=nextImages
+    shared=nextLists
+    editable=new Set(shared.map(p=>p.name))
+    cursor++
+    pendingEdit()
+    legacyDirty=true
+  }
+  function legacy(){
+    if(!legacyDirty)return
+    const snapshot=JSON.parse(db.list)
+    snapshot.groups=snapshot.groups.filter(g=>g.kind!=='playlist').concat(shared.map(({name,ids,kind})=>({name,ids,kind}))).slice(0,3001)
+    const serialized=JSON.stringify(snapshot)
+    if(Buffer.byteLength(serialized)<=32*MB)db.list=serialized
+    const data=JSON.parse(catalog)
+    data.lists=data.lists.slice(0,personalStart).concat(shared.map(g=>({name:g.name,songs:g.ids.map(id=>track(files.get(id)))})))
+    catalog=JSON.stringify(data)
+    legacyDirty=false
+    try{select(selected)}catch{db.catalog=JSON.stringify({...data,lists:[],favorites:[]})}
+  }
+  // Accept only bounded square JPEG thumbnails, then re-encode on the desktop.
+  function thumbnail(value){
+    if(value==='')return true
+    if(typeof value!=='string'||value.length>512000||!value.startsWith('/9j/')||!/^[A-Za-z0-9+/]+=*$/.test(value))return false
+    const b=Buffer.from(value,'base64')
+    for(let i=2;i+10<b.length;){
+      if(b[i++]!==255)return false
+      const marker=b[i++],len=b.readUInt16BE(i)
+      if(len<2||i+len>b.length)return false
+      if(marker===192||marker===194){
+        const size=b.readUInt16BE(i+3)
+        return size>=1&&size<=768&&size===b.readUInt16BE(i+5)
+      }
+      if(marker===218)return false
+      i+=len
+    }
+    return false
+  }
+  function requestEdit(change,valid){
+    // Use the existing authenticated local edit channel. Only current catalog
+    // IDs may cross it, never a path or a renderer key supplied by a device.
+    if(change?.op==='favorite'){
+      const {version,trackId,liked}=change
+      if(!Number.isSafeInteger(trackId)||!files.has(trackId)||typeof liked!=='boolean'||version!==db.version)return 'conflict'
+      return requestRename({version},valid,{op:'favorite',audio:files.get(trackId).audio,liked})
+    }
+    const row=shared.find(p=>p.key===change?.key)
+    if(!row||row.tag!==change.tag||change.version!==db.version)return 'conflict'
+    const {op,to,add,remove,jpeg}=change
+    const edit={op,key:row.key}
+    if(op==='tracks'){
+      if(!Array.isArray(add)||!Array.isArray(remove)||add.length+remove.length>50000||
+        !add.length&&!remove.length)return 'conflict'
+      const members=new Set(row.ids)
+      if(add.some(id=>!files.has(id)||members.has(id))||remove.some(id=>!members.has(id))||
+        new Set([...add,...remove]).size!==add.length+remove.length)return 'conflict'
+      edit.add=add.map(id=>files.get(id).audio)
+      const removed=new Set(remove)
+      edit.remove=[...ids].filter(([,id])=>removed.has(id)).map(([audio])=>audio)
+    }else if(op==='cover'){
+      if(!thumbnail(jpeg))return 'conflict'
+      edit.jpeg=jpeg
+      edit.before=images.get(row.art)||''
+    }else if(op!=='rename')return 'conflict'
+    return requestRename({version:change.version,from:row.name,to:op==='rename'?to:row.name},valid,edit)
+  }
+  function requestRename(change,valid,edit){
+    const {version,from,to}=change||{}
+    if(!allowOriginals||closed||pendingEdit()||!valid()||version!==db.version||(edit?.op!=='favorite'&&!editable.has(from))||
+       (!edit||edit.op==='rename')&&(typeof to!=='string'||!to.trim()||to!==to.trim()||to.length>54||invalidListName(to)||
+       to==='♥'||to==='osu!wave · PC'||to.startsWith('osu! · ')))return 'conflict'
+    return new Promise(resolve=>{
+      const id=require('node:crypto').randomUUID()
+      const timer=setTimeout(()=>finish(false),7500)
+      function finish(ok){
+        if(pendingRename?.data.id!==id)return
+        clearTimeout(timer)
+        pendingRename=null
+        if(ok&&edit?.op!=='favorite'&&selected===from)selected=to
+        resolve(ok?'saved':'conflict')
+      }
+      const generation=cursor
+      pendingRename={data:{id,from,to,...edit,deadline:Date.now()+7200},valid:()=>!closed&&cursor===generation&&db.version===version&&valid(),finish}
+    })
+  }
+  let profileRead
+  function readProfile(owner){
+    if(!allowOriginals||closed||!owner||profileRead)return
+    return new Promise(resolve=>{
+      const id=require('node:crypto').randomUUID()
+      const timer=setTimeout(()=>finish(null),4800)
+      function finish(data){
+        clearTimeout(timer)
+        profileRead=null
+        if(!data||closed||data.id!==owner)return resolve(null)
+        const {badges,updated,seconds,plays,tracks,favorites,played}=data
+        const banner=typeof data.banner==='string'&&/^https:\/\/assets\.ppy\.sh\/user-profile-covers\//.test(data.banner)?data.banner:undefined
+        const recent=data.recent.slice(0,1000).flatMap(([audio,when])=>{
+          const song=ids.get(audio)
+          return song&&Number.isFinite(when)?[[song,when]]:[]
+        })
+        resolve(JSON.stringify({badges,updated,seconds,plays,tracks,favorites,played,banner,recent,version:db.version}))
+      }
+      profileRead={id,owner,finish}
+    })
+  }
+  const db={files,background,original,requestRename,requestEdit,publish,legacy,readProfile,
+    get profileQuery(){return profileRead?{id:profileRead.id,owner:profileRead.owner}:undefined},
+    profileReply(id,data){if(profileRead?.id===id)profileRead?.finish(data)},
+    playlists:since=>!cursor||closed?null:JSON.stringify({cursor,version:db.version,...(since===cursor?{}:{groups:shared})}),
+    artwork:key=>images.has(key)?Buffer.from(images.get(key).split(',')[1],'base64'):null,
+    get rename(){return pendingEdit()},
+    answerRename(id,ok){if(id===pendingRename?.data.id)pendingRename?.finish(ok===true&&pendingRename.valid())},get selected(){return selected},select,refresh,prepare,send,close,restore,id:url=>ids.get(url),get cached(){return total}}
   function refresh({tracks,collections},backup){
     if(closed)throw Error('Closed')
     // stable and lazer may both supply the same beatmap. The mobile identity
@@ -219,23 +375,37 @@ function liveLibrary(rate,limit=512*MB){
     const resolve=s=>byKey.get(label(s))||byMap.get(s.mapId?s.setId+'/'+s.mapId:String(s.setId))
     const extra=backup?.frequent
     const frequent=Array.isArray(extra?.songs)?[{name:String(extra.name).slice(0,90),songs:extra.songs.slice(0,50)}]:[]
-    const groups=[{name:'♥',songs:favorites},...frequent,...lists].map(g=>({name:g.name,ids:g.songs.map(resolve).filter(Boolean)})).filter(g=>g.ids.length)
+    const firstPersonal=lists.length-(backup?.lists||[]).filter(p=>p.songs.some(row=>track(row))).length
+    const groups=[{name:'♥',songs:favorites},...frequent,...lists].map((g,index)=>{
+      const i=index-frequent.length-1
+      const kind=index===0?'favorites':i<0?'frequent':i>=firstPersonal?'playlist':g.name==='osu!wave · PC'?'library':'collection'
+      return {name:g.name,kind,ids:g.songs.map(resolve).filter(Boolean)}
+    }).filter(g=>g.ids.length)
     if(groups.length>3001)groups.splice(1,1)
+    legacyDirty=false
     const version=(db.version||0)+1
-    let list=JSON.stringify({songs,groups,rate,version,inbox:true,phoneShare:2,backgrounds:true})
-    if(Buffer.byteLength(list)>32*MB)list=JSON.stringify({songs:songs.map(({maps,info,...row})=>row),groups,rate,version,inbox:true,phoneShare:2,backgrounds:true})
+    let list=JSON.stringify({songs,groups,rate,version,renamePlaylists:allowOriginals,favoriteSync:allowOriginals,playlistSync:allowOriginals&&Array.isArray(backup?.linked),inbox:true,phoneShare:2,backgrounds:true,originals:allowOriginals})
+    if(Buffer.byteLength(list)>32*MB)list=JSON.stringify({songs:songs.map(({maps,info,...row})=>row),groups,rate,version,renamePlaylists:allowOriginals,favoriteSync:allowOriginals,playlistSync:allowOriginals&&Array.isArray(backup?.linked),inbox:true,phoneShare:2,backgrounds:true,originals:allowOriginals})
     if(Buffer.byteLength(list)>32*MB)throw Error('Catalog too large')
     const priority=new Map((frequent[0]?.songs||[]).map((s,i)=>[resolve(s),i]))
     restoreRows=rows.filter(s=>track(s)?.setId>0&&(!s.audioBytes||s.audioBytes<=128*MB))
       .map(s=>({...s,rank:priority.get(updated.get(s.audio))??999,popular:priority.has(updated.get(s.audio))}))
       .sort((a,b)=>a.rank-b.rank)
+    editable=new Set(groups.filter(g=>g.kind==='playlist').map(g=>g.name))
     db.version=version
-    db.catalog=payload
+    catalog=payload
+    personalStart=firstPersonal
+    try{select(selected)}catch{
+      // A deleted selection must never silently expand to the full library.
+      db.catalog=JSON.stringify({format:'osu!wave-library',version:1,lists:[],favorites:[]})
+    }
     db.list=list
     for(const [copy,first] of copies)updated.set(copy,updated.get(first))
     ids=updated
     files.clear()
     for(const row of rows)files.set(ids.get(row.audio),row)
+    if(Array.isArray(backup?.linked))publish(backup.linked,true)
+    else{shared=[];images.clear();cursor=0;pendingEdit()}
   }
   async function convert(id){
     if(closed||!files.has(id))throw Error('Unavailable')
@@ -289,8 +459,12 @@ function liveLibrary(rate,limit=512*MB){
   function close(){
     if(closed)return
     closed=true
+    pendingRename?.finish(false)
+    profileRead?.finish(null)
+    images.clear();shared=[]
     running?.terminate()
-    return tail.then(()=>fs.promises.rm(root,{recursive:true,force:true,maxRetries:4})).catch(()=>{})
+    const stopped=originals?.stop()
+    return Promise.all([tail,stopped]).then(()=>fs.promises.rm(root,{recursive:true,force:true,maxRetries:4})).catch(()=>{})
   }
   return db
 }
@@ -531,7 +705,7 @@ function desktop(snapshot,mute,store,profile=async()=>0,presence,platform=proces
         if(p.remember&&!store?.available())throw Error('Secure storage unavailable')
         const cert=saved?{tls:saved.tls,pin:new X509Certificate(saved.tls.cert).fingerprint256.replaceAll(':','').toLowerCase()}:await certificate(p.host,remote)
         if(epoch!==version)throw Error('Cancelled')
-        db=liveLibrary(p.rate)
+        db=liveLibrary(p.rate,undefined,!remote)
         db.refresh(snapshot(),p.backup)
         let credential=saved?.binding.key
         const share=!!(p.remember&&p.p2p)
@@ -544,6 +718,7 @@ function desktop(snapshot,mute,store,profile=async()=>0,presence,platform=proces
           clear:()=>{credential=null;store.clear()}
         }:{}
         trust.owner=owner
+        trust.profile=profile
         trust.presence=presence
         app=create(db,p.host,null,cert,trust)
         const trace=process.env.OSUWAVE_CONNECT_DEBUG==='1'?tracePairing(app.server,p.host):null
@@ -620,13 +795,17 @@ function desktop(snapshot,mute,store,profile=async()=>0,presence,platform=proces
       store.save({...data,p2p:!!p.enabled})
       s.p2p=!!p.enabled
     }
-    if(action==='new'){local(s);app.renew();s.device=s.grant=undefined;s.trace?.()}
+    if(action==='new'){db.select('');local(s);app.renew();s.device=s.grant=undefined;s.trace?.()}
     if(action==='answer'){
       app.answer(/^\d{6}$/.test(p.code)?p.code:'no')
       // The HTTPS handler installs the binding after awaiting consent.
       await Promise.resolve()
       if(s!==active)return {}
     }
+    if(action==='profile-result'){db.profileReply(p.id,p.data);return {}}
+    if(action==='playlist-sync'){db.publish(p.lists);return {}}
+    if(action==='playlist-renamed'){db.answerRename(p.id,p.saved);db.publish(p.lists);return {}}
+    if(action==='playlist')db.select(p.name)
     if(action==='refresh')db.refresh(snapshot(),p.backup)
     if(action==='local')local(s)
     if(action==='route'||action==='heartbeat'){
@@ -651,7 +830,7 @@ function desktop(snapshot,mute,store,profile=async()=>0,presence,platform=proces
     }
     if(!s.remote)s.id=null
     const lan=s.lanStarted?{zone:s.zone,subnet:s.subnet,device:s.grant?.ip||(s.device&&s.subnet&&deviceRule(s,s.device)?s.device:undefined),grant:!!s.grant,grantError:s.grantError,asking:s.asking,home:s.home,failed:s.failed,waiting:!s.tcpSeen&&Date.now()-s.lanStarted>=15000}:undefined
-    return {...app.state(action!=='heartbeat'&&action!=='summary'),phoneVersion:app.device.status(),phoneProgress:app.device.progress(),lan,host:s.host,port:s.port,p2p:s.p2p,check:s.check,nearby:!!s.owner,endpoint:s.endpoint,remote:s.remote,count:db.files.size,bytes:db.cached}
+    return {...app.state(action!=='heartbeat'&&action!=='summary'),profileQuery:action==='state'||action==='summary'?db.profileQuery:undefined,rename:action==='state'||action==='summary'?db.rename:undefined,selectedPlaylist:db.selected,phoneVersion:app.device.status(),phoneProgress:app.device.progress(),lan,host:s.host,port:s.port,p2p:s.p2p,check:s.check,nearby:!!s.owner,endpoint:s.endpoint,remote:s.remote,count:db.files.size,bytes:db.cached}
   }
   return {handle,stop,receiver:()=>active?.app.receiver()}
 }

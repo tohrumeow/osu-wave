@@ -174,6 +174,7 @@
     <string name="pc_offline">"Abre osu!wave en tu PC. Aún puedes escuchar la música guardada."</string>
     <string name="pc_guide">"Abre Connect en el PC y pulsa Conectar teléfono. Usa la misma red Wi-Fi la primera vez."</string>
     <string name="pc_qr">"Usar código QR"</string>
+    <string name="pc_original_audio">Usar originales si están disponibles (más rápido, pueden ocupar más espacio)</string>
     <string name="pc_saveone">"Descargar"</string>
     <string name="pc_empty">"Abre Connect para escuchar música del PC o buscar mapas de osu!."</string>
     <string name="pc_failed">"No se pudo cargar. Inténtalo de nuevo o abre osu!."</string>
@@ -334,4 +335,7 @@
     <string name="part_text">Texto</string>
     <string name="part_mono">Monocromo</string>
     <string name="part_restore">Restaurar diseño</string>
+    <string name="batch_result">Añadidos %1$d · Duplicados %2$d · Omitidos %3$d</string>
+    <string name="batch_cancelled">Cancelado</string>
+    <string name="batch_cancelling">Finalizando el archivo actual…</string>
 </resources>

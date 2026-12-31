@@ -1,0 +1,156 @@
+[
+  {
+    "tag": "v2.22.1",
+    "date": 1798102246000,
+    "notes": {
+      "en": [
+        "Fixed a bug that prevented the phone pairing QR code from appearing on your computer.",
+        "Update osu!wave on Windows or Linux. Keep your existing Android app.",
+        "OWC now includes osu!mania 4K and 7K, osu!catch and osu!taiko."
+      ],
+      "ru": [
+        "Исправили ошибку, из-за которой на компьютере не появлялся QR-код для подключения телефона.",
+        "Обновите osu!wave на Windows или Linux. На телефоне ничего переустанавливать не нужно.",
+        "В OWC добавили osu!mania 4K и 7K, osu!catch и osu!taiko."
+      ],
+      "ja": [
+        "PC にスマホ接続用の QR コードが表示されない不具合を修正しました。",
+        "Windows または Linux 版を更新してください。Android 版の再インストールは不要です。",
+        "OWC に osu!mania 4K・7K、osu!catch、osu!taiko を追加しました。"
+      ]
+    }
+  },
+  {
+    "tag": "v2.22",
+    "date": 1798059326000,
+    "notes": {
+      "en": [
+        "Desktop widgets are here for Windows and Linux.",
+        "See the current track and cover even when the player is minimized.",
+        "Skip tracks, adjust the volume and save favorites from the widget."
+      ],
+      "ru": [
+        "В osu!wave для Windows и Linux появились виджеты для рабочего стола.",
+        "Теперь видно, что играет, даже когда плеер свёрнут.",
+        "Прямо в виджете можно переключать треки, менять громкость и добавлять песни в избранное."
+      ],
+      "ja": [
+        "Windows と Linux でデスクトップウィジェットが使えるようになりました。",
+        "プレイヤーを最小化しても曲名やジャケットを確認できます。",
+        "ウィジェットで選曲、音量調整、お気に入りへの追加ができます。"
+      ]
+    }
+  },
+  {
+    "tag": "v2.21",
+    "date": 1797970154000,
+    "notes": {
+      "en": [
+        "Set the speed for a whole room or try a mod on just one song.",
+        "Keep downloaded room tracks on Android and play them offline.",
+        "Customize the capsule and import beatmaps while you listen on Windows."
+      ],
+      "ru": [
+        "Задайте скорость для всей комнаты или попробуйте мод на одной песне.",
+        "Слушайте скачанные в комнате треки на Android без интернета.",
+        "На Windows настройте капсулу и добавляйте карты, пока играет музыка."
+      ],
+      "ja": [
+        "ルーム全体の速度を設定したり、1曲だけ Mod を試したりできます。",
+        "Android ではルームで保存した曲をオフラインでも聴けます。",
+        "Windows ではカプセルをカスタマイズし、音楽を聴きながらマップを追加できます。"
+      ]
+    }
+  },
+  {
+    "tag": "v2.1",
+    "date": 1797828320000,
+    "notes": {
+      "en": [
+        "Connect your phone or tablet to your PC and save tracks for offline listening.",
+        "Android build 94 keeps music playing when you close the keyboard or go back to the player. Leaving a room now asks for confirmation. Playback stays in …",
+        "Listen Together shows the full queue. Hosts can let guests choose songs. Missing beatmaps download automatically when available."
+      ],
+      "ru": [
+        "Подключи телефон или планшет к ПК и сохрани любимые треки для прослушивания без интернета.",
+        "В сборке 94 для Android музыка продолжает играть, когда закрываешь клавиатуру или возвращаешься к плееру. Выход из комнаты теперь нужно подтвердить. Ул…",
+        "В комнате видна вся очередь. Ведущий может разрешить гостю выбирать музыку. Недостающие карты загружаются автоматически, если они доступны."
+      ],
+      "ja": [
+        "スマートフォンやタブレットを PC に接続して、好きな曲をオフライン用に保存できます。",
+        "Android ビルド 94 では、キーボードを閉じたりプレイヤーに戻ったりしても音楽の再生が続きます。ルームを退出する前に確認画面が表示されます。シーク後の同期も改善しました。",
+        "ルームで再生キュー全体を確認できます。ホストが許可するとゲストも選曲でき、入手可能な未所持のマップは自動でダウンロードされます。"
+      ]
+    }
+  },
+  {
+    "tag": "v2.0",
+    "date": 1797524525000,
+    "notes": {
+      "en": [
+        "Windows v2.0 fixes Launch at login. Already using v2.0? Download osu!wave V2.0.exe from GitHub and replace your old osu-wave.exe.",
+        "Listen Together keeps two players in sync over the internet. Each person plays their own local copy. Share playlists without audio.",
+        "Seek in full screen, follow karaoke lyrics, adjust the seven-band EQ and mix beatmap hitsounds separately from music."
+      ],
+      "ru": [
+        "В Windows-версии v2.0 исправлен автозапуск. Уже установлена v2.0? Скачай osu!wave V2.0.exe с GitHub и замени старый osu-wave.exe.",
+        "Listen Together синхронизирует два плеера через интернет. Каждый слушает свою копию трека. Плейлистами можно делиться без аудио.",
+        "Перематывай в полном экране, подпевай в караоке, настраивай семиполосный эквалайзер и меняй громкость хитсаундов отдельно от музыки."
+      ],
+      "ja": [
+        "Windows 版 v2.0 の自動起動を修正しました。すでに v2.0 をお使いの方も GitHub から osu!wave V2.0.exe をダウンロードし、古い osu-wave.exe を置き換えてください。",
+        "Listen Together で二人の再生をインターネット経由で同期できます。各自の音源を使い、音声を含めずにプレイリストを共有できます。",
+        "全画面でのシーク、カラオケ、7バンドのイコライザーに対応しました。ヒットサウンドと音楽の音量を別々に調整できます。"
+      ]
+    }
+  },
+  {
+    "tag": "v1.02",
+    "date": 1797339545000,
+    "notes": {
+      "en": [
+        "Show the song, artist, public osu! cover, speed mod and playback progress on your Discord profile.",
+        "Turn it on in Settings → Appearance → Show current track in Discord. Sharing is off by default.",
+        "Pausing clears the activity. If Discord opens later, osu!wave reconnects automatically."
+      ],
+      "ru": [
+        "В Discord теперь видны трек, исполнитель, публичная обложка osu!, мод и прогресс воспроизведения.",
+        "Включите «Настройки → Оформление → Показывать трек в Discord». По умолчанию показ выключен.",
+        "На паузе статус исчезает. Если запустить Discord позже, плеер подключится автоматически."
+      ],
+      "ja": [
+        "Discord に再生中の曲名、アーティスト、osu! の公開カバー、MOD、再生位置を表示できます。",
+        "「設定 → 外観 → Discord に再生中の曲を表示」で有効にできます。初期設定はオフです。",
+        "一時停止すると表示が消えます。Discord を後から起動しても自動で接続します。"
+      ]
+    }
+  },
+  {
+    "tag": "v1.01",
+    "date": 1797335282000,
+    "notes": {
+      "en": [
+        "Browse your osu!stable and osu!lazer collections in the new Collections tab.",
+        "See update notices and read release notes in Settings → Updates."
+      ],
+      "ru": [
+        "Вкладка «Коллекции» показывает подборки из osu!stable и osu!lazer.",
+        "В плеере появились уведомления о новых сборках и список изменений в настройках."
+      ],
+      "ja": [
+        "「コレクション」で osu!stable と osu!lazer のコレクションを再生できます。",
+        "新しいバージョンの通知と更新内容を「設定 → 更新」で確認できます。"
+      ]
+    }
+  },
+  {
+    "tag": "v1.0",
+    "date": 1797305652000,
+    "notes": {
+      "default": [
+        "Download osu-wave.exe for Windows x64 and open it to start listening. No installation or osu! login required.",
+        "Скачайте osu-wave.exe для Windows x64 и откройте файл. Установка и вход в osu! не требуются."
+      ]
+    }
+  }
+]

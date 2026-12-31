@@ -1,5 +1,45 @@
 import CryptoKit
 import Foundation
+import AuthenticationServices
+import UIKit
+
+// Keep the redirect inside the system authentication session. A standalone
+// browser may refuse to hand a custom URL back to a side-loaded app.
+@MainActor
+final class RoomWebLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private let window: UIWindow
+    private var session: ASWebAuthenticationSession?
+    private var completion: CheckedContinuation<URL, Error>?
+
+    init(window: UIWindow) {
+        self.window = window
+        super.init()
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
+
+    func authenticate(_ url: URL) async throws -> URL {
+        defer { session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            completion = continuation
+            let flow = ASWebAuthenticationSession(url: url, callbackURLScheme: "osuwave") { [weak self] callback, error in
+                Task { @MainActor in
+                    if let callback { self?.resolve(.success(callback)) }
+                    else { self?.resolve(.failure(error ?? RoomLogin.Failure.invalid)) }
+                }
+            }
+            session = flow
+            flow.presentationContextProvider = self
+            if !flow.start() { resolve(.failure(RoomLogin.Failure.invalid)) }
+        }
+    }
+
+    private func resolve(_ result: Result<URL, Error>) {
+        let continuation = completion
+        completion = nil
+        continuation?.resume(with: result)
+    }
+}
 
 // The gateway's "android" value selects its shared osuwave:// mobile callback.
 // OAuth credentials and osu! tokens never enter the app.
@@ -33,6 +73,9 @@ enum RoomLogin {
         guard let data = try? Data(contentsOf: cloudURL), let value = try? JSONDecoder().decode(Access.self, from: data),
               value.id == profile()?.id, value.library.hasPrefix("android.") else { return nil }
         return value.library
+    }
+    static func cancelPending() {
+        try? FileManager.default.removeItem(at:pendingURL)
     }
     static func forget() {
         try? FileManager.default.removeItem(at: listURL)
@@ -176,7 +219,7 @@ enum RoomLogin {
         do {
             guard let value = try callback(url,pending:pending) else { return nil }
             code = value
-        } catch { forget(); throw error }
+        } catch { cancelPending(); throw error }
         try FileManager.default.removeItem(at:pendingURL)
         struct Result: Decodable { let id: Int; let username: String; let library: String? }
         let result: Result = try await post(["action":"finish","library":"preview19","state":pending.state,"code":code,"verifier":pending.verifier])

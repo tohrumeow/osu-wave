@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 enum WaveLanguage {
     static let initial = "system"
@@ -84,6 +85,17 @@ final class ListeningRoom: ObservableObject {
     @Published private(set) var phase: RoomWire.Phase?
     @Published private(set) var permit = false
     @Published var shareList = false
+    @Published private(set) var canQueue = false
+    @Published private(set) var queueNotice = ""
+    func setQueue(_ enabled: Bool) {
+        guard let wire, wire.host else { return }
+        canQueue = enabled
+        wire.allowQueue = enabled
+        wire.pulse()
+    }
+    func enqueue(_ song: RoomTrack) {
+        queueNotice = wire?.enqueue(song) == true ? L("Запрос отправлен","Request sent") : L("Очередь закрыта","Queue locked")
+    }
     @Published private(set) var held = false
     @Published private(set) var track: RoomTrack?
     @Published private(set) var page: RoomPage?
@@ -100,20 +112,44 @@ final class ListeningRoom: ObservableObject {
     }
     private var unavailable: String?
     private var last: RoomFrame?
+    private let hits = RoomHits()
+    @Published var missingHits = false
+    @Published var hitsEnabled = false {
+        didSet {
+            if !hitsEnabled { hits.stop(); missingHits = false }
+            else if wire?.host == true { _ = snapshot() }
+            else if let last { updateHits(last) }
+        }
+    }
+    private func updateHits(_ frame: RoomFrame) {
+        guard hitsEnabled, wire?.phase == .live, let player else { return }
+        hits.unavailable = { [weak self] value in self?.missingHits = value }
+        hits.follow(player, map: frame.hitMapId ?? frame.song.mapId, speed: frame.rate)
+    }
     private var received = 0.0
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    @MainActor func login(_ browser: OpenURLAction) async {
+    @MainActor func login() async {
         guard !busy, profile == nil else { return }
         busy = true
         message = ""
         defer { busy = false }
         do {
             let url = try await RoomLogin.begin()
-            browser(url) { [weak self] accepted in
-                if !accepted { self?.message = L("Не удалось открыть браузер.", "Could not open your browser.") }
+            guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow else {
+                throw RoomLogin.Failure.invalid
             }
-        } catch { message = L("Не удалось начать вход. Проверь соединение.", "Could not start sign-in. Check your connection.") }
+            let callback = try await RoomWebLogin(window: window).authenticate(url)
+            guard let member = try await RoomLogin.finish(callback) else { throw RoomLogin.Failure.invalid }
+            profile = member
+            open = true
+        } catch {
+            RoomLogin.cancelPending()
+            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin {
+                message = L("Вход не завершён. Попробуй ещё раз.", "Sign-in failed or expired. Try again.")
+            }
+        }
     }
     @MainActor func callback(_ url: URL) async {
         guard profile == nil, !busy, url.scheme == "osuwave" else { return }
@@ -153,9 +189,30 @@ final class ListeningRoom: ObservableObject {
             }
             return player.current?.file == song.file
         }
+        if client.host {
+            client.changeRate = { [weak self] value, preserve, all in
+                guard let player = self?.player else { return }
+                player.rateForAll = all
+                player.setRate(value, preserve: preserve)
+            }
+        }
+        client.enqueueTrack = { [weak self] ref in
+            guard let self, self.canQueue, let player = self.player else { return "denied" }
+            guard let song = self.library.resolve(ref) else { return "missing" }
+            return player.enqueueForRoom(song)
+        }
+        client.queueReply = { [weak self] result in
+            switch result {
+            case "added": self?.queueNotice = L("В очереди комнаты","Added to room queue")
+            case "duplicate": self?.queueNotice = L("Уже в очереди","Already queued")
+            case "missing": self?.queueNotice = L("У ведущего нет трека","Track missing on host")
+            default: self?.queueNotice = L("Не удалось добавить","Could not add track")
+            }
+        }
         client.declined = { [weak self] in self?.pickError() }
         client.follow = { [weak self] frame, lag, allowed in self?.follow(frame, lag, allowed) }
         wire = client
+        player?.roomControlsChanged()
         phase = .connecting
         client.start()
     }
@@ -176,6 +233,7 @@ final class ListeningRoom: ObservableObject {
     private func changed() {
         guard let wire else { return }
         phase = wire.phase
+        if phase != .live { hits.stop(); missingHits = false }
         switch wire.phase {
         case .live:
             if wire.host { wire.permit = permit }
@@ -200,7 +258,11 @@ final class ListeningRoom: ObservableObject {
             unavailable = nil
             permit = false
             shareList = false
+            canQueue = false
+            queueNotice = ""
             if !wire.host { player?.endFollowing() }
+            player?.roomControlsChanged()
+            player?.rateForAll = true
         default: break
         }
     }
@@ -218,12 +280,17 @@ final class ListeningRoom: ObservableObject {
     private func snapshot() -> RoomFrame? {
         guard let player, let song = player.current, let ref = song.sharedTrack, let hash = song.fingerprint else { return nil }
         let length = player.length
-        return RoomFrame(song: ref, hash: hash, duration: length, time: min(length, max(0,player.elapsed)), playing: player.playing,
+        let frame = RoomFrame(hitMapId: ref.mapId > 0 ? ref.mapId : nil, song: ref, hash: hash, duration: length, time: min(length, max(0,player.elapsed)), playing: player.playing,
                          rate: player.speed, preserve: player.preserve, upcoming: player.roomPage(wire?.guestPage ?? 0, full: shareList))
+        updateHits(frame)
+        return frame
     }
     func follow(_ frame: RoomFrame?, _ latency: Double, _ allowed: Bool) {
         guard player?.following == true else { return }
+        let enabled = wire?.acceptsQueue == true
+        if canQueue != enabled { canQueue = enabled }
         if permit != allowed { permit = allowed; player?.allowSkip(allowed) }
+        player?.followRate(frame, allowed: wire?.canRequestRate == true && allowed)
         if track != frame?.song { track = frame?.song }
         if page != frame?.upcoming { page = frame?.upcoming }
         if last?.hash != frame?.hash { unavailable = nil }
@@ -236,11 +303,13 @@ final class ListeningRoom: ObservableObject {
         if let frame = last, frame.hash != unavailable, let song = library.match(frame.hash) ?? library.resolve(frame.song) {
             do {
                 try player.sync(song, frame, position: frame.position(after: now-received), held: held)
+                updateHits(frame)
                 if missing { missing = false }
                 if needed != nil { needed = nil }
                 return
             } catch { unavailable = frame.hash }
         }
+        hits.stop()
         player.clearGuest()
         if needed?.hash != last?.hash {
             needed = last.map { frame in

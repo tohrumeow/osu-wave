@@ -23,13 +23,21 @@ async function build(){
   for(const key of ['version','preview','name','main','cloudLibrary'])assert.equal(packed[key],meta[key])
   const dir=join(app,'src')
   const sources=fs.readdirSync(dir,{recursive:true,withFileTypes:true})
+  // Linux joins first-paint assets. Rebuild them from the original files
+  // for verification instead of treating generated files as unchecked extras.
+  const generated=process.platform==='linux'
+    ?require('./linux-assets.cjs').generate(resolve('src'),require('./mark.cjs').render)
+    :new Map()
+  for(const name of generated.keys())assert.ok(fs.existsSync(join(dir,name)),name)
   let count=0
   for(const f of sources){
     if(f.isDirectory())continue
     assert.ok(f.isFile())
     const file=join(f.parentPath,f.name)
     const src=join('src',file.slice(dir.length+1))
-    assert.equal(await digest(file),await digest(src),src)
+    const transformed=generated.get(file.slice(dir.length+1))
+    const expected=transformed===undefined?await digest(src):createHash('sha256').update(transformed).digest('hex')
+    assert.equal(await digest(file),expected,src)
     count++
   }
   for(const name of ['update-signature.cjs','update-key.pem'])
@@ -55,7 +63,10 @@ async function build(){
     assert.equal(await digest(tool),'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03')
     assert.equal(await digest(runtime),'617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46')
     fs.chmodSync(tool,0o755)
-    fs.writeFileSync(join(root,'AppRun'),'#!/bin/sh\nexec "$(dirname "$0")/osu-wave" "$@"\n',{mode:0o755})
+    const profile=packed.productName||packed.name
+    assert.match(profile,/^[a-zA-Z0-9 .!_-]+$/)
+    const launcherScript=fs.readFileSync(join('packaging','linux','AppRun'),'utf8').replace(/\r/g,'').replace('@WAVE_PROFILE@',profile)
+    fs.writeFileSync(join(root,'AppRun'),launcherScript,{mode:0o755})
     const id='io.github.tohrumeow.osuwave'
     const launcher=id+'.desktop'
     fs.writeFileSync(join(root,launcher),[

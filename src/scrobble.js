@@ -33,10 +33,12 @@ function createScrobbler(post,changed,now=()=>Date.now()/1000){
       post('scrobble',data())
     }
   }
-  return {update,tick,draw:()=>{if(state)changed(state)}}
+  function snapshot(){return {state,play,started,elapsed,announced,sent}}
+  function restore(data){({state,play,started,elapsed,announced,sent}=data)}
+  return {update,tick,snapshot,restore,draw:()=>{if(state)changed(state)}}
 }
 if(typeof module!=='undefined')module.exports=createScrobbler
-const scrobbler=typeof document==='undefined'?null:(()=>{
+const scrobbler=typeof document==='undefined'||!document.getElementById('lastDialog')?null:(()=>{
   const send=(action,data)=>player.lastfm(action,data).catch(()=>null)
   const dialog=$('lastDialog'),entry=$('lastButton'),live=$('lastLive'),save=$('lastSave')
   const failures={
@@ -52,6 +54,9 @@ const scrobbler=typeof document==='undefined'?null:(()=>{
     live:'Не удалось обновить текущий трек.'
   }
   let info
+  window.addEventListener('wave-before-detach',event=>{
+    if(info?.pending||info?.busy)event.preventDefault()
+  })
   const service=createScrobbler(send,s=>{
     info=s
     entry.hidden=$('lastPrivacy').hidden=false
@@ -105,6 +110,7 @@ const scrobbler=typeof document==='undefined'?null:(()=>{
   }
   $('lastCancel').onclick=()=>act('cancel')
   $('lastRetry').onclick=()=>act('retry')
+  if(transport?.scrobbles())service.restore(transport.scrobbles())
   act('status')
   return service
 })()

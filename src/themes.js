@@ -30,7 +30,9 @@ const themes=(()=>{
     ['orbit','Орбита','orbit','#9dd6fb','#373157',32,'moon'],
     ['jazz','Джаз-клуб','note','#f0b976','#492319',42,'none'],
     ['storm','Гроза','bolt','#a1ffda','#103338',36,'bolt'],
-    ['cat','Кошачьи сны','cat','#e7bdff','#512949',27,'heart']
+    ['cat','Кошачьи сны','cat','#e7bdff','#512949',27,'heart'],
+    ['blue-hour','Синий час','note','#a8ccff','#142746',41,'moon'],
+    ['green-tea','Зелёный чай','leaf','#c3e9b3','#16372d',36,'none']
   ].map(([id,name,motif,accent,tint,shade,rightMotif=motif])=>({id,name,motif,accent,tint,shade,rightMotif,iconSize:23,iconOpacity:90}))
 
   const custom=JSON.parse(localStorage.designs||'[]')
@@ -222,8 +224,33 @@ const themes=(()=>{
     if(saved.id===active.id)activate(saved)
     choose(saved)
     get('themeStatus').textContent=tr('Сохранено')
-    get('choices').querySelector('.selected').scrollIntoView({block:'nearest'})
+    if(!get('choices').closest('[hidden]'))get('choices').querySelector('.selected')?.scrollIntoView({block:'nearest'})
     return saved
+  }
+  const input=get('themeFileInput')
+  get('importTheme').onclick=()=>input.click()
+  input.onchange=async()=>{
+    const file=input.files[0],before=draft
+    input.value=''
+    if(!file)return
+    get('importTheme').disabled=true
+    try{
+      if(file.size>4194304)throw Error()
+      const theme=await themeFile.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()))
+      if(!get('studio').open||draft!==before)return
+      choose(theme)
+      get('themeName').value=theme.name
+      get('themeStatus').textContent=tr('Предпросмотр')
+    }catch{get('themeStatus').textContent=tr('Ошибка темы')}
+    finally{get('importTheme').disabled=false}
+  }
+  get('exportTheme').onclick=async()=>{
+    get('exportTheme').disabled=true
+    try{
+      const data=await themeFile.encode(draft,get('themeName').value.trim()||tr(draft.name||'Моя тема'))
+      if(await player.exportTheme(data))get('themeStatus').textContent=tr('Сохранено')
+    }catch{get('themeStatus').textContent=tr('Ошибка темы')}
+    finally{get('exportTheme').disabled=false}
   }
   get('saveTheme').onclick=save
   get('removeTheme').onclick=()=>{
@@ -238,7 +265,7 @@ const themes=(()=>{
     const original=byId(draft.id)
     const changed=[...keys,'motifImage','rightMotifImage','photo'].some(k=>String(draft[k])!==String(original[k]))
     const name=get('themeName').value.trim()
-    const theme=changed || (name && name!==original.name)?save():original
+    const theme=!draft.id || changed || (name && name!==original.name)?save():original
     if(!theme)return
     activate(theme)
     get('studio').close()
@@ -254,6 +281,7 @@ const themes=(()=>{
   try{main=normalize(JSON.parse(localStorage.playerLook))}catch{}
   const artUrl=photo=>photo?'url('+JSON.stringify(photo)+')':'none'
   function paintMain(theme){
+    get('quickLook').value=theme.look
     const root=document.documentElement
     if(root.dataset.look!==theme.look){
       root.dataset.look=theme.look
@@ -264,6 +292,13 @@ const themes=(()=>{
     root.style.setProperty('--wallDim',theme.dim/100)
   }
   paintMain(main)
+  get('quickLook').onchange=()=>{
+    const next={...main,look:get('quickLook').value}
+    try{localStorage.playerLook=JSON.stringify(next)}
+    catch{get('quickLook').value=main.look;toast(tr('Недостаточно места'));return}
+    main=next
+    paintMain(main)
+  }
   for(const name of looks){
     const card=document.createElement('button')
     card.dataset.look=name
@@ -282,7 +317,8 @@ const themes=(()=>{
       const img=card.querySelector('img')
       const fallback='../mobile/android/res/drawable-nodpi/jacket0.png'
       img.onerror=()=>{img.onerror=null;img.src=fallback}
-      img.src=track?.cover||fallback
+      const source=track?.cover||fallback
+      if(img.getAttribute('src')!==source)img.src=source
     }
     get('wallDim').disabled=get('clearWall').disabled=!editing.photo
     get('wallDim').value=editing.dim

@@ -25,9 +25,65 @@ final class Room {
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final AudioManager audio;
     private final AudioFocusRequest focus;
-    private AlertDialog dialog;
-    private AlertDialog confirmLeave;
+    private Dialog dialog;
+    private WaveDialog confirmLeave;
     private WebView engine;
+    private TextView friendButton;
+    private WaveDialog friendPanel;
+    private WebView friends;
+    private static final String FRIEND_ORIGIN="https://rooms.osuwave.app";
+    private void closeFriends(){
+        if(friendPanel!=null)friendPanel.dismiss();
+    }
+    void friendCallback(Uri uri){
+        if(friends!=null)friends.evaluateJavascript("callback("+JSONObject.quote(uri.toString())+")",null);
+    }
+    private void openFriends(){
+        if(account==null||friendPanel!=null)return;
+        String invitation=engine==null?"":copy.getText().toString();
+        final String html;
+        try(InputStream in=app.getAssets().open("RoomFriends.html");ByteArrayOutputStream data=new ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];
+            for(int n;(n=in.read(buf))!=-1;)data.write(buf,0,n);
+            html=data.toString("UTF-8");
+        }catch(IOException error){home.toast(t(R.string.offline));return;}
+        final WebView view;
+        try{view=new WebView(home);}catch(RuntimeException|LinkageError error){home.toast(t(R.string.update_web));return;}
+        friends=view;
+        view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setAllowFileAccess(false);
+        view.getSettings().setAllowContentAccess(false);
+        view.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
+                if(friends!=w||!request.isForMainFrame())return true;
+                Uri u=request.getUrl();
+                if(u.toString().startsWith("https://osu.ppy.sh/oauth/authorize?")&&
+                   (FRIEND_ORIGIN+"/api/friends/callback").equals(u.getQueryParameter("redirect_uri"))){
+                    try{home.startActivity(new Intent(Intent.ACTION_VIEW,u));}
+                    catch(ActivityNotFoundException e){closeFriends();home.toast(t(R.string.browser_missing));}
+                }else if(engine==null&&u.toString().matches("wavejoin://room/ow2-[a-f0-9]{32}")){
+                    String value=u.getLastPathSegment();
+                    closeFriends();code.setText(value);connect(false);
+                }
+                return true;
+            }
+            @Override public void onPageFinished(WebView w,String url){
+                if(friends==w&&account!=null)w.evaluateJavascript("init("+account.optInt("id")+","+JSONObject.quote(invitation)+",'"+FRIEND_ORIGIN+"',"+Locale.getDefault().getLanguage().equals("ru")+")",null);
+            }
+        });
+        friendPanel=new WaveDialog.Builder(home).setTitle(friendButton.getText()).setView(view)
+            .setNegativeButton(android.R.string.cancel,null).create();
+        friendPanel.setOnDismissListener(d->{
+            if(view==friends){friends=null;friendPanel=null;}
+            view.stopLoading();view.destroy();
+        });
+        friendPanel.show();
+        view.loadDataWithBaseURL(FRIEND_ORIGIN+"/",html,"text/html","UTF-8",null);
+    }
+    private RoomHits hits;
+    private Switch hitToggle;
+    private boolean hitsEnabled;
+    static String mobileText(String en,String ru){return Locale.getDefault().getLanguage().equals("ru")?ru:en;}
     private boolean loaded,reading;
     private int syncErrors;
     private String previousState="";
@@ -55,7 +111,8 @@ final class Room {
     private TextView status,song,copy,join,create,enter,accept,reject,leave,hold,hide,map;
     private LinearLayout list,members,playingCard;
     private void roomButton(LinearLayout bar,TextView button,boolean primary){
-        button.setSingleLine(true);WaveUI.select(button,primary,10);
+        button.setSingleLine(true);
+        WaveUI.select(button,primary,WaveUI.RADIUS);
         button.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         button.setPadding(dp(home,5),0,dp(home,5),0);
         LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(home,44),1);
@@ -88,7 +145,16 @@ final class Room {
     }
     private EditText code;
     private boolean host,paused,ready,startingGuest;
-    private Switch permit,autoDownload,shareList;
+    private Switch permit,queueSwitch,autoDownload,shareList;
+    private boolean allowQueue,guestQueue;
+    private static String labelFor(String en,String ru){return TrackOptions.lang(en,ru);}
+    private void requestQueue(int set,int map){
+        if(!guestQueue||engine==null||set<=0){home.toast(t(R.string.room_no_song));return;}
+        WebView view=engine;
+        view.evaluateJavascript("mobileRoom.enqueue("+set+","+map+")",ok->{
+            if(view==engine&&home!=null&&!"true".equals(ok))home.toast(t(R.string.skip_locked));
+        });
+    }
     private String missingAudio="";
     private Maps.Track streamed;
     private int streamTime,streamLength;
@@ -122,8 +188,21 @@ final class Room {
     private final RoomFetch fetch=new RoomFetch();
     private String expected="",rejected="",saveOnce="";
     private Maps.Index lastIndex;
-    void pick(Maps.Track row){
-        pick(MapArt.set(row),MapArt.map(row));
+    void pick(Maps.Track row){pick(MapArt.set(row),MapArt.map(row));}
+    void enqueue(Maps.Track row){
+        if(!host){
+            if(!guestQueue){home.toast(t(R.string.skip_locked));return;}
+            requestQueue(MapArt.set(row),MapArt.map(row));
+            return;
+        }
+        queueFeedback(app.player==null?"denied":app.player.queueGuest(app.playable(row)));
+    }
+    private void queueFeedback(String reply){
+        if(reply.equals("added"))home.toast(labelFor("Added to room queue","В очереди комнаты"));
+        else if(reply.equals("duplicate"))home.toast(labelFor("Already queued","Уже в очереди"));
+        else if(reply.equals("missing"))home.toast(t(R.string.room_no_song));
+        else if(reply.equals("busy"))home.toast(labelFor("Room queue full","Очередь заполнена"));
+        else home.toast(t(R.string.skip_locked));
     }
     private void pick(int setId,int mapId){
         if(!allowed||engine==null){home.toast(t(R.string.skip_locked));return;}
@@ -180,6 +259,7 @@ final class Room {
         else background();
     }
     void detach(){
+        closeFriends();
         dismissLeave();
         if(dialog!=null)dialog.dismiss();
         dialog=null;
@@ -199,10 +279,12 @@ final class Room {
     private int set;
     private long started;
     Room(Home h,Library a){
+        hits=new RoomHits(a);
         home=h; app=a; account=a.login.profile();
         audio=a.getSystemService(AudioManager.class);
-        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setOnAudioFocusChangeListener(change->{ if(change<0)background(); }).build();
+        focus=MusicFocus.request(quiet->{
+            if(app.player!=null&&app.player.guest==this)app.player.tone.duck(quiet);
+        },this::background);
     }
     private TextView label(LinearLayout body,int size){
         TextView t=text(home,"",size,0xffeeeeee);
@@ -212,7 +294,8 @@ final class Room {
     }
     private TextView action(LinearLayout body,String title,Runnable run){
         TextView b=home.button(title,run);
-        body.addView(b,-1,-2);
+        LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);
+        slot.topMargin=dp(home,9);body.addView(b,slot);
         return b;
     }
     private void visible(View v,boolean yes){v.setVisibility(yes?View.VISIBLE:View.GONE);}
@@ -224,7 +307,7 @@ final class Room {
     private void askLeave(){
         if(engine==null||confirmLeave!=null)return;
         WebView session=engine;
-        confirmLeave=new AlertDialog.Builder(home)
+        confirmLeave=new WaveDialog.Builder(home)
             .setTitle(t(R.string.room))
             .setNegativeButton(t(R.string.cancel),null)
             .setPositiveButton(t(R.string.room_exit_short),(d,i)->{
@@ -237,15 +320,21 @@ final class Room {
         if(dialog!=null){dialog.show();return;}
         LinearLayout body=line(home,true);
         int pad=dp(home,16);
-        body.setPadding(pad,pad,pad,0);
+        body.setPadding(pad,0,pad,0);
         ScrollView scroll=new ScrollView(home);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setVerticalFadingEdgeEnabled(true);scroll.setFadingEdgeLength(dp(home,12));
         scroll.addView(body);
-        TextView title=label(body,21);
-        title.setText(t(R.string.room));
-        title.setTypeface(face(home,true));
+        LinearLayout header=line(home,false);
+        header.addView(WaveUI.icon(home,R.drawable.glyph_back,22,WHITE,t(R.string.back),()->dialog.dismiss()),dp(home,44),dp(home,48));
+        TextView title=text(home,t(R.string.room),21,WHITE);title.setTypeface(face(home,true));header.addView(title,stretch());body.addView(header,-1,-2);
         status=label(body,15);
+        hitToggle=Solid.toggle(home,"");hitToggle.setMinHeight(dp(home,48));
+        hitToggle.setText(mobileText("Hitsounds","Хитсаунды"));
+        hitToggle.setTextColor(0xffeeeeee);
+        hitToggle.setChecked(hitsEnabled);
+        hitToggle.setOnCheckedChangeListener((v,on)->{hitsEnabled=on;if(!on)hits.stop();});
+        body.addView(hitToggle,-1,-2);
         status.setTextColor(0xffcbc7ce);
         status.setPadding(0,pad/2,0,pad);
         members=line(home,false);members.setGravity(Gravity.TOP);members.setPadding(0,dp(home,4),0,dp(home,6));members.setBaselineAligned(false);people=picture=lastList="";body.addView(members,-1,-2);
@@ -273,7 +362,7 @@ final class Room {
             else home.toast(t(R.string.skip_locked));
         });
         WaveUI.select(roomMods,false,10);
-        permit=new Switch(home);
+        permit=Solid.toggle(home,"");
         permit.setText(t(R.string.share_controls));
         permit.setTextColor(0xfff7f6f7);
         permit.setMinHeight(dp(home,48));
@@ -283,7 +372,15 @@ final class Room {
             send("mobileRoom.permit("+on+")");
         });
         body.addView(permit,-1,-2);
-        shareList=new Switch(home);
+        queueSwitch=Solid.toggle(home,"");
+        queueSwitch.setText(labelFor("Allow guests to add tracks to the queue","Разрешить гостям добавлять в очередь"));
+        queueSwitch.setTextColor(WHITE);queueSwitch.setMinHeight(dp(home,48));
+        queueSwitch.setChecked(allowQueue);
+        queueSwitch.setOnCheckedChangeListener((b,on)->{
+            allowQueue=on;send("mobileRoom.permitQueue("+on+")");
+        });
+        body.addView(queueSwitch,-1,-2);
+        shareList=Solid.toggle(home,"");
         shareList.setText(t(R.string.room_full_list));
         shareList.setTextColor(WHITE);shareList.setMinHeight(dp(home,46));
         shareList.setChecked(fullList);
@@ -291,7 +388,7 @@ final class Room {
         body.addView(shareList,-1,-2);
         controlsHint=label(body,13);controlsHint.setText(t(R.string.room_hint));
         controlsHint.setTextColor(MUTED);controlsHint.setPadding(0,pad/2,0,0);
-        autoDownload=new Switch(home);
+        autoDownload=Solid.toggle(home,"");
         autoDownload.setText(t(R.string.room_auto));autoDownload.setTextSize(13);
         autoDownload.setTextColor(WHITE);autoDownload.setMinHeight(dp(home,46));
         autoDownload.setChecked(app.getSharedPreferences("wave",0).getBoolean("roomAuto",true));
@@ -300,12 +397,6 @@ final class Room {
             saveOnce="";fetch.reset();poll();
         });
         body.addView(autoDownload,-1,-2);
-        for(Switch s:new Switch[]{permit,shareList,autoDownload}){
-            s.setSwitchPadding(dp(home,8));
-            s.setThumbTintList(new android.content.res.ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{PINK,MUTED}));
-            s.setTrackTintList(android.content.res.ColorStateList.valueOf(0x40ff80ab));
-        }
         enter=action(body,t(R.string.sign_in),()->{
             if(account==null)app.login.start();
             else{account=null;app.login.logout();entry(t(R.string.signed_out));}
@@ -313,10 +404,17 @@ final class Room {
         code=new EditText(home);
         code.setHint(t(R.string.code));
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        code.setSingleLine();
+        code.setSingleLine();code.setTag("roomCode");
+        code.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        code.setOnEditorActionListener((v,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_GO)return false;
+            connect(false);return true;
+        });
         body.addView(code,-1,-2);
         join=action(body,t(R.string.join),()->connect(false));
         create=action(body,t(R.string.create),()->connect(true));
+        join.setTag("roomJoin");create.setTag("roomCreate");
+        friendButton=action(body,mobileText("Receive invitations","Принимать приглашения"),this::openFriends);
         copy=action(body,"",()->home.getSystemService(ClipboardManager.class)
             .setPrimaryClip(ClipData.newPlainText("osu!wave",copy.getText())));
         WaveUI.select(copy,false,10);
@@ -346,10 +444,11 @@ final class Room {
         leave.setContentDescription(t(R.string.leave));
         roomButton(footer,hold,false);roomButton(footer,hide,true);roomButton(footer,leave,false);
         LinearLayout content=line(home,true);
-        content.setBackground(WaveUI.panel(home,22));content.setClipToOutline(true);
+        content.setBackground(home.design.surface());
         content.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
         content.addView(footer,-1,-2);
-        dialog=new AlertDialog.Builder(home).setView(content).create();
+        dialog=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
+        WaveUI.edge(dialog.getWindow());WaveUI.insets(home,content,0,0,0);dialog.setContentView(content);
         dialog.setOnKeyListener((d,key,event)->{
             if(key!=KeyEvent.KEYCODE_BACK||engine==null)return false;
             if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled()&&d==dialog)dialog.dismiss();
@@ -360,21 +459,23 @@ final class Room {
             // Keep the bound views for reopening. Reattaching can replay a stale frame.
             if(d==dialog&&!connected())dialog=null;
         });
-        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
-        dialog.getWindow().setDimAmount(.65f);
         dialog.setCanceledOnTouchOutside(false);
         entry("");
         dialog.show();
-        int width=home.getResources().getDisplayMetrics().widthPixels;
-        dialog.getWindow().setLayout(Math.min(width-dp(home,32),dp(home,560)),-2);
     }
     private void entry(String note){
+        visible(hitToggle,false);
+        if(!note.isEmpty())status.announceForAccessibility(note);
+        if(note.equals(t(R.string.relay_code))){code.requestFocus();code.setError(note);}
+        visible(friendButton,account!=null);
+        friendButton.setText(mobileText("Receive invitations","Принимать приглашения"));
         participants(null);hostPage=guestPage=0;
         status.setText((note.isEmpty()?"":note+"\n")+(account==null?
             t(R.string.account_help):
             t(R.string.relay_help).replaceFirst("^\\s*·\\s*","")));
         visible(enter,true);
         visible(permit,false);
+        visible(queueSwitch,false);
         visible(shareList,false);
         enter.setText(account==null?t(R.string.sign_in):t(R.string.sign_out));
         for(View v:new View[]{code,join,create})visible(v,account!=null);
@@ -407,7 +508,7 @@ final class Room {
         try{
             int id=p.track.ids.keySet().iterator().next();
             JSONObject ref=new JSONObject().put("setId",id).put("mapId",MapArt.map(p.track)).put("title",p.track.title).put("artist",p.track.artist);
-            return new JSONObject().put("song",ref).put("hash",p.track.file).put("duration",p.duration()/1000.0)
+            return new JSONObject().put("song",ref).put("hitMapId",ref.optInt("mapId")).put("hash",p.track.file).put("duration",p.duration()/1000.0)
                 .put("time",Math.min(p.position(),p.duration())/1000.0).put("rate",p.speed).put("tone",0)
                 .put("preserve",p.preserve).put("playing",p.playing).put("upcoming",p.upcoming(guestPage,fullList));
         }catch(JSONException e){return null;}
@@ -416,20 +517,28 @@ final class Room {
         if(account==null||engine!=null)return;
         host=owner;
         missingAudio="";
-        if(host&&local()==null){entry(t(R.string.play_first));return;}
+        // A host can start with an empty room. The wire supports song:null.
+        if(!host&&code.getText().toString().trim().isEmpty()){
+            code.requestFocus();
+            code.setError(mobileText("Enter the invitation code","Введи код приглашения"));
+            android.view.inputmethod.InputMethodManager keyboard=home.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if(keyboard!=null)keyboard.showSoftInput(code,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            return;
+        }
+        code.setError(null);
         final String input=owner?"null":JSONObject.quote(code.getText().toString().trim());
         android.view.inputmethod.InputMethodManager ime=home.getSystemService(android.view.inputmethod.InputMethodManager.class);
         if(ime!=null)ime.hideSoftInputFromWindow(code.getWindowToken(),0);
         code.clearFocus();
-        code.setText("");
         final WebView v;
         try { v=web(); }
         catch(RuntimeException | LinkageError unavailable){entry(t(R.string.update_web));return;}
         register(v);
         started=SystemClock.elapsedRealtime();
         for(View b:new View[]{enter,code,join,create})visible(b,false);
-        visible(leave,true);
+        visible(leave,true);visible(friendButton,false);
         status.setText(t(R.string.connecting));
+        status.requestRectangleOnScreen(new android.graphics.Rect(0,0,status.getWidth(),status.getHeight()),true);
         v.setWebViewClient(new WebViewClient(){
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
                 if(view==engine){
@@ -498,7 +607,7 @@ final class Room {
         String label;
         switch(state){
             case "connecting":label=t(R.string.connecting);break;
-            case "waiting":label=t(R.string.copy_invite);break;
+            case "waiting":label=t(R.string.copy_invite)+(host&&local()==null?"\n"+t(R.string.play_first):"");break;
             case "pending":case "request":label=t(R.string.verify)+value.optString("digits");break;
             case "reconnecting":label=t(R.string.reconnecting);break;
             case "live":label=t(R.string.together);break;
@@ -511,7 +620,11 @@ final class Room {
         if(request&&!dialog.isShowing()&&app.visible)dialog.show();
         for(View b:new View[]{enter,code,join,create})visible(b,false);
         visible(leave,true);
+        if((live||waiting)&&code.length()>0)code.setText("");
         visible(copy,waiting);
+        visible(friendButton,waiting&&host);
+        if(waiting&&host)friendButton.setText(mobileText("Invite friends","Пригласить друзей"));
+        else closeFriends();
         String invitation=value.optString("invite");
         if(!invitation.contentEquals(copy.getText()))copy.setText(invitation);
         visible(accept,request);visible(reject,request);
@@ -519,7 +632,24 @@ final class Room {
         visible(playingCard,live);
         if(host)guestPage=value.optInt("requestedPage",0);
         visible(permit,live&&host);
+        visible(queueSwitch,live&&host);
         visible(shareList,live&&host);
+        guestQueue=live&&!host&&value.optBoolean("guestQueue");
+        JSONObject queued=value.optJSONObject("queueRequest");
+        value.remove("queueRequest");
+        if(live&&host&&queued!=null){
+            String answer="denied";
+            if(allowQueue&&app.player!=null){
+                Maps.Track candidate=app.index.roomSong("",queued.optInt("setId"),queued.optInt("mapId"));
+                answer=app.player.queueGuest(candidate);
+            }
+            send("mobileRoom.confirm("+queued.optInt("id")+",'"+answer+"')");
+        }
+        String reply=value.optString("queueReply","");
+        value.remove("queueReply");
+        if(live&&!host&&!reply.isEmpty()&&!reply.equals("null")){
+            queueFeedback(reply);
+        }
         allowed=live&&!host&&value.optBoolean("allowed");
         modAllowed=value.optBoolean("canRate");
         visible(roomMods,live);
@@ -642,6 +772,17 @@ final class Room {
                 }
             }
         }
+        visible(hitToggle,live);
+        Maps.Track soundTrack=host?(app.player==null?null:app.player.track):currentTrack();
+        if(live&&hitsEnabled&&frame!=null&&!missing&&soundTrack!=null&&soundTrack.file!=null&&streamed==null){
+            int chart=frame.optInt("hitMapId",frame.getJSONObject("song").optInt("mapId"));
+            hits.follow(soundTrack.file,chart,frame.optDouble("rate",1));
+            hits.resume();
+        }else hits.stop();
+        String hitLabel=hitsEnabled&&(hits.missing||missing||streamed!=null)
+            ?mobileText("Hitsounds · import the original map","Хитсаунды · импортируйте исходную карту")
+            :mobileText("Hitsounds","Хитсаунды");
+        if(!hitLabel.contentEquals(hitToggle.getText()))hitToggle.setText(hitLabel);
         if(!host&&live&&paused)label=t(R.string.paused);
         boolean loading=missing&&(fetch.loading||app.busy);
         if(missing)label=loading?(app.busy?t(R.string.loading):"↓ "+t(fetch.fromPC?R.string.from_pc:R.string.mirror_download)+"…"):t(R.string.room_import);
@@ -689,10 +830,27 @@ final class Room {
         hostPage=page;
         if(app.player!=null)try{queue(app.player.upcoming(page,fullList));}catch(JSONException ignored){}
     }
+    private LinearLayout queuePage;
+    private JSONObject latestQueue;
+    void showQueue(){
+        Dialog d=new Dialog(home,android.R.style.Theme_Material_NoActionBar);
+        ScrollView scroll=new ScrollView(home);scroll.setBackground(home.design.surface());
+        WaveUI.insets(home,scroll,0,18,8);
+        LinearLayout root=line(home,true);scroll.addView(root);
+        root.addView(WaveUI.header(home,d,t(R.string.wave_queue)),-1,-2);
+        LinearLayout rows=line(home,true);queuePage=rows;root.addView(rows,-1,-2);
+        try{renderQueue(rows,latestQueue);}catch(JSONException invalid){home.toast(t(R.string.queue_empty));}
+        d.setContentView(scroll);d.setOnDismissListener(v->{if(queuePage==rows)queuePage=null;});d.show();
+    }
     private void queue(JSONObject q)throws JSONException{
-        String key=allowed+":"+String.valueOf(q);
+        String key=allowed+":"+guestQueue+":"+String.valueOf(q);
         if(key.equals(lastList))return;
-        lastList=key;list.removeAllViews();visible(list,true);
+        lastList=key;latestQueue=q;
+        if(queuePage!=null)renderQueue(queuePage,q);
+        if(list!=null)renderQueue(list,q);
+    }
+    private void renderQueue(LinearLayout list,JSONObject q)throws JSONException{
+        list.removeAllViews();visible(list,true);
         int gap=dp(home,home.getResources().getConfiguration().screenHeightDp<850?6:10);
         list.setPadding(0,gap,0,0);
         if(q==null){
@@ -725,6 +883,13 @@ final class Room {
             String artist=row.optString("artist");
             LinearLayout text=labels(home,row.optString("title"),artist);
             item.addView(text,stretch());
+            if(guestQueue){
+                TextView add=text(home,"＋",22,PINK);
+                add.setContentDescription(labelFor("Add to room queue","В очередь комнаты"));
+                add.setGravity(Gravity.CENTER);
+                add.setOnClickListener(v->requestQueue(id,row.optInt("mapId")));
+                item.addView(add,dp(home,44),dp(home,44));
+            }
             if(allowed){
                 item.addView(text(home,"▶",17,PINK));
                 item.setOnClickListener(v->pick(id,row.optInt("mapId")));
@@ -741,6 +906,8 @@ final class Room {
     boolean playing(){return streamed!=null?streamLive&&streamPlaying&&!paused:ready&&deck.isPlaying();}
     private long lastSeek=-1,seekPoint,seekBias;
     private long previousTarget=-1,previousTick;
+    private int consistentOffset;
+    private boolean correctedLanding;
     private double seekRate;
     private void follow(JSONObject data,Maps.Track track)throws JSONException,IOException{
         String hash=track.file;
@@ -749,7 +916,7 @@ final class Room {
             current=hash;
             deck=new MediaPlayer();
             deck.setWakeMode(app,PowerManager.PARTIAL_WAKE_LOCK);
-            deck.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
+            deck.setAudioAttributes(MusicFocus.MUSIC);
             deck.setOnPreparedListener(p->{
                 if(deck!=p)return;
                 if(app.player!=null&&app.player.guest==this)app.player.tone.attach(p,app.player.gain);
@@ -790,14 +957,24 @@ final class Room {
                 // A delayed network sample can disagree with the actual seek landing.
                 // Only compensate when both clocks agree on the direction.
                 long landing=Math.round(actual-projected);
-                if(age<1300&&drift>150&&drift<1400&&Math.abs(landing)>100
+                if(age<1300&&drift>90&&drift<1400&&Math.abs(landing)>90
                         &&Long.signum(landing)==Long.signum(actual-target))
-                    seekBias=Math.max(-1200,Math.min(1200,seekBias+landing));
+                    seekBias=Math.max(-1200,Math.min(1200,seekBias+Math.round(landing*.5)));
                 lastSeek=-1;
             }
         }
+        // A freshly prepared decoder may stay a fraction of a second behind.
+        // Confirm two consecutive offsets in one direction, then align once.
+        // Keep the normal tolerance on later network jitter.
+        if(!play||late||drift<90)consistentOffset=0;
+        else if(!correctedLanding) {
+            int direction=Long.signum(actual-target);
+            consistentOffset=Integer.signum(consistentOffset)==direction?consistentOffset+direction:direction;
+        }
+        boolean landing=play&&!correctedLanding&&Math.abs(consistentOffset)>=2;
         boolean settling=play&&deck.isPlaying()&&drift<1200&&clock-lastCorrection<1500;
-        if(!paused&&!late&&!settling&&drift>(play?180:60)&&lastSeek<0){
+        if(!paused&&!late&&!settling&&(landing||drift>(play?180:60))&&lastSeek<0){
+            if(landing)correctedLanding=true;
             lastCorrection=clock;
             deck.seekTo(Math.max(0,target-(play?seekBias:0)),MediaPlayer.SEEK_CLOSEST);
             if(play){lastSeek=clock;seekPoint=target;seekRate=rate;}
@@ -816,25 +993,31 @@ final class Room {
         if(!missingAudio.isEmpty())poll();
         if(ready&&deck.isPlaying())deck.pause();
         if(deck!=null)audio.abandonAudioFocusRequest(focus);
+        if(app.player!=null&&app.player.guest==this)app.player.tone.duck(false);
         if(!host&&app.player!=null)app.player.guestState(this);
     }
     private void release(){
         if(deck!=null&&app.player!=null&&app.player.guest==this)app.player.tone.release();
         if(deck!=null){deck.release();audio.abandonAudioFocusRequest(focus);}
         deck=null;ready=false;current="";lastSeek=-1;seekBias=0;previousTarget=-1;
+        lastCorrection=0;consistentOffset=0;correctedLanding=false;
     }
     void end(){
         stop();
         if(dialog!=null)entry("");
     }
     private void stop(){
+        closeFriends();
+        hits.stop();
         dismissLeave();
         lastFrame=null;fetch.reset();expected=rejected=saveOnce="";
         fullList=allowGuest=allowed=modAllowed=false;allTracks=true;singleTrack=null;ratePending=0;
         if(shareList!=null)shareList.setChecked(false);
+        allowQueue=guestQueue=false;
+        if(queueSwitch!=null)queueSwitch.setChecked(false);
         if(permit!=null)permit.setChecked(false);
         timer.removeCallbacksAndMessages(null);
-        sampling=false;streamLevels=null;streamed=null;startingGuest=loaded=reading=false;
+        latestQueue=null;sampling=false;streamLevels=null;streamed=null;startingGuest=loaded=reading=false;
         release();
         lastList="";
         if(engine!=null){

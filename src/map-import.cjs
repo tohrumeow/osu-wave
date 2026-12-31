@@ -2,7 +2,7 @@
 const fs=require('node:fs/promises')
 const path=require('node:path')
 const {createHash}=require('node:crypto')
-const {readEntry}=require('./packs.cjs')
+const {readEntry,writeEntry}=require('./packs.cjs')
 const MB=1024*1024
 const limit=256*MB
 const audio=/\.(mp3|ogg|wav|flac|m4a|opus|aac)$/i
@@ -56,7 +56,7 @@ async function importSet(file,root,hasSet,expected){
     stage=await fs.mkdtemp(path.join(path.dirname(root),'.wave-import-'))
     for(const [e,name] of assets){
       if((bytes+=e.uncompressedSize)>limit)throw Error('size')
-      await fs.writeFile(path.join(stage,name),await readEntry(zip,e,image.test(name)?24*MB:128*MB),{flag:'wx'})
+      await writeEntry(zip,e,image.test(name)?24*MB:128*MB,path.join(stage,name))
     }
     for(const [i,map] of maps.entries())await fs.writeFile(path.join(stage,i+'.osu'),map,{flag:'wx'})
     await fs.rename(stage,target)

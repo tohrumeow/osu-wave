@@ -23,12 +23,22 @@ final class SongStream implements Closeable {
     SongStream(File root,String hash,int set,int map,int size,Limit limit){
         this.root=root;this.hash=hash;this.set=set;this.map=map;this.size=size;this.limit=limit;
     }
+    static boolean cacheKey(String name){
+        if(name.length()!=64)return false;
+        for(int i=0;i<64;i++){
+            char ch=name.charAt(i);
+            if((ch<'0'||ch>'9')&&(ch<'a'||ch>'f'))return false;
+        }
+        return true;
+    }
     static synchronized long trim(File root,long limit){
-        File[] files=root.listFiles(f->f.getName().matches("[0-9a-f]{64}")&&f.isFile());
+        File[] files=root.listFiles(f->cacheKey(f.getName())&&f.isFile());
         if(files==null)return 0;
         long used=0;
+        for(File f:files)used+=f.length();
+        if(used<=limit)return used;
         Map<File,Long> times=new HashMap<>();
-        for(File f:files){used+=f.length();times.put(f,f.lastModified());}
+        for(File f:files)times.put(f,f.lastModified());
         Arrays.sort(files,Comparator.comparingLong(times::get));
         for(File f:files){
             if(used<=limit)break;
@@ -44,8 +54,18 @@ final class SongStream implements Closeable {
         dir.delete();
     }
     static synchronized void cleanup(File root){
-        File[] stale=root.listFiles(f->f.isDirectory()&&f.getName().startsWith("loading-"));
-        if(stale!=null)for(File f:stale)if(!busy.contains(f))discard(f);
+        entries(root);
+    }
+    // A cached library can contain thousands of files. Check names before
+    // touching metadata and reuse this listing to refresh the Home badges.
+    static synchronized String[] entries(File root){
+        String[] names=root.list();
+        if(names!=null)for(String name:names){
+            if(!name.startsWith("loading-"))continue;
+            File f=new File(root,name);
+            if(!busy.contains(f)&&f.isDirectory())discard(f);
+        }
+        return names;
     }
     private synchronized void open(File file)throws IOException{
         if(closed)throw new IOException();
@@ -113,7 +133,7 @@ final class SongStream implements Closeable {
     void run(Events events,Fetch fixture,int allowed){
         File dir=null;
         try{
-            if(!hash.matches("[a-f0-9]{64}")||size<1||size>128*MB||set<1||map<0)throw new IOException();
+            if(!cacheKey(hash)||size<1||size>128*MB||set<1||map<0)throw new IOException();
             synchronized(SongStream.class){
                 if(!root.isDirectory()&&!root.mkdirs())throw new IOException();
                 cleanup(root);

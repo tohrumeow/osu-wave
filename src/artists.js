@@ -102,7 +102,26 @@ const artists=(()=>{
     }
   ]
   const norm=s=>String(s||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
-  const credits=s=>String(s||'').split(/\s+(?:feat(?:uring)?|ft)\.?\s+/i).map(s=>s.trim())
+  const guest=/\s+(?:feat(?:uring)?|ft)\.?\s+/i
+  const credits=s=>String(s||'').split(guest).map(s=>s.trim())
+  // Match a named music credit, never tags, the difficulty or the mapper.
+  const role=/(?:remix|bootleg|rework|flip)\s*[)\]]/i
+  const remix=/\(\s*([^()[\]]{1,100}?)\s+(?:remix|bootleg|rework|flip)\s*\)|\[\s*([^()[\]]{1,100}?)\s+(?:remix|bootleg|rework|flip)\s*\]/gi
+  function visitCredits(t,visit){
+    for(const field of ['artist','artistUnicode']){
+      const name=t[field]
+      if(!name||field==='artistUnicode'&&name===t.artist)continue
+      if(guest.test(name)){
+        for(const credit of credits(name))if(visit(credit))return true
+      }else if(visit(name))return true
+    }
+    for(const field of ['title','titleUnicode']){
+      const title=t[field]
+      if(!title||field==='titleUnicode'&&title===t.title||!role.test(title))continue
+      for(const [,round,square] of title.matchAll(remix))if(visit((round||square).trim()))return true
+    }
+    return false
+  }
   const names=new Map()
   for(const record of releases)for(const alias of [record.artist,...(record.aliases||[])])names.set(norm(alias),record.artist)
   const directory=new Map()
@@ -128,28 +147,29 @@ const artists=(()=>{
     for(const t of tracks){
       if(t.source==='превью'||hidden(t))continue
       const creditsHere=new Set()
-      for(const credit of [t.artist,t.artistUnicode]){
-        if(!credit)continue
-        for(const name of credits(credit)){
-          const entry=entries.get(canonical(name))
-          if(!entry||creditsHere.has(entry))continue
-          creditsHere.add(entry)
-          entry.count++
-          entry.cover||=t.cover
-        }
-      }
+      visitCredits(t,name=>{
+        const entry=entries.get(canonical(name))
+        if(!entry||creditsHere.has(entry))return
+        creditsHere.add(entry)
+        entry.count++
+        entry.cover||=t.cover
+      })
     }
     return [...entries.values()].sort((a,b)=>a.artist.localeCompare(b.artist,'en',{sensitivity:'base',numeric:true}))
   }
   const canonical=s=>names.get(norm(s))||s
+  function creditKey(name){
+    const key=norm(name)
+    return names.has(key)?norm(names.get(key)):key
+  }
   const lead=s=>canonical(credits(s)[0])
   function identify(t){
     const artist=lead(t.artist||t.artistUnicode)
     const keys=new Set([artist,lead(t.artistUnicode)].filter(Boolean).map(norm))
-    return {artist,keys,albums:releases.filter(r=>keys.has(norm(r.artist)))}
+    return {artist,keys,accept:name=>keys.has(creditKey(name)),albums:releases.filter(r=>keys.has(norm(r.artist)))}
   }
   function matches(info,t){
-    return [t.artist,t.artistUnicode].some(s=>s&&credits(s).some(name=>info.keys.has(norm(canonical(name)))))
+    return visitCredits(t,info.accept)
   }
   function search(query,tracks){
     const q=norm(query)
@@ -157,18 +177,35 @@ const artists=(()=>{
     if(names.has(q))return {artist:names.get(q)}
     const artist=tracks.find(t=>norm(t.artist)===q||norm(t.artistUnicode)===q)
     if(artist)return artist
-    for(const t of tracks)for(const credit of [t.artist,t.artistUnicode]){
-      if(!credit)continue
-      const name=credits(credit).find(s=>norm(s)===q)
-      if(name)return {artist:name}
+    for(const t of tracks){
+      let found
+      visitCredits(t,name=>{
+        if(norm(name)!==q)return false
+        found=name
+        return true
+      })
+      if(found)return {artist:found}
     }
   }
-  function page(info,all,catalogue,plays,music,hidden,currentPreview,ranking=[]){
+  function songKey(t){
+    // Some official entries put the full track credit before the title.
+    // Split only an explicit matching prefix, preserving edits and guests.
+    if(t.featureId){
+      const split=t.title.indexOf(' - ')
+      if(split>0){
+        const by=t.title.slice(0,split)
+        if(creditKey(lead(by))===creditKey(t.artist))return JSON.stringify([creditKey(by),norm(t.title.slice(split+3))])
+      }
+    }
+    return JSON.stringify([creditKey(t.artist),norm(t.title)])
+  }
+  function page(info,all,catalogue,plays,music,hidden,currentPreview,ranking=[],maps=[],selection){
     const local=[],bySet=new Map(),used=new Set(),online=[]
     const installed=new Set()
-    const songKey=t=>JSON.stringify([norm(canonical(t.artist)),norm(t.title)])
-    for(const t of all){
-      if(t.source==='превью'||!matches(info,t))continue
+    // Reuse only the matching rows while this artist page is open.
+    const candidates=selection?.rows??all.filter(t=>t.source!=='превью'&&matches(info,t))
+    if(selection)selection.rows=candidates
+    for(const t of candidates){
       for(const row of music.copies(t)){
         installed.add(songKey(row))
         if(!row.setId)continue
@@ -214,7 +251,18 @@ const artists=(()=>{
     if(currentPreview&&!bySet.has(currentPreview.setId)&&!used.has(currentPreview.setId))online.push(preview(currentPreview))
     // Omit redundant teasers in All songs only. Never merge local recordings
     // by name or substitute a different map for a specific OWC slot or album.
-    const extra=online.filter(t=>!installed.has(songKey(t)))
+    const extra=[]
+    function append(t){
+      const key=songKey(t)
+      if(installed.has(key))return
+      installed.add(key)
+      extra.push(t)
+    }
+    for(const t of online)append(t)
+    for(const row of maps){
+      if(bySet.has(row.setId)||used.has(row.setId)||!matches(info,row))continue
+      append(preview(row))
+    }
     const popular=ranking.map(row=>{
       const t=find(row.title,[row.setId])||preview(row)
       return {...t,mapPlays:row.plays}
@@ -246,6 +294,12 @@ const artists=(()=>{
     for(const artist of featured)add({artist},false)
     return rows
   }
-  return {identify,search,page,canonical:lead,matches,featured,shelf,sleeves,install,browse,norm,featuredId:name=>directory.get(lead(name))}
+  function albumIndex(){
+    const index=new Map()
+    for(const album of releases)for(const [,,...ids] of album.tracks)
+      for(const id of ids)index.set(id,index.has(id)?null:album)
+    return index
+  }
+  return {albumIndex,identify,search,page,canonical:lead,matches,visitCredits,creditKey,songKey,featured,shelf,sleeves,install,browse,norm,featuredId:name=>directory.get(lead(name))}
 })()
 if(typeof module!=='undefined')module.exports=artists

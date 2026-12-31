@@ -30,9 +30,20 @@ test -s "$app/Translations.json"
 for resource in pc_stage.png pc_paper.png pc_record.png pc_gloss.png pc_mobile.png glyph_telegram.png glyph_tiktok.png; do
   test -s "$app/$resource"
 done
-for resource in manrope.ttf manrope_license.txt jacket0.png absolute.jpg classic_paper.png vinyl_paper.png classic_hero.png vinyl_hero.png wave_logo.png glyph_gear.png record_base.png sky_stars.png scan_texture.png jacket_gloss.png player_dots.png connect-peer.html connect-peer.js room-relay.js; do
+for resource in markers.json seek-stickers.png wrapped-cut.jpg Community.html RoomFriends.html manifest.js profile-icons/classic.png profile-icons/neko.png profile-icons/wysi.png manrope.ttf manrope_license.txt jacket0.png absolute.jpg classic_paper.png vinyl_paper.png classic_hero.png vinyl_hero.png wave_logo.png glyph_gear.png record_base.png sky_stars.png scan_texture.png jacket_gloss.png player_dots.png connect-peer.html connect-peer.js room-relay.js; do
   test -s "$app/$resource"
 done
+python3 - "$app" <<'PY'
+from pathlib import Path
+import json, sys
+root = Path(sys.argv[1])
+ids = [i['id'] for g in json.loads((root / 'markers.json').read_text()) for i in g['items']]
+assert len(set(ids)) == len(ids) == 54 and 'line' in ids and 'pekora' in ids
+for key in set(ids) - set('line pippi headphones whitecat pekora frog luna'.split()):
+    for folder in ('markers','markers/thumb'):
+        assert (root / folder / (key+'.png')).stat().st_size > 0
+assert len(list((root / 'profile-icons').glob('*.png'))) == 33
+PY
 python3 - "$app/Info.plist" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as f:

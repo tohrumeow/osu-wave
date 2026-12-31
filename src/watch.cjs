@@ -7,7 +7,7 @@ function watchLibrary(root, changed, {quiet=1600, maxWait=10000, poll=12000}={})
   const database = join(root,'client.realm')
   const songs = join(root,'Songs')
   let timer, deadline, watcher, target, closed=false, stamp, observed
-  let folders=new Set()
+  let folders=new Set(),available
   function modifiedTime(){
     try{return fs.statSync(observed).mtimeMs}
     catch{return undefined}
@@ -36,7 +36,8 @@ function watchLibrary(root, changed, {quiet=1600, maxWait=10000, poll=12000}={})
     // A drive can disappear without its watcher emitting another event.
     observed=lazer?database:folder
     const modified=modifiedTime()
-    if(stamp!==undefined && modified!==stamp && !timer)mark()
+    if(available!==undefined && (available!==(modified!==undefined)||modified!==stamp) && !timer)mark()
+    available=modified!==undefined
     stamp=modified
     if(watcher && modified!==undefined && next===target)return
     watcher?.close()
@@ -66,7 +67,7 @@ function watchLibrary(root, changed, {quiet=1600, maxWait=10000, poll=12000}={})
   }
   // collection.db is next to Songs and is often replaced with a new file.
   const collections=fs.existsSync(database)?null:stableFile(root)
-  const onCollections=(now,before)=>{if(now.nlink||before.nlink)mark('')}
+  const onCollections=(now,before)=>{if((now.nlink||before.nlink)&&['ino','size','mtimeMs','ctimeMs','nlink'].some(k=>now[k]!==before[k]))mark('')}
   const beatmaps=collections&&join(require('node:path').dirname(collections),'osu!.db')
   if(beatmaps)fs.watchFile(beatmaps,{interval:Math.min(poll,1500)},onCollections)
   if(collections)fs.watchFile(collections,{interval:Math.min(poll,1500)},onCollections)
@@ -74,7 +75,7 @@ function watchLibrary(root, changed, {quiet=1600, maxWait=10000, poll=12000}={})
   const check=setInterval(()=>{
     const previous=watcher
     attach()
-    if(previous!==watcher)mark()
+    if(previous!==watcher&&!timer)mark()
   },poll)
   return ()=>{
     closed=true

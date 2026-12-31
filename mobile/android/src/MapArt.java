@@ -34,6 +34,28 @@ final class MapArt {
             }
         }finally{c.disconnect();}
     }
+    static void playlist(ImageView view,ConnectLink link,String id){
+        if(link==null||!id.matches("[0-9a-f]{32}"))return;
+        String key="list/"+id;
+        view.setTag(key);
+        Bitmap found=images.get(key);
+        if(found!=null){view.setImageBitmap(found);return;}
+        thumbnails.execute(()->{
+            if(link.closed)return;
+            try{
+                byte[] bytes=link.read("/playlist-art/"+id,3*MB);
+                BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                if(opts.outWidth<=0||opts.outHeight<=0||opts.outWidth>4096||opts.outHeight>4096)return;
+                opts.inJustDecodeBounds=false;opts.inSampleSize=1;
+                while(opts.outWidth/opts.inSampleSize>512)opts.inSampleSize*=2;
+                Bitmap value=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                if(value==null||link.closed)return;
+                images.put(key,value);
+                view.post(()->{if(!link.closed&&key.equals(view.getTag()))view.setImageBitmap(value);});
+            }catch(IOException ignored){}
+        });
+    }
     static void loadPC(Library app,WaveConnect.Audio source,Runnable refresh){
         Track track=source.item.stream;
         io.execute(()->{
@@ -166,6 +188,19 @@ final class MapArt {
             if(!f.equals(current)&&f.delete())total-=bytes;
         }
     }
+    static void banner(ImageView view,String url){
+        view.setTag(url);
+        io.execute(()->{
+            try{
+                byte[] bytes=get(url,3*MB);
+                BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);opts.inSampleSize=1;opts.inJustDecodeBounds=false;
+                while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>1200)opts.inSampleSize*=2;
+                Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                view.post(()->{if(view.isAttachedToWindow()&&url.equals(view.getTag()))view.setImageBitmap(bitmap);});
+            }catch(Exception ignored){}
+        });
+    }
     static void avatar(ImageView view,JSONObject profile){
         Context c=view.getContext();
         int id=profile==null?0:profile.optInt("id");
@@ -240,7 +275,10 @@ final class MapArt {
         String key=track==null?"-":track.file!=null?track.file:"set"+set(track);
         Bitmap found=cached(track);
         if(found!=null){view.setTag(key);view.setImageBitmap(found);return;}
-        if(!key.equals(view.getTag()))view.setImageDrawable(null);
+        if(!key.equals(view.getTag())){
+            if(track!=null&&track.remote)view.setImageResource(WaveUI.jacket(track.title));
+            else view.setImageDrawable(null);
+        }
         view.setTag(key);
         if(track==null)return;
         Context app=view.getContext().getApplicationContext();
@@ -249,10 +287,29 @@ final class MapArt {
         thumbnails.execute(()->{
             Bitmap disk=cover(app,track,false,false);
             if(disk!=null){publish(ref,key,disk);return;}
-            if(set(track)<=0)return;
+            if(set(track)<=0&&!track.remote)return;
             view.postDelayed(()->{
                 if(!key.equals(view.getTag())||!view.isAttachedToWindow())return;
+                WaveConnect pc=track.remote?((Library)app).connectedPC:null;
+                WaveConnect.Item row=pc==null?null:pc.coverSource(track);
+                ConnectLink link=pc==null?null:pc.live();
+                int version=pc==null?0:pc.catalogVersion();
                 io.execute(()->{
+                    ImageView target=ref.get();
+                    if(target==null||!key.equals(target.getTag()))return;
+                    if(row!=null&&link!=null&&link.local&&link.peer==null&&!link.closed){
+                        String miss="bg/"+version+"/"+row.id;
+                        Long failed=failures.get(miss);
+                        if(failed==null||System.currentTimeMillis()-failed>60000)try{
+                            byte[] bytes=link.read("/background/"+version+"/"+row.id,MB);
+                            BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
+                            BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                            opts.inJustDecodeBounds=false;opts.inSampleSize=1;
+                            while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>512)opts.inSampleSize*=2;
+                            Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                            if(image!=null&&!link.closed){publish(ref,key,image);return;}
+                        }catch(IOException ignored){failures.put(miss,System.currentTimeMillis());}
+                    }
                     Bitmap fetched=cover(app,track,false);
                     if(fetched!=null)publish(ref,key,fetched);
                 });
@@ -299,18 +356,7 @@ final class MapArt {
             });
         },125);
     }
-    static String details(Context c,Track t){
-        if(t.chartLabel!=null)return t.chartLabel;
-        int set=set(t),map=map(t);
-        String version="",bpm="",stars="";
-        File meta=new File(c.getDir("music",0),t.file+".chart");
-        try(DataInputStream in=new DataInputStream(new FileInputStream(meta))){
-            int stored=in.readInt();
-            if(map==0||map==stored||t.ids.get(set).contains(stored)){
-                map=stored;version=in.readUTF();bpm=in.readUTF();
-            }
-        }catch(Exception ignored){}
-        if(set>0&&map>0&&c.getSharedPreferences("wave",0).getBoolean("onlineArt",true))try{
+    private static JSONArray charts(Context c,int set)throws Exception{
             File cache=new File(c.getCacheDir(),"osu-meta-"+set);
             JSONArray charts;
             if(cache.exists()&&cache.length()<MB&&System.currentTimeMillis()-cache.lastModified()<7*86400000L)
@@ -325,6 +371,37 @@ final class MapArt {
                 charts=data.getJSONArray("beatmaps");
                 try(FileOutputStream file=new FileOutputStream(cache)){file.write(charts.toString().getBytes("UTF-8"));}
             }
+            return charts;
+    }
+    static void mapNames(Context c,int set,java.util.Map<Integer,String> labels){
+        if(set<=0||!c.getSharedPreferences("wave",0).getBoolean("onlineArt",true))return;
+        try{
+            JSONArray charts=charts(c,set);
+            for(int i=0;i<charts.length();i++){
+                JSONObject m=charts.getJSONObject(i);
+                int id=m.optInt("id");
+                if(!labels.containsKey(id))continue;
+                double rating=m.optDouble("difficulty_rating"),tempo=m.optDouble("bpm");
+                String name=m.optString("version","").trim();
+                if(name.isEmpty()||name.length()>140)continue;
+                String prefix=rating>0&&rating<100?String.format(Locale.getDefault(),"★ %.2f  ·  ",rating):"";
+                labels.put(id,prefix+name+(tempo>0&&tempo<10000?"   │   "+Math.round(tempo)+" BPM":""));
+            }
+        }catch(Exception unavailable){}
+    }
+    static String details(Context c,Track t){
+        if(t.chartLabel!=null)return t.chartLabel;
+        int set=set(t),map=map(t);
+        String version="",bpm="",stars="";
+        File meta=new File(c.getDir("music",0),t.file+".chart");
+        try(DataInputStream in=new DataInputStream(new FileInputStream(meta))){
+            int stored=in.readInt();
+            if(map==0||map==stored||t.ids.get(set).contains(stored)){
+                map=stored;version=in.readUTF();bpm=in.readUTF();
+            }
+        }catch(Exception ignored){}
+        if(set>0&&map>0&&c.getSharedPreferences("wave",0).getBoolean("onlineArt",true))try{
+            JSONArray charts=charts(c,set);
             for(int i=0;i<charts.length();i++){
                 JSONObject m=charts.getJSONObject(i);
                 if(m.optInt("id")!=map)continue;

@@ -198,6 +198,22 @@ const visuals=(()=>{
     screenSmall.onchange=()=>{if(screenSmall.matches)$('sceneView').close()}
     audio.addEventListener('pause',()=>{video.pause();redraw()})
     for(const name of ['playing','seeked'])audio.addEventListener(name,redraw)
+    window.addEventListener('wave-park',()=>{
+      rest()
+      textures.clear()
+      canvas.width=canvas.height=0
+      if(video.hasAttribute('src')){
+        video.removeAttribute('src')
+        video.load()
+      }
+    })
+    window.addEventListener('wave-restore',()=>{
+      if(!scene)return
+      canvas.width=scene.width*1.5
+      canvas.height=720
+      if(scene.video)video.src=scene.urls[scene.video.name]
+      redraw()
+    })
     window.addEventListener('wave-visibility',()=>surface.hidden()?rest():redraw())
   }
   return {init,track}

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="128" viewBox="0 0 768 128" stroke-linejoin="round" stroke-linecap="round">
+ <defs>
+  <linearGradient id="milk" x2="0" y2="1"><stop stop-color="#fff9fc"/><stop offset="1" stop-color="#eda7cb"/></linearGradient>
+  <linearGradient id="petal" x2="0" y2="1"><stop stop-color="#fff4fc"/><stop offset=".62" stop-color="#ff9fc6"/><stop offset="1" stop-color="#ef467f"/></linearGradient>
+  <linearGradient id="ice" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".42" stop-color="#d8efff"/><stop offset="1" stop-color="#837bcf"/></linearGradient>
+  <linearGradient id="gold" x2=".8" y2="1"><stop stop-color="#ffac46"/><stop offset=".43" stop-color="#fffbaf"/><stop offset="1" stop-color="#e88033"/></linearGradient>
+  <linearGradient id="candy" x2=".9" y2="1"><stop stop-color="#84ffff"/><stop offset=".48" stop-color="#589bff"/><stop offset="1" stop-color="#ec55ff"/></linearGradient>
+  <linearGradient id="night" x2=".6" y2="1"><stop stop-color="#fff1ff"/><stop offset=".26" stop-color="#e29ffe"/><stop offset="1" stop-color="#784aed"/></linearGradient>
+  <path id="spark" d="M0-12Q1-2 9 0Q1 2 0 12Q-1 2-9 0Q-1-2 0-12" fill="currentColor"/>
+  <g id="ear">
+   <path d="M14 52Q6 21 15 7Q20 2 47 20Q27 29 18 53L13 58Z" stroke="#35192f" stroke-width="3.6" fill="url(#milk)"/>
+   <path d="M17 39Q13 24 18 12Q28 14 38 22L30 26L26 22L25 31L21 28Z" fill="#ff6399"/>
+   <path d="M13 44L8 39L10 51L6 50L14 60L22 48L16 50L23 38Z" fill="#fff3fc" stroke="#35192f" stroke-width="2"/>
+   <path d="M5 68L23 72M6 80L24 77M13 90L26 81" fill="none" stroke="#421432" stroke-width="5"/>
+   <path d="M5 68L23 72M6 80L24 77M13 90L26 81" fill="none" stroke="#ffe0ef" stroke-width="2.4"/>
+  </g>
+  <path id="bud" d="M0 1C-11-6-10-19-3-18L0-14L3-18C10-19 11-6 0 1Z" fill="url(#petal)" stroke="#ae2e62" stroke-width="1.25"/>
+  <g id="flower">
+   <use href="#bud"/><use href="#bud" transform="rotate(72)"/><use href="#bud" transform="rotate(144)"/><use href="#bud" transform="rotate(216)"/><use href="#bud" transform="rotate(288)"/>
+   <circle r="4.3" fill="#ffe59a"/><circle r="2" fill="#fff7df"/>
+  </g>
+  <g id="wing" stroke="#454c83" stroke-width="2">
+   <path d="M22 65Q9 57 3 35Q-2 57 9 72L5 67Q4 84 19 89Q17 96 32 100Q26 86 22 65Z" fill="url(#ice)"/>
+   <path d="M22 75Q9 67 6 55Q4 79 25 86L21 82Q17 90 32 91Z" fill="url(#ice)"/>
+   <path d="M19 69Q17 86 31 91Q19 68 19 69" fill="#fff"/>
+   <path d="M21 63L29 75L25 87L15 79Z" fill="url(#gold)" stroke="#9c582e"/>
+   <path d="M21 70L25 76L23 81L19 77Z" fill="#fff"/>
+  </g>
+  <g id="arc">
+   <path d="M58 14L30 12L37 19L10 36L20 34L4 66L18 60L12 87L24 71L29 48L17 53L33 29L46 31L43 22Z" fill="#1e6dec" stroke="#151444" stroke-width="2"/>
+   <path d="M54 15L37 15L40 19L18 32L27 29L10 60L22 56L14 80L26 52L15 56L31 27L23 30L44 20L40 17Z" fill="#aafcff" stroke="#aafcff" stroke-width="1.5"/>
+   <path d="M15 49L9 39L6 43L3 25M32 63L18 75L20 89L8 100" fill="none" stroke="#63d6ff" stroke-width="2"/>
+   <path d="M22 90L39 108L35 98L63 116L50 115L55 120L27 102L32 103Z" fill="#ff804a"/>
+   <path d="M22 90L34 103L33 99L60 116" stroke="#fff4a8" fill="none" stroke-width="2"/>
+  </g>
+  <g id="cup" transform="rotate(-12 16 73)">
+   <rect x="3" y="58" width="24" height="39" rx="10" stroke="#161227" stroke-width="4" fill="url(#candy)"/>
+   <rect x="16" y="54" width="12" height="43" rx="6" fill="#312849" stroke="#100f24" stroke-width="3"/>
+   <path d="M22 59V87M8 67V76" stroke="#f6dbff" stroke-width="2.4"/>
+   <path d="M6 83H12M7 87H13" stroke="#3b1971" stroke-width="2"/>
+  </g>
+ </defs>
+ <!-- Neko -->
+ <g>
+  <circle cx="64" cy="64" r="47" fill="none" stroke="#ff9cc0" stroke-width="3"/>
+  <use href="#ear"/><use href="#ear" transform="translate(128) scale(-1 1)"/>
+  <path d="M36 108Q65 116 92 108" stroke="#e9487c" stroke-width="6" fill="none"/>
+  <circle cx="64" cy="114" r="9" fill="url(#gold)" stroke="#6b3538" stroke-width="2.5"/>
+  <path d="M58 114H70M64 118V122" stroke="#874338" stroke-width="2"/>
+ </g>
+ <!-- Sakura -->
+ <g transform="translate(128)">
+  <circle cx="64" cy="64" r="48" stroke="#f59bad" stroke-width="2" fill="none"/>
+  <path d="M17 43Q0 96 54 113L72 111M43 110L62 122M15 70L30 86M60 14Q120 9 114 69M98 22L84 6" fill="none" stroke="#8f4769" stroke-width="4"/>
+  <path d="M22 91Q3 87 4 73Q20 74 22 91M42 110Q61 102 66 109Q56 120 42 110M72 17Q58 21 50 9Q64 2 72 17M112 44Q107 54 124 66Q127 52 112 44" fill="#7adac3"/>
+  <use href="#flower" transform="translate(30 100) rotate(-17) scale(1.13)"/>
+  <use href="#flower" transform="translate(15 73) scale(.69)"/>
+  <use href="#flower" transform="translate(56 114) scale(.6)"/>
+  <use href="#flower" transform="translate(92 21) rotate(23) scale(.97)"/>
+  <use href="#flower" transform="translate(112 41) scale(.75)"/>
+  <use href="#bud" transform="translate(92 109) rotate(35) scale(.74)"/>
+  <use href="#spark" transform="translate(23 26)" color="#fff4c2"/>
+  <use href="#spark" transform="translate(110 86) scale(.65)" color="#fff"/>
+ </g>
+ <!-- Seraph -->
+ <g transform="translate(256)">
+  <circle cx="64" cy="64" r="47" fill="none" stroke="url(#ice)" stroke-width="3"/>
+  <ellipse cx="64" cy="15" rx="35" ry="9" stroke="#704439" stroke-width="7" fill="none" transform="rotate(-7 64 15)"/>
+  <ellipse cx="64" cy="15" rx="35" ry="9" stroke="url(#gold)" stroke-width="4" fill="none" transform="rotate(-7 64 15)"/>
+  <use href="#wing"/><use href="#wing" transform="translate(128) scale(-1 1)"/>
+  <path d="M32 100Q63 122 96 100L80 114L65 118L48 114Z" fill="url(#gold)"/>
+  <use href="#spark" transform="translate(64 113)" color="#ffebb2"/>
+  <use href="#spark" transform="translate(88 14) scale(.74)" color="white"/>
+ </g>
+ <!-- Volt -->
+ <g transform="translate(384)">
+  <circle cx="64" cy="64" r="48" stroke="url(#candy)" stroke-width="2" fill="none"/>
+  <use href="#arc"/><use href="#arc" transform="rotate(180 64 64)"/>
+  <use href="#spark" transform="translate(30 27) scale(.84)" color="white"/>
+  <use href="#spark" transform="translate(99 99)" color="white"/>
+ </g>
+ <!-- Headset -->
+ <g transform="translate(512)">
+  <circle cx="64" cy="64" r="47" stroke="#c892ff" stroke-width="2" fill="none"/>
+  <path d="M10 72C-1-9 129-9 118 72" fill="none" stroke="#191332" stroke-width="13"/>
+  <path d="M10 72C-1-9 129-9 118 72" fill="none" stroke="url(#candy)" stroke-width="7"/>
+  <path d="M29 24Q64-6 99 24" fill="none" stroke="#eeeaff" stroke-width="3"/>
+  <use href="#cup"/><use href="#cup" transform="translate(128) scale(-1 1)"/>
+  <path d="M45 115V107M52 119V104M59 123V99M66 119V105M73 122V101M80 118V106M87 115V108" stroke="url(#candy)" stroke-width="4"/>
+ </g>
+ <!-- Lunar -->
+ <g transform="translate(640)">
+  <circle cx="64" cy="64" r="47" stroke="url(#night)" stroke-width="2.5" fill="none"/>
+  <path d="M66 8C8 32-1 102 76 112C32 130 1 87 8 52Q13 16 66 8" fill="url(#night)" stroke="#47316b" stroke-width="2"/>
+  <path d="M23 52Q11 86 52 107Q7 91 23 52" fill="#f3eeff"/>
+  <path d="M99 23V52M115 53V84M82 15V31" stroke="#ffcd88" stroke-width="1.6"/>
+  <use href="#spark" transform="translate(98 22) scale(1.55)" color="#ffeda4"/>
+  <use href="#spark" transform="translate(99 53) scale(.6)" color="#ffe7a9"/>
+  <use href="#spark" transform="translate(115 84)" color="#f4d0ff"/>
+  <use href="#spark" transform="translate(82 31) scale(.55)" color="#fff"/>
+  <use href="#spark" transform="translate(32 98) scale(1.3)" color="#fff8b6"/>
+  <circle cx="114" cy="32" r="3" fill="#fff8db"/><circle cx="89" cy="109" r="4" fill="#f3bcff"/>
+ </g>
+</svg>

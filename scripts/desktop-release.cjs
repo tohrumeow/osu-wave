@@ -5,6 +5,7 @@ const path=require('node:path')
 const {execFileSync}=require('node:child_process')
 const {digest,releaseTag}=require('../src/updates.cjs')
 const {signFile,releaseKey}=require('./update-signing.cjs')
+const linux=require('./linux-signing.cjs')
 const repo='tohrumeow/osu-wave'
 const packages=[
   ['desktop-windows-latest','osu-wave.exe'],
@@ -36,7 +37,13 @@ async function prepare(id){
     const source=path.join(dir,name)
     const expected=fs.readFileSync(source+'.sha256','utf8').trim()
     if(!fs.lstatSync(source).isFile()||expected!==(await digest(source)).slice(7)+'  '+name)throw Error('Bad checksum: '+name)
-    fs.renameSync(source,path.join(out,name))
+    const target=path.join(out,name)
+    if(name.endsWith('.AppImage')){
+      // Embed the OpenPGP signature before the updater signs the final bytes.
+      const {fingerprint}=await linux.sign(source,target,expected.slice(0,64))
+      fs.copyFileSync(path.resolve(__dirname,'../packaging/linux/osu-wave-linux.asc'),path.join(out,'osu-wave-linux.asc'))
+      console.log('Verified Linux OpenPGP fingerprint',fingerprint)
+    }else fs.renameSync(source,target)
   }
   const key=releaseKey()
   for(const [,name] of packages)await signFile(path.join(out,name),meta,key)

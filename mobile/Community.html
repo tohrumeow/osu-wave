@@ -1,0 +1,122 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://tohrumeow.github.io/osu-wave/site/screens/; connect-src https://tohrumeow.github.io/osu-wave/site/widgets/catalog.json; base-uri 'none'; form-action 'none'">
+<style>
+*{box-sizing:border-box}
+body{background:#17171b;color:#faf8fa;font:15px/1.45 system-ui,sans-serif;margin:0;padding:16px;overflow-wrap:anywhere}
+button,a{background:#222228;border:1px solid #39383f;border-radius:8px;min-height:44px;font:inherit;color:#ddd9e0;padding:10px 12px;text-align:left}
+a{display:inline-block;text-decoration:none;background:#ff79aa;color:#20171d;font-weight:650}
+nav,#media{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+button[aria-pressed=true]{color:#ff81ad;border-color:#ad5476;background:#30232a}
+#list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+#list button{width:100%;margin-bottom:10px}
+small,p{color:#c6c2ca;display:block}
+small{font-size:13px;margin-top:3px}
+h2{font-size:23px;margin:12px 0 2px}
+img{display:block;width:100%;max-height:42vh;object-fit:contain;margin:14px auto;border-radius:8px}
+[hidden]{display:none!important}
+</style></head>
+<body>
+<nav id="categories"></nav><nav id="systems"></nav>
+<section id="catalog"><div id="list"></div><p id="status" role="status"></p><button id="refresh"></button></section>
+<section id="details" hidden></section>
+<script>/*MANIFEST*/</script>
+<script>
+'use strict'
+const get=id=>document.getElementById(id)
+const tr=(a,b)=>'__LANG__'==='ru'?b:a
+const site='https://tohrumeow.github.io/osu-wave/site/'
+const categories=['player','mini','capsule']
+const systems=['Windows','Linux','Android','iOS']
+let system='__SYSTEM__',section='player',feed=[],loaded=false
+function node(parent,type,text,click){
+ const e=document.createElement(type)
+ if(text)e.textContent=text
+ if(click)e.onclick=click
+ parent.appendChild(e)
+ return e
+}
+function tabs(id,keys,titles,selected,change){
+ const area=get(id)
+ area.textContent=''
+ keys.forEach((key,i)=>{
+  const button=node(area,'button',titles[i],()=>{change(key);show()})
+  button.setAttribute('aria-pressed',String(selected===key))
+ })
+}
+function show(){
+ get('details').textContent=''
+ get('details').hidden=true
+ get('catalog').hidden=false
+ tabs('categories',categories,[tr('Player','Плеер'),tr('Mini player','Мини-плеер'),tr('Capsule','Капсула')],section,x=>section=x)
+ tabs('systems',systems,systems,system,x=>system=x)
+ const list=get('list')
+ list.textContent=''
+ for(const item of feed){
+  if(item.category!==section||!item.platforms.includes(system))continue
+  const tag=(item.versions&&item.versions[system])||item.tag
+  const b=node(list,'button',item.name,()=>details(item,tag))
+  node(b,'small',item.repository.split('/')[0]+' · '+tag)
+ }
+ if(loaded)get('status').textContent=list.childElementCount?'':tr('Nothing here yet.','В этом разделе пока ничего нет.')
+}
+function details(item,tag){
+ const view=get('details')
+ view.textContent=''
+ get('catalog').hidden=true
+ view.hidden=false
+ node(view,'button',tr('‹ Back','‹ Назад'),show)
+ node(view,'h2',item.name)
+ node(view,'small',item.repository.split('/')[0]+' · '+system+' · '+tag)
+ node(view,'p',item.description)
+ const media=node(view,'div');media.id='media'
+ const image=node(view,'img');image.hidden=true;image.alt=item.name
+ for(const file of item.screenshots||[]){
+  const button=node(media,'button',/\.gif$/i.test(file)?'▷ GIF':tr('Preview','Превью')+' '+(media.childElementCount+1),()=>{
+   image.src=site+'screens/'+extensionFile(item).slice(0,-5)+'/'+file+'?v='+encodeURIComponent(item.tag)
+   image.hidden=false
+  })
+  if(media.childElementCount===1&&!/\.gif$/i.test(file))button.click()
+ }
+ if(item.access!=='none')node(view,'small',tr('Player access','Доступ к плееру')+' · '+item.access)
+ const link=node(view,'a',tr('View release','Открыть релиз'))
+ link.href='https://github.com/'+item.repository+'/releases/tag/'+encodeURIComponent(tag)
+}
+async function load(){
+ const refresh=get('refresh')
+ if(refresh.disabled)return
+ refresh.disabled=true
+ const ctrl=typeof AbortController==='function'?new AbortController():null
+ const timer=setTimeout(()=>{if(ctrl)ctrl.abort()},7500)
+ get('status').textContent=tr('Loading…','Загрузка…')
+ try{
+  const res=await fetch(site+'widgets/catalog.json',{redirect:'error',credentials:'omit',cache:'no-cache',signal:ctrl?ctrl.signal:undefined})
+  const next=[]
+  if(res.status!==404){
+   if(!res.ok||!res.body)throw Error()
+   const reader=res.body.getReader(),decoder=new TextDecoder()
+   let text='',size=0
+   while(true){
+    const part=await reader.read()
+    if(part.done)break
+    if((size+=part.value.byteLength)>524288){reader.cancel();throw Error()}
+    text+=decoder.decode(part.value,{stream:true})
+   }
+   const data=JSON.parse(text+decoder.decode()),seen=new Set()
+   if(!data||data.version!==1||!Array.isArray(data.items))throw Error()
+   for(const item of data.items){
+    const name=extensionFile(item)
+    if(!name||!item.category||seen.has(name))continue
+    seen.add(name);next.push(item)
+   }
+  }
+  feed=next;loaded=true;show()
+ }catch(e){get('status').textContent=tr('Catalog unavailable. Try again later.','Каталог недоступен. Попробуй позже.')}
+ finally{clearTimeout(timer);refresh.disabled=false}
+}
+get('refresh').onclick=load
+get('refresh').textContent=tr('Refresh','Обновить')
+show()
+load()
+</script></body></html>

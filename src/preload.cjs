@@ -1,4 +1,4 @@
-const {contextBridge,ipcRenderer:ipc}=require('electron')
+const {contextBridge,ipcRenderer:ipc,webFrame}=require('electron')
 if(process.isMainFrame&&location.protocol==='file:'&&process.argv.includes('--wave-persist')){
   const copy=ipc.sendSync('player-settings')
   if(copy){
@@ -29,6 +29,11 @@ if(process.isMainFrame&&location.protocol==='file:'&&process.argv.includes('--wa
     window.addEventListener('change',schedule,true)
     window.addEventListener('click',schedule,true)
     window.addEventListener('wave-playlists-saved',()=>checkpoint())
+    // Clicks in the child document do not bubble into the persistent frame.
+    window.addEventListener('storage',event=>{
+      if(event.key==='playlists')checkpoint()
+      else if(event.key===null||copy.keys.includes(event.key))schedule()
+    })
     window.addEventListener('pagehide',()=>checkpoint(true))
     setInterval(checkpoint,30000)
   }
@@ -49,7 +54,13 @@ if(process.isMainFrame&&location.protocol==='file:'&&localStorage.getItem('waveB
 }
 contextBridge.exposeInMainWorld('player',{
   plasma:process.argv.includes('--wave-plasma'),
+  gnome:process.platform==='linux'&&process.argv.includes('--wave-gnome'),
   platform:process.platform,
+  softwareDisplay:process.platform==='linux'&&process.argv.includes('--wave-software-display'),
+  manualLibrary:process.argv.includes('--wave-manual'),
+  performanceMode:process.argv.includes('--wave-performance')?prefs=>ipc.send('performance-mode',prefs):null,
+  releaseArtwork:process.argv.includes('--wave-performance')?()=>webFrame.clearCache():null,
+  graphics:process.argv.includes('--wave-graphics')?value=>ipc.invoke('graphics-mode',value):null,
   phoneExport:(action,data)=>ipc.invoke('phone-export',action,data),
   connect:(action,data)=>ipc.invoke('wave-connect',action,data),
   firstRun:async()=>emptyStorage&&await ipc.invoke('first-run'),
@@ -57,6 +68,7 @@ contextBridge.exposeInMainWorld('player',{
   tempoBatch:action=>ipc.invoke('tempo-batch',action),
   findSources:()=>ipc.invoke('find-sources'),
   setup:(lang,keys)=>ipc.invoke('setup',lang,keys),
+  downloadCheck:process.argv.includes('--wave-download-check'),
   updates:(action,revision)=>ipc.invoke('updates',action,revision),
   catalogue:()=>ipc.invoke('catalogue'),
   artistData:(action,name,entry)=>ipc.invoke('artist-data',action,name,entry),
@@ -64,27 +76,32 @@ contextBridge.exposeInMainWorld('player',{
   lastfm:(action,value)=>ipc.invoke('lastfm',action,value),
   profile:key=>ipc.invoke('profile',key),
   identity:(action,value)=>ipc.invoke('identity',action,value),
-  saveCover:(audio,cover)=>ipc.invoke('save-cover',audio,cover),
+  saveCover:(audio,cover,owner)=>ipc.invoke('save-cover',audio,cover,owner),
   startup:(enabled,view)=>ipc.invoke('startup',enabled,view),
   hitSkins:()=>ipc.invoke('hit-skins'),
   previewWave:id=>ipc.invoke('preview-wave',id),
   hits:(audio,index,skin,skinOnly,file)=>ipc.invoke('hit-objects',audio,index,skin,skinOnly,file),
-  saveWrapped:png=>ipc.invoke('save-wrapped',png),
+  saveWrapped:(png,copy=false)=>ipc.invoke('save-wrapped',png,copy===true),
   lyrics:(audio,action,prefs)=>ipc.invoke('lyrics',audio,action,prefs),
   translateTitle:(audio,language,target)=>ipc.invoke('translate-title',audio,language,target),
+  copyTrack:link=>ipc.invoke('copy-track',link),
   copyMap:id=>ipc.invoke('copy-map',id),
+  musicSearch:(service,artist,title)=>ipc.invoke('music-search',service,artist,title),
   roomHash:url=>ipc.invoke('room-hash',url),
   copyRoom:code=>ipc.invoke('room-copy',code),
+  friendInvites:process.argv.includes('--wave-friends')?(action,value)=>ipc.invoke('room-friends',action,value):null,
   transfer:(action,payload)=>ipc.invoke('transfer',action,payload),
   playlistFile:(action,data)=>ipc.invoke('playlist-file',action,data),
   story:(audio,load)=>ipc.invoke('story',audio,load),
   map:(action,id)=>ipc.invoke('map',action,id),
   mapStore:(action,id)=>ipc.invoke('map-store',action,id),
   preview:id=>ipc.invoke('preview',id),
+  exportTheme:data=>ipc.invoke('export-theme',data),
   wallpaper:target=>ipc.invoke('wallpaper',target),
   listCursors:()=>ipc.invoke('list-cursors'),
   systemCursor:(action,value)=>ipc.invoke('system-cursor',action,value),
   pickCursor:index=>ipc.invoke('pick-cursor',index),
+  widgetCatalog:(action,id)=>ipc.invoke('widget-catalog',action,id),
   localApi:(action,data)=>ipc.invoke('local-api',action,data),
   localStatus:state=>ipc.send('local-status',state),
   status:state=>ipc.send('status',state),
@@ -93,9 +110,15 @@ contextBridge.exposeInMainWorld('player',{
   capsuleSignal:(progress,levels)=>ipc.send('capsule-signal',progress,levels),
   capsuleDisplay:value=>ipc.send('capsule-display',value),
   miniSupport:()=>ipc.invoke('mini-support'),
+  ...(process.platform==='linux'?{linuxDesktop:(action,value)=>ipc.invoke('linux-desktop',action,value)}:{}),
   miniPass:key=>ipc.invoke('mini-pass',key),
   miniInside:over=>ipc.send('mini-inside',over),
   miniDelay:(ms,pinned,width,alpha,action,hide)=>ipc.send('mini-delay',ms,pinned,width,alpha,action,hide),
   window:cmd=>ipc.send('window',cmd),
+  park:(unloaded=false)=>{
+    ipc.send('window-park',unloaded===true)
+    // The library rows, decoded video and storyboard have just been removed.
+    webFrame.clearCache()
+  },
   listen:fn=>ipc.on('action',(_,id,value)=>fn(id,value))
 })

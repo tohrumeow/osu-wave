@@ -5,12 +5,30 @@
   let saved=false,enabled=false,running=false,remote=false,polling=false,sending=false,seek=false,invite='',timer,syncTimer
   const failure=()=>tr('Не удалось подключиться. Проверьте сеть и библиотеку.')
   const api=(action,data)=>player.connect(action,data)
+  let selection=''
+  const picker=$('phonePlaylist')
+  function playlists(){
+    let lists=[]
+    try{lists=JSON.parse(localStorage.playlists||'[]').filter(p=>p.name&&p.songs?.length)}catch{}
+    picker.replaceChildren(new Option(tr('Все плейлисты'),''),...lists.map(p=>new Option(p.name,p.name)))
+    if(selection&&!lists.some(p=>p.name===selection))picker.add(new Option(selection,selection))
+    picker.value=selection
+    $('playlistHint').hidden=!selection
+  }
+  picker.onchange=async()=>{
+    picker.disabled=true
+    const name=picker.value
+    try{
+      if(await act('playlist',{name}))selection=name
+    }finally{picker.disabled=false;playlists()}
+  }
   function backup(){
-    const {lists,favorites}=createTransfer(music,shortcuts,sound,capsuleView).pack(localStorage,all)
+    const {lists,favorites}=createTransfer(music,shortcuts,sound,capsuleView).pack(localStorage,all,true)
     const frequent=account.mixes().frequent.map(({title,artist,setId,mapId})=>({title,artist,setId,mapId}))
     return {order:all.filter(t=>t.audio?.startsWith('file:')).map(t=>t.audio),format:'osu-wave-data',version:1,lists:lists.map(({name,songs})=>({name,songs})),favorites,
       frequent:{name:tr('Часто слушаю'),songs:frequent}}
   }
+  function localBackup(snapshot=backup()){return {...snapshot,linked:shelf.linkedLists()}}
   function playback(){
     return {audio:current?.audio,ms:audio.currentTime*1000||0,play:!audio.paused,rate:audio.playbackRate,
       volume:audio.muted?0:audio.volume,seek}
@@ -35,6 +53,9 @@
   }
   let mode='',allowed=0,scanned=false,cloudEnabled=false,changing=false,confirmation='',openId=0
   let lastState={},revision=0
+  window.addEventListener('wave-before-detach',event=>{
+    if(running||peerState||remote||sending||polling||lastState.connected)event.preventDefault()
+  })
   const message=key=>{ $('phoneStatus').textContent=key?tr(key):'' }
   function rules(open){
     $('qrRules').hidden=!open
@@ -139,18 +160,24 @@
     if(running&&!timer)timer=setInterval(tick,700)
     if(!running&&timer){clearInterval(timer);timer=null}
     const step=stage(state)
+    const preserve=step==='approve'&&mode==='invite'
     const changed=step!==mode
     mode=step
     const badge=$('phoneConnect')
     if(state.recent||step==='approve'||step==='invite'){
       badge.dataset.state=remote?'remote':state.connected?'connected':step
     }else delete badge.dataset.state
-    badge.title=tr(remote?'Звук на телефоне':state.recent?'Телефон подключён':step==='approve'?'Введите код с телефона':'Подключить телефон')
+    badge.title='osu!wave Connect · '+tr(remote?'Звук на телефоне':state.recent?'Телефон подключён':step==='approve'?'Введите код с телефона':'Подключить телефон')
+    badge.setAttribute('aria-label',badge.title)
     if(!dialog.open)return
+    if(state.selectedPlaylist!==undefined&&selection!==state.selectedPlaylist){
+      selection=state.selectedPlaylist
+      playlists()
+    }
     if(changed){
       message('')
       confirmAccess()
-      $('phoneCode').value=''
+      if(!preserve)$('phoneCode').value=''
       $('phoneAllow').disabled=true
       $('phoneInternet').open=false
       document.querySelector('.connectBody').scrollTop=0
@@ -189,9 +216,12 @@
     $('phoneInvite').hidden=step!=='invite'
     $('phoneNearbyHint').hidden=!state.nearby
     $('phoneCopy').hidden=!state.link
-    $('phoneApprove').hidden=step!=='approve'
+    $('phoneApprove').hidden=step!=='approve'&&step!=='invite'
+    $('phoneDeny').hidden=step!=='approve'
+    $('phoneAllow').disabled=step!=='approve'||$('phoneCode').value.length!==6
+    if(changed&&step==='invite'){selection='';playlists()}
     $('phoneManage').hidden=step==='approve'||!!confirmation
-    $('phonePeer').textContent=state.peer?state.check+'  ·  '+state.peer:''
+    $('phonePeer').textContent=state.peer?state.check+'  ·  '+state.peer:tr('Ждём запрос телефона. Проверьте общую сеть и доступ через файрвол.')
     $('phoneLinked').hidden=!state.connected&&!state.remembered
     $('phoneSharing').hidden=!state.remembered
     $('phoneShare').checked=!!state.p2p
@@ -255,6 +285,7 @@
     $('cloudDelete').hidden=!state||state==='login'
     const notes={
       empty:'Нет установленных карт для синхронизации.',
+      partial:'Библиотека прочитана не полностью. Копия в аккаунте сохранена.',
       login:'Для облачной библиотеки войдите через osu! заново на обоих устройствах.',
       cooldown:'Лимит запросов. Синхронизация продолжится автоматически.',
       offline:'Синхронизация недоступна. Можно использовать QR.',
@@ -272,7 +303,23 @@
     polling=true
     try{
       await heartbeat()
-      await act(dialog.open?'state':'summary')
+      const state=await act(dialog.open?'state':'summary')
+      if(state?.profileQuery){
+        const {id,owner}=state.profileQuery
+        await api('profile-result',{id,data:account.phoneProfile(owner)})
+      }
+      if(state?.rename){
+        const {id,deadline}=state.rename
+        let saved=false
+        phoneEdit=true
+        try{
+          if(Date.now()<=deadline)saved=await shelf.editFromPhone(state.rename)
+        }finally{
+          phoneEdit=false
+          await api('playlist-renamed',{id,saved,lists:shelf.linkedLists()})
+        }
+        if(saved&&state.rename.op!=='favorite')playlists()
+      }
     }catch{report()}
     finally{polling=false}
   }
@@ -294,6 +341,7 @@
   async function open(){
     $('outputMenu').hidePopover?.()
     if(dialog.open)return
+    playlists()
     const id=++openId
     mode=''
     message('')
@@ -328,18 +376,75 @@
     saved=(await api('options')).saved
     if(saved&&!running){
       await library()
-      if(allowed&&!running)await act('restore',{backup:backup()})
+      if(allowed&&!running)await act('restore',{backup:localBackup()})
     }
   }
-  function sync(){
+  let ownerId,checkpoint,restoring,retryRestore,attempts=0
+  function selectOwner(event){
+    if(!cloudEnabled)return
+    const next=account.owner()?.id||0
+    if(next===ownerId)return
+    clearTimeout(retryRestore)
+    restoring=checkpoint=ownerId=undefined
+    attempts=0
+    retryRestore=null
+    try{
+      const changed=createTransfer(music,shortcuts,sound,capsuleView)
+        .selectLibrary(localStorage,next,event?.detail?.previous??shelf.initialOwner)
+      if(changed)shelf.reloadPersonal(true)
+      ownerId=next
+      sync()
+    }catch{toast(tr('Недостаточно места'))}
+  }
+  window.addEventListener('wave-library-owner',selectOwner)
+  function readAccount(){
+    if(!ownerId||restoring||checkpoint)return
+    const owner=ownerId,task={}
+    restoring=task
+    clearTimeout(retryRestore)
+    retryRestore=null
+    const previous=localStorage.favorites&&localStorage.playlists?localStorage.libraryCheckpoint:''
+    api('cloud-restore',{owner,checkpoint:previous}).then(result=>{
+      if(task!==restoring||owner!==account.owner()?.id)return
+      if(!result?.receipt){
+        if(result?.error==='login'||result?.error==='limit')return
+        retryRestore=setTimeout(readAccount,Math.min(1800000,60000*2**Math.min(5,attempts++)))
+        return
+      }
+      if(result.receipt!==previous){
+        try{
+          const changed=createTransfer(music,shortcuts,sound,capsuleView).restoreLibrary(localStorage,all,result)
+          if(changed)shelf.reloadPersonal(false,result.data.rows)
+        }catch{toast(tr('Недостаточно места'));return}
+      }
+      checkpoint=result.receipt
+      sync()
+    }).catch(report).finally(()=>{if(task===restoring)restoring=null})
+  }
+  let fullRefresh=false,phoneEdit=false
+  function sync(event){
     if(!enabled)return
+    if(event?.detail!=='playlists')fullRefresh=true
+    else if(running&&!phoneEdit)queueMicrotask(()=>{
+      if(running)api('playlist-sync',{lists:shelf.linkedLists()}).catch(report)
+    })
     clearTimeout(syncTimer)
     syncTimer=setTimeout(async()=>{
       if(changing){sync();return}
       try{
-        if(cloudEnabled)api('cloud-sync',{...backup(),frequent:account.mixes().frequent.map(t=>t.audio)})
+        if(!checkpoint&&!retryRestore)readAccount()
+        const send=checkpoint&&ownerId===account.owner()?.id
+        const refresh=fullRefresh
+        fullRefresh=false
+        const snapshot=send||running&&refresh?backup():null
+        if(send){
+          const sent=checkpoint
+          const ok=await api('cloud-sync',{...snapshot,owner:ownerId,checkpoint,collections:shelf.cloudCollections(),
+            frequent:account.mixes().frequent.map(t=>t.audio)})
+          if(ok===false&&checkpoint===sent){checkpoint=null;readAccount()}
+        }
         if(dialog.open)await library()
-        if(running)await act('refresh',{backup:backup()})
+        if(running){if(refresh)await act('refresh',{backup:localBackup()})}
         else{
           await restore()
           if(dialog.open&&!running)await act('state')
@@ -366,7 +471,7 @@
     message('Создаём QR-код…')
     try{
       await act('start',{nearby:$('phoneNearby').checked,p2p:remember&&$('phoneP2P').checked,remember,remote:endpoint,
-        port:+$('phonePort').value,host:$('phoneNetwork').value,rate:+$('phoneRate').value,backup:backup()})
+        port:+$('phonePort').value,host:$('phoneNetwork').value,rate:+$('phoneRate').value,backup:localBackup()})
     }catch{report()}
     finally{$('phoneStart').disabled=false}
   }
@@ -396,20 +501,20 @@
   const input=$('phoneCode')
   input.oninput=()=>{
     input.value=input.value.replace(/\D/g,'').slice(0,6)
-    $('phoneAllow').disabled=input.value.length!==6
+    $('phoneAllow').disabled=mode!=='approve'||input.value.length!==6
   }
   input.onkeydown=e=>{
     if(e.key==='Enter'){e.preventDefault();$('phoneAllow').click()}
   }
   $('phoneAllow').onclick=()=>{
-    if(!/^\d{6}$/.test(input.value))return
+    if(mode!=='approve'||!/^\d{6}$/.test(input.value))return
     act('answer',{code:input.value})
     input.value=''
     $('phoneAllow').disabled=true
   }
   $('phoneDeny').onclick=()=>act('answer',{code:'no'})
   $('phoneRoute').onclick=()=>act(remote?'local':'route',playback())
-  $('phoneSync').onclick=()=>act('refresh',{backup:backup(),manual:true})
+  $('phoneSync').onclick=()=>act('refresh',{backup:localBackup(),manual:true})
   window.addEventListener('connect-library',sync)
   $('outputs').addEventListener('click',()=>{if(remote)act('local')})
   for(const name of ['play','pause','seeked','volumechange','loadedmetadata','ratechange']){
@@ -424,6 +529,7 @@
     $('phoneLibrary').hidden=false
     cloudEnabled=!!(await api('features'))?.cloud
     $('cloudPrivacy').hidden=!cloudEnabled
+    if(account.owner())selectOwner()
     for(const id of ['phoneOutput','phoneSettings','phoneConnect']){$(id).hidden=false;$(id).onclick=open}
     sync()
   })

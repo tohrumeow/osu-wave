@@ -29,6 +29,10 @@ final class TabletPlayer extends FrameLayout {
         deck.setLayoutParams(box(WaveUI.deckWidth(h,side),side));
     }
     private final SeekBar wave,volume;
+    byte[] waveform(){return levels;}
+    private boolean curve;
+    void spectrumChanged(){curve=h.getSharedPreferences("wave",0).getBoolean("liveContour",false);wave.invalidate();}
+    void markerChanged(){wave.invalidate();}
     private final LinearLayout rates;
     private final ExecutorService pool=Executors.newSingleThreadExecutor();
     private Future<?> analysis;
@@ -40,7 +44,25 @@ final class TabletPlayer extends FrameLayout {
     private LinearLayout theater;
     private TextView name,by,from,to,visualButton,coverButton;
     private ImageButton toggle,saveBG;
-    private SeekBar timeline;
+    private SeekBar timeline,theaterVolume;
+    private FrameLayout stage;
+    private int lyricWidth;
+    Dialog lyricsPanel;
+    void lyricsMeter(boolean hide){wave.setVisibility(hide?INVISIBLE:VISIBLE);}
+    void lyricsWidth(int width){
+        lyricWidth=width;
+        if(stage==null)return;
+        stage.setPadding(0,0,width,0);
+        boolean compact=width>0&&h.getResources().getDisplayMetrics().widthPixels-width<px(490);
+        for(TextView v:new TextView[]{coverButton,visualButton}){
+            v.setText(compact?"":t(v==coverButton?R.string.cover_mode:R.string.spectrum_mode));
+            v.setCompoundDrawablePadding(compact?0:px(7));
+        }
+        if(spectrum!=null){
+            spectrum.getLayoutParams().width=Math.min(px(860),h.getResources().getDisplayMetrics().widthPixels-width-px(90));
+            spectrum.requestLayout();
+        }
+    }
     private View spectrum;
     PlayerDialog full;
 
@@ -90,18 +112,35 @@ final class TabletPlayer extends FrameLayout {
         like=icon(R.drawable.glyph_heart,23,R.string.like,()->run(Player::favorite));meta.addView(like,px(44),px(48));
         body.addView(new Space(h),new LinearLayout.LayoutParams(-1,0,1));
         body.addView(meta,-1,-2);
+        curve=h.getSharedPreferences("wave",0).getBoolean("liveContour",false);
         wave=new SeekBar(h){
+            final Path path=new Path();
+            final SeekArt artMarker=new SeekArt(h);
             final Paint paint=new Paint();
             protected synchronized void onDraw(Canvas c){
                 int w=getWidth(),mid=getHeight()/2,n=Math.max(1,w/px(4));
                 float pos=getProgress()/(float)Math.max(1,getMax());
-                // Only the fullscreen Spectrum should subscribe to live room levels.
+                Player p=player();
+                float[] live=p!=null&&p.guest!=null&&hasWindowFocus()?p.guest.levels():null;
+                if(curve){path.rewind();path.moveTo(0,mid);}
                 for(int i=0;i<n;i++){
                     int x=i*w/n;
-                    float level=levels==null||levels.length==0?0:(levels[i*levels.length/n]&255)/255f;
+                    float level=live!=null?live[i*live.length/n]:levels==null||levels.length==0?0:(levels[i*levels.length/n]&255)/255f;
                     float half=Math.max(px(1),level*px(17));
+                    if(curve){
+                        float y=mid+px(12)-level*px(29);
+                        path.quadTo(x,y,(i+.5f)*w/n,y);
+                        continue;
+                    }
                     paint.setColor(i<n*pos?PINK:0xff89858f);c.drawRect(x,mid-half,x+px(2),mid+half,paint);
                 }
+                if(curve){
+                    paint.setAntiAlias(true);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(px(2));
+                    paint.setColor(0xffa19eaa);c.drawPath(path,paint);
+                    c.save();c.clipRect(0,0,w*pos,getHeight());paint.setColor(PINK);c.drawPath(path,paint);c.restore();
+                    paint.setStyle(Paint.Style.FILL);
+                }
+                if(artMarker.draw(this,c,pos))return;
                 int x=Math.round((w-px(2))*pos);paint.setColor(PINK);c.drawRect(x,mid-px(19),x+px(2),mid+px(19),paint);
             }
         };
@@ -127,25 +166,39 @@ final class TabletPlayer extends FrameLayout {
             speed.setTextSize(13);speed.setTag(rate);speed.setMinHeight(0);
             if(!preserve)speed.setContentDescription(rate<1?"Daycore":"Nightcore");
             if(tag.equals("1×"))speed.setOnLongClickListener(v->{run(p->h.sleeve.tools(p,1,R.string.wave_mods));return true;});
-            rates.addView(speed,new LinearLayout.LayoutParams(0,px(40),tag.equals("1×")?1.25f:1));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,px(40),tag.equals("1×")?1.25f:1);
+            if(rates.getChildCount()>0)lp.setMarginStart(px(4));
+            speed.setHorizontallyScrolling(false);
+            rates.addView(speed,lp);
         }
-        tools.addView(rates,px(Math.max(144,Math.min(206,width*6/10-46))),px(40));
+        tools.addView(rates,px(Math.max(144,Math.min(226,width*6/10-46))),px(40));
         tools.addView(icon(R.drawable.glyph_headphones,19,R.string.wave_mix,()->run(p->h.sleeve.tools(p,0,R.string.wave_mix))),px(43),px(44));
-        volume=new SeekBar(h);volume.setMax(100);volume.setProgressTintList(ColorStateList.valueOf(PINK));
-        volume.setThumbTintList(ColorStateList.valueOf(WHITE));
-        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar s){}
-            public void onStopTrackingTouch(SeekBar s){}
-            public void onProgressChanged(SeekBar s,int n,boolean user){if(user&&player()!=null)player().volume(n/100f);}
-        });
+        volume=volumeSlider();
         tools.addView(volume,stretch());
         tools.addView(icon(R.drawable.glyph_lyrics,20,R.string.wave_lyrics,()->run(p->h.sleeve.tools(p,2,R.string.wave_lyrics))),px(44),px(44));
         tools.addView(icon(R.drawable.glyph_sliders,20,R.string.wave_mods,()->run(p->h.sleeve.tools(p,1,R.string.wave_mods))),px(44),px(44));
+        tools.addView(icon(R.drawable.glyph_queue,20,R.string.wave_queue,()->run(p->h.sleeve.tools(p,3,R.string.wave_queue))),px(44),px(44));
         body.addView(tools,-1,px(55));
         ImageButton zoom=icon(R.drawable.fullscreen,21,R.string.expand_player,this::expand);
         zoom.setBackground(bg(h,0xaa151319,9));
         LayoutParams spot=new LayoutParams(px(44),px(44),Gravity.START|Gravity.TOP);
         spot.setMargins(px(10),px(10),0,0);addView(zoom,spot);
+    }
+    private SeekBar volumeSlider(){
+        SeekBar slider=new SeekBar(h);slider.setMax(100);
+        slider.setProgressTintList(ColorStateList.valueOf(PINK));slider.setThumbTintList(ColorStateList.valueOf(WHITE));
+        slider.setContentDescription(t(R.string.wave_mix));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){}
+            public void onProgressChanged(SeekBar s,int n,boolean user){
+                if(!user||player()==null)return;
+                player().volume(n/100f);
+                SeekBar other=s==volume?theaterVolume:volume;
+                if(other!=null)other.setProgress(n);
+            }
+        });
+        return slider;
     }
     private void analyze(Maps.Track song,Player p){
         if(song.waveform!=null){levels=song.waveform;wave.invalidate();return;}
@@ -174,6 +227,10 @@ final class TabletPlayer extends FrameLayout {
             }
         });
     }
+    private void updateTime(TextView label,int ms){
+        String value=stamp(ms);
+        if(!value.contentEquals(label.getText()))label.setText(value);
+    }
     private final Runnable clock=new Runnable(){
         public void run(){
             Player p=player();
@@ -181,10 +238,18 @@ final class TabletPlayer extends FrameLayout {
             int len=Math.max(1,p.duration()),pos=p.position();
             if(!dragging){
                 if(full==null){
-                    wave.setMax(len);wave.setProgress(pos);elapsed.setText(stamp(pos));total.setText(stamp(len));
-                }else{timeline.setMax(len);timeline.setProgress(pos);from.setText(stamp(pos));to.setText(stamp(len));}
+                    if(wave.getMax()!=len)wave.setMax(len);
+                    wave.setProgress(pos);updateTime(elapsed,pos);updateTime(total,len);
+                }else{
+                    if(timeline.getMax()!=len)timeline.setMax(len);
+                    timeline.setProgress(pos);updateTime(from,pos);updateTime(to,len);
+                }
             }
-            if(p.playing)postDelayed(this,300);
+            if(p.playing){
+                boolean streaming=p.guest!=null&&p.track!=null&&p.track.remote&&wave.hasWindowFocus();
+                if(streaming)wave.invalidate();
+                postDelayed(this,streaming?65:300);
+            }
         }
     };
     void sync(){
@@ -226,6 +291,7 @@ final class TabletPlayer extends FrameLayout {
         repeat.setColorFilter(p!=null&&p.repeatOne?WHITE:p!=null&&p.repeatAll?PINK:MUTED);shuffle.setColorFilter(p!=null&&p.shuffle?PINK:MUTED);
         repeat.setEnabled(allowed);shuffle.setEnabled(allowed);volume.setEnabled(p!=null);wave.setEnabled(allowed);
         volume.setProgress(p==null?100:Math.round(100*p.gain));
+        if(theaterVolume!=null)theaterVolume.setProgress(volume.getProgress());
         for(int i=0;i<rates.getChildCount();i++){
             TextView v=(TextView)rates.getChildAt(i);
             boolean preset=p==null||p.speed==.75f||p.speed==1||p.speed==1.5f;
@@ -269,12 +335,12 @@ final class TabletPlayer extends FrameLayout {
             SYSTEM_UI_FLAG_FULLSCREEN|SYSTEM_UI_FLAG_LAYOUT_STABLE|SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         theater=line(h,true);theater.setGravity(Gravity.CENTER_HORIZONTAL);theater.setPadding(px(16),px(12),px(16),px(6));
         LinearLayout header=line(h,false);
-        LinearLayout modes=line(h,false);modes.setBackground(bg(h,0xb00a0a13,10));
+        LinearLayout modes=line(h,false);
         coverButton=h.button(t(R.string.cover_mode),()->mode(false));visualButton=h.button(t(R.string.spectrum_mode),()->mode(true));
         for(TextView v:new TextView[]{coverButton,visualButton}){
             v.setPadding(px(14),0,px(14),0);v.setCompoundDrawablePadding(px(7));v.setMinHeight(px(42));
             v.setCompoundDrawables(WaveUI.glyph(h,v==coverButton?R.drawable.glyph_drive:R.drawable.glyph_bars,17,WHITE),null,null,null);
-            modes.addView(v);
+            v.setContentDescription(v.getText());modes.addView(v);
         }
         header.addView(modes);header.addView(new Space(h),stretch());
         saveBG=icon(R.drawable.glyph_import,19,R.string.bg_save,()->run(p->h.saveBackground(p.track)));
@@ -301,19 +367,29 @@ final class TabletPlayer extends FrameLayout {
         theater.addView(name,-1,px(47));theater.addView(by,-1,px(30));
         int height=h.getResources().getConfiguration().screenHeightDp;
         theater.addView(spectrum,px(Math.min(860,h.getResources().getConfiguration().screenWidthDp-90)),px(Math.min(150,height/6)));
-        theater.addView(new Space(h),1,px(18));
-        LinearLayout buttons=line(h,false);GradientDrawable pill=bg(h,0x990c0b10,35);pill.setStroke(px(1),0x24ffffff);buttons.setBackground(pill);
+        LinearLayout level=line(h,false);level.setGravity(Gravity.CENTER_VERTICAL);
+        level.setBackground(new Graphite(h,false,24,3));level.setPadding(px(14),0,px(3),0);
+        ImageView speaker=new ImageView(h);speaker.setImageDrawable(Solid.icon(h,4,16,WHITE));
+        level.addView(speaker,px(18),px(18));
+        theaterVolume=volumeSlider();level.addView(theaterVolume,stretch());
+        theater.addView(level,px(132),px(44));
+        LinearLayout buttons=line(h,false);buttons.setBackground(new Graphite(h,false,32,1));
+        buttons.setGravity(Gravity.CENTER);buttons.setPadding(px(5),0,px(5),0);
         ImageButton back=icon(R.drawable.glyph_next,20,R.string.previous_song,()->run(p->p.move(-1)));back.setScaleX(-1);
-        buttons.addView(back,px(63),px(52));toggle=center(46);buttons.addView(toggle,px(46),px(46));
-        buttons.addView(icon(R.drawable.glyph_next,20,R.string.next_song,()->run(p->p.move(1))),px(63),px(52));
+        ImageButton next=icon(R.drawable.glyph_next,20,R.string.next_song,()->run(p->p.move(1)));
+        for(ImageButton step:new ImageButton[]{back,next})
+            step.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24ffffff),null,bg(h,WHITE,28)));
+        buttons.addView(back,px(56),px(54));toggle=center(46);buttons.addView(toggle,px(46),px(46));
+        buttons.addView(next,px(56),px(54));
         theater.addView(buttons,-2,px(64));
         LinearLayout line=line(h,false);from=label(13,true);to=label(13,true);timeline=new SeekBar(h);seek(timeline);
         line.addView(from);line.addView(timeline,stretch());line.addView(to);theater.addView(line,-1,px(48));
-        d.controls(header,buttons,line);
-        d.setContentView(theater);
-        d.setOnDismissListener(v->{full=null;theater=null;poster=null;name=by=from=to=null;timeline=null;toggle=saveBG=null;spectrum=coverButton=visualButton=null;dragging=false;removeCallbacks(clock);clock.run();});
+        d.controls(header,level,buttons,line);
+        stage=new FrameLayout(h);stage.setBackground(h.design.surface());stage.addView(theater,-1,-1);
+        d.setContentView(stage);lyricsWidth(lyricWidth);
+        d.setOnDismissListener(v->{full=null;theater=null;stage=null;theaterVolume=null;poster=null;name=by=from=to=null;timeline=null;toggle=saveBG=null;spectrum=coverButton=visualButton=null;dragging=false;removeCallbacks(clock);clock.run();});
         d.show();mode(false);sync();
     }
     void pause(){removeCallbacks(clock);}
-    void destroy(){pause();if(full!=null)full.dismiss();pool.shutdownNow();}
+    void destroy(){if(lyricsPanel!=null)lyricsPanel.dismiss();pause();if(full!=null)full.dismiss();pool.shutdownNow();}
 }

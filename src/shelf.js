@@ -13,13 +13,15 @@ const shelf=(()=>{
     ['frequent','Часто слушаю','headphones','После первых прослушиваний'],
     ['added','Недавно добавил','plus','Добавьте карты в osu!'],
     ['rediscover','Давно не включал','history','После 14 дней перерыва'],
-    ['unplayed','Ещё не слушал','play','Вы всё послушали']
+    ['unplayed','Ещё не слушал','play','Вы всё послушали'],
+    ['lazerFrequent','Часто играю в lazer','cup','Сыграйте карты в osu!lazer'],
+    ['lazerRecent','Недавно играл в lazer','history','Сыграйте карты в osu!lazer']
   ]
   function save(next){
     try{
       localStorage.playlists=JSON.stringify(next)
       window.dispatchEvent(new Event('wave-playlists-saved'))
-      window.dispatchEvent(new Event('connect-library'))
+      window.dispatchEvent(new CustomEvent('connect-library',{detail:'playlists'}))
       return true
     }
     catch{
@@ -142,9 +144,9 @@ const shelf=(()=>{
     if(!t.ref||!change(selected,{songs:selected.songs.filter(row=>row!==t.ref)}))return
     render(true)
   }
-  function button(t){
+  function button(row){
     const removeHere=personal()
-    const b=tournaments.button(removeHere?'close':'addTrack',removeHere?'Убрать из плейлиста':'В плейлист',()=>removeHere?remove(t):choose(t))
+    const b=tournaments.button(removeHere?'close':'addTrack',removeHere?'Убрать из плейлиста':'В плейлист',()=>removeHere?remove(row.track):choose(row.track))
     b.classList.add('playlistAction')
     return b
   }
@@ -189,9 +191,11 @@ const shelf=(()=>{
   function gallery(root){
     artistView.gallery(root)
     const grid=tag('div','','mixGrid'),data=account.mixes()
+    const hasLazer=!!(data.lazerFrequent?.length||data.lazerRecent?.length)
     root.append(tag('h2',tr('Умные миксы')),grid)
     for(const [mix,name,shape,hint] of mixes){
-      const songs=data[mix],b=tag('button','','mixTile')
+      if((mix==='lazerFrequent'||mix==='lazerRecent')&&!hasLazer)continue
+      const songs=data[mix]||[],b=tag('button','','mixTile')
       b.dataset.mix=mix
       const text=tag('div','','meta'),art=tag('div','','mixArt')
       art.innerHTML=icon(shape)
@@ -306,10 +310,70 @@ const shelf=(()=>{
     if(adding)name.focus()
     else confirm.focus()
   }
+  const initialOwner=localStorage.listeningOwner
+  let linkedCollections,missingTracks,unavailable=[]
+  function pendingRows(){
+    try{
+      const data=JSON.parse(localStorage.wavePendingTracks||'[]')
+      if(Array.isArray(data))return data.filter(r=>Number.isSafeInteger(r?.setId)&&r.setId>0).map(music.ref)
+    }catch{}
+    return []
+  }
+  unavailable=pendingRows()
+  function cloudCollections(){
+    return linkedCollections??=JSON.parse(localStorage.waveCollections||'[]')
+  }
+  function addLinkedCollections(){
+    const groups=cloudCollections()
+    if(!groups.length)return
+    const local=new Set(collections.map(c=>c.source+':'+c.name))
+    const resolve=music.index(all)
+    for(const group of groups){
+      const key=group.source+':'+group.name
+      if(local.has(key))continue
+      const songs=music.distinct(group.songs.map(resolve).filter(Boolean))
+      collections.push({id:'cloud:'+key,source:group.source,name:group.name,count:group.songs.length,songs,linked:true})
+    }
+  }
+  function findMissing(rows){
+    if(!rows.length)return []
+    const resolve=music.index(all)
+    return rows.filter(row=>resolve(row)?.source==='превью')
+  }
+  function showMissing(rows){
+    missingTracks=null
+    unavailable=findMissing(rows)
+    // A small offline cache only. Large / incomplete catalogs remain safe
+    // on the server and are rechecked on login without filling localStorage.
+    try{
+      if(!unavailable.length||unavailable.length>2500)localStorage.removeItem('wavePendingTracks')
+      else localStorage.wavePendingTracks=JSON.stringify(unavailable)
+    }catch{localStorage.removeItem('wavePendingTracks')}
+  }
+  function reloadPersonal(switched,rows){
+    showMissing(rows||pendingRows())
+    const before=new Map(playlists.map(p=>[p.name,p]))
+    const saved=JSON.parse(localStorage.playlists||'[]')
+    playlists.length=0
+    for(const p of saved)playlists.push(!switched&&before.has(p.name)?Object.assign(before.get(p.name),p):p)
+    fav.clear()
+    for(const key of JSON.parse(localStorage.favorites||'[]'))fav.add(key)
+    for(const key of Object.keys(previewLikes))delete previewLikes[key]
+    Object.assign(previewLikes,JSON.parse(localStorage.previewLikes||'{}'))
+    linkedCollections=null
+    collections=collections.filter(c=>!c.linked)
+    addLinkedCollections()
+    if(switched&&['playlists','collections'].includes(filter))selected=null
+    window.dispatchEvent(new Event('wave-playlists-saved'))
+    if(['playlists','collections','fav','artist','Все'].includes(filter))render(true)
+    update()
+  }
   function syncCollections(lists,byPath){
     collectionsLoaded=true
+    if(unavailable.length)showMissing(unavailable)
     collections=lists.map(c=>({...c,songs:music.distinct(c.songs.map(audio=>byPath.get(audio)).filter(Boolean))}))
       .sort((a,b)=>collator.compare(a.name,b.name))
+    addLinkedCollections()
     if(filter==='collections'&&selected){
       selected=collections.find(c=>c.id===selected.id)
       if(!selected)$('query').value=collectionSearch
@@ -368,6 +432,7 @@ const shelf=(()=>{
     const landing=albums||!lib&&!owc&&!selected,game=page==='collections',browsing=game&&landing
     for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.page===(page==='artist'?'Все':page))
     $('artistResult').hidden=true
+    if(page!=='artist')artistView?.leave()
     $('artistPane').hidden=page!=='artist'
     $('artistNote').hidden=true
     $('officialAlbums').hidden=true
@@ -436,9 +501,13 @@ const shelf=(()=>{
       const remaining=Object.values(previewLikes).filter(row=>!keys.has(music.favoriteKey(row)))
       return local.concat(remaining.map(music.index(all)).filter(Boolean))
     }
+    if(!selected&&filter==='Все'&&unavailable.length){
+      missingTracks??=unavailable.map(music.index(all)).filter(Boolean)
+      return all.concat(missingTracks)
+    }
     if(!selected)return all
     if(filter==='artist')return artistView.songs(selected,localOnly)
-    if(selected.mix)return account.mixes()[selected.mix]
+    if(selected.mix)return account.mixes()[selected.mix]||[]
     if(filter==='collections')return selected.songs
     const resolve=music.index(all)
     let missing=0
@@ -595,5 +664,73 @@ const shelf=(()=>{
     }
   }
   const featuredArtist=()=>filter==='artist'&&artists.featuredId(selected.name)?selected.name:null
-  return {init,layout,tracks,button,group,personal,navigate,performer,artistResult,featuredArtist,updateArtistPlays,syncCollections,queueOrigin,queueLabel,emptyList:()=>personal()&&!selected.songs.length}
+  // Keys live only in this renderer. They survive edits but cannot follow an owner change.
+  const linkIds=new WeakMap()
+  function linkedLists(){
+    if(!playlists.length)return []
+    const resolve=music.index(all)
+    return playlists.map(p=>{
+      if(!linkIds.has(p))linkIds.set(p,crypto.randomUUID())
+      return {key:linkIds.get(p),name:p.name,cover:p.cover,
+        songs:p.songs.map(row=>resolve(row)?.audio||null)}
+    })
+  }
+  async function editFromPhone(edit){
+    if(edit.op==='favorite'){
+      const track=all.find(t=>t.audio===edit.audio)
+      if(!track||typeof edit.liked!=='boolean')return false
+      if(!!music.contains(fav,track)!==edit.liked)favorite(track)
+      return !!music.contains(fav,track)===edit.liked
+    }
+    if(!edit.key)return renameFromPhone(edit.from,edit.to)
+    const p=playlists.find(row=>linkIds.get(row)===edit.key)
+    if(!p||p.name!==edit.from)return false
+    const valid=()=>playlists.includes(p)&&p.name===edit.from&&!($('nameList').open&&editing===p)
+    if(edit.op==='rename')return valid()&&renameFromPhone(edit.from,edit.to)
+    let update
+    if(edit.op==='cover'){
+      if((p.cover||'')!==edit.before)return false
+      let cover
+      if(edit.jpeg){
+        let bitmap
+        try{
+          const bytes=Uint8Array.from(atob(edit.jpeg),char=>char.charCodeAt(0))
+          bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
+          const canvas=document.createElement('canvas')
+          canvas.width=canvas.height=$('coverCrop').width
+          canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height)
+          cover=canvas.toDataURL('image/webp',.87)
+          if(!cover.startsWith('data:image/webp;base64,'))return false
+        }finally{bitmap?.close()}
+      }
+      if((p.cover||'')!==edit.before)return false
+      update={cover}
+    }else if(edit.op==='tracks'){
+      const resolve=music.index(all)
+      const byAudio=new Map(all.map(t=>[t.audio,t]))
+      const add=edit.add.map(audio=>byAudio.get(audio))
+      if(add.some(t=>!t))return false
+      const remove=new Set(edit.remove)
+      const songs=p.songs.filter(row=>!remove.has(resolve(row)?.audio))
+      const keys=usedKeys({songs},resolve)
+      for(const song of add)if(!keys.has(music.playlistKey(song))){
+        keys.add(music.playlistKey(song))
+        songs.push(music.ref(song))
+      }
+      if(songs.length>50000)return false
+      update={songs}
+    }else return false
+    if(!valid()||Date.now()>edit.deadline||!change(p,update))return false
+    if(filter==='playlists')render(true)
+    return true
+  }
+  function renameFromPhone(from,to){
+    const matches=playlists.filter(p=>p.name===from)
+    if(matches.length!==1||$('nameList').open||typeof to!=='string'||!to.trim()||to.length>54||
+       playlists.some(p=>p!==matches[0]&&p.name.toLowerCase()===to.toLowerCase()))return false
+    if(!change(matches[0],{name:to}))return false
+    if(filter==='playlists')render(true)
+    return true
+  }
+  return {linkedLists,editFromPhone,renameFromPhone,init,initialOwner,reloadPersonal,cloudCollections,layout,tracks,button,group,personal,navigate,performer,artistResult,featuredArtist,updateArtistPlays,syncCollections,queueOrigin,queueLabel,activeMix:()=>filter==='playlists'&&selected?.mix||'',emptyList:()=>personal()&&!selected.songs.length}
 })()

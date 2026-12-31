@@ -2,8 +2,82 @@ package com.tohrumeow.osuwave.preview;
 
 import java.io.*;
 import java.util.function.*;
+import java.util.ArrayDeque;
+import java.util.concurrent.*;
 
 final class LanDownload {
+    interface Fetch {void download(int index,File file)throws Exception;}
+    interface Store {void accept(int index,File file)throws Exception;}
+    // Only the two live slots own temporary files. The caller commits them in
+    // selection order on the library thread, even if the second finishes first.
+    static void batch(int count,boolean parallel,File cache,BooleanSupplier closed,
+                      Fetch fetch,Store store)throws Exception{
+        if(!parallel||count<2){
+            for(int i=0;i<count&&!closed.getAsBoolean();i++){
+                File file=File.createTempFile("wave-",".zip",cache);
+                try{
+                    fetch.download(i,file);
+                    if(!closed.getAsBoolean())store.accept(i,file);
+                }finally{file.delete();}
+            }
+            return;
+        }
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        java.util.concurrent.atomic.AtomicBoolean stopped=new java.util.concurrent.atomic.AtomicBoolean();
+        class Part {
+            final int index;
+            final File file;
+            final Future<?> job;
+            Part(int i)throws IOException{
+                index=i;
+                file=File.createTempFile("wave-",".zip",cache);
+                job=pool.submit(()->{
+                    try{
+                        if(!stopped.get()&&!closed.getAsBoolean())fetch.download(index,file);
+                        return null;
+                    }finally{if(stopped.get())file.delete();}
+                });
+            }
+        }
+        ArrayDeque<Part> slots=new ArrayDeque<>(2);
+        try{
+            int next=0;
+            while(!closed.getAsBoolean()&&(next<count||!slots.isEmpty())){
+                while(next<count&&slots.size()<2)slots.addLast(new Part(next++));
+                Part first=slots.getFirst();
+                try{first.job.get();}
+                catch(ExecutionException e){
+                    if(e.getCause() instanceof Exception)throw (Exception)e.getCause();
+                    throw new IOException(e.getCause());
+                }
+                if(closed.getAsBoolean())break;
+                store.accept(first.index,first.file);
+                first.file.delete();
+                slots.removeFirst();
+            }
+        }finally{
+            stopped.set(true);
+            for(Part part:slots)part.job.cancel(true);
+            pool.shutdownNow();
+            for(Part part:slots)part.file.delete();
+        }
+    }
+
+    // Only an explicit empty response requests AAC fallback. A broken
+    // connection must not turn a partial archive into a valid download.
+    static boolean original(Read read,BooleanSupplier closed,String route,File file)throws Exception{
+        for(int attempt=0;;attempt++){
+            if(closed.getAsBoolean()||Thread.currentThread().isInterrupted())throw new IOException();
+            try(FileOutputStream out=new FileOutputStream(file)){
+                int n=read.fetch(route,out,32*1048576);
+                if(file.length()!=n)throw new EOFException();
+                return n>0;
+            }catch(IOException e){
+                if(attempt>0||closed.getAsBoolean()||Thread.currentThread().isInterrupted())throw e;
+                Thread.sleep(300);
+            }
+        }
+    }
     interface Read {int fetch(String path,OutputStream out,int limit)throws IOException;}
     // The local HTTPS endpoint accepts the entire ZIP. A peer can only serve chunks.
     static void copy(Read read,BooleanSupplier closed,String path,int bytes,boolean local,

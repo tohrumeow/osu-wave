@@ -1,0 +1,278 @@
+[
+  {
+    "name": "osu!wave",
+    "items": [
+      {
+        "id": "line",
+        "label": "Line"
+      },
+      {
+        "id": "pippi",
+        "label": "Pippi"
+      },
+      {
+        "id": "headphones",
+        "label": "Headphones"
+      },
+      {
+        "id": "whitecat",
+        "label": "WhiteCat"
+      },
+      {
+        "id": "pekora",
+        "label": "Pekora"
+      },
+      {
+        "id": "frog",
+        "label": "Frog"
+      },
+      {
+        "id": "luna",
+        "label": "Luna"
+      }
+    ]
+  },
+  {
+    "name": "osu!taiko",
+    "items": [
+      {
+        "id": "don",
+        "label": "Don"
+      },
+      {
+        "id": "kat",
+        "label": "Kat"
+      }
+    ]
+  },
+  {
+    "name": "Chibi",
+    "items": [
+      {
+        "id": "hatsune-miku",
+        "label": "Hatsune Miku"
+      },
+      {
+        "id": "hatsune-miku-smile",
+        "label": "Hatsune Miku (Smile)"
+      },
+      {
+        "id": "kasane-teto",
+        "label": "Kasane Teto"
+      },
+      {
+        "id": "hitori-gotoh",
+        "label": "Hitori Gotoh"
+      },
+      {
+        "id": "gawr-gura",
+        "label": "Gawr Gura"
+      },
+      {
+        "id": "gawr-gura-grin",
+        "label": "Gawr Gura (Grin)"
+      },
+      {
+        "id": "uruha-rushia",
+        "label": "Uruha Rushia"
+      }
+    ]
+  },
+  {
+    "name": "Touhou Project",
+    "items": [
+      {
+        "id": "reimu-hakurei",
+        "label": "Reimu Hakurei"
+      },
+      {
+        "id": "marisa-kirisame",
+        "label": "Marisa Kirisame"
+      },
+      {
+        "id": "sakuya-izayoi",
+        "label": "Sakuya Izayoi"
+      },
+      {
+        "id": "flandre-scarlet",
+        "label": "Flandre Scarlet"
+      },
+      {
+        "id": "remilia-scarlet",
+        "label": "Remilia Scarlet"
+      },
+      {
+        "id": "cirno",
+        "label": "Cirno"
+      },
+      {
+        "id": "youmu-konpaku",
+        "label": "Youmu Konpaku"
+      }
+    ]
+  },
+  {
+    "name": "Genshin Impact",
+    "items": [
+      {
+        "id": "hu-tao",
+        "label": "Hu Tao"
+      },
+      {
+        "id": "keqing",
+        "label": "Keqing"
+      },
+      {
+        "id": "furina",
+        "label": "Furina"
+      },
+      {
+        "id": "raiden-shogun",
+        "label": "Raiden Shogun"
+      },
+      {
+        "id": "nahida",
+        "label": "Nahida"
+      },
+      {
+        "id": "zhongli",
+        "label": "Zhongli"
+      }
+    ]
+  },
+  {
+    "name": "Re:Zero",
+    "items": [
+      {
+        "id": "rem",
+        "label": "Rem"
+      },
+      {
+        "id": "ram",
+        "label": "Ram"
+      },
+      {
+        "id": "subaru-natsuki",
+        "label": "Subaru Natsuki"
+      },
+      {
+        "id": "emilia",
+        "label": "Emilia"
+      },
+      {
+        "id": "beatrice",
+        "label": "Beatrice"
+      }
+    ]
+  },
+  {
+    "name": "Murder Drones",
+    "items": [
+      {
+        "id": "uzi",
+        "label": "Uzi"
+      },
+      {
+        "id": "n",
+        "label": "N"
+      },
+      {
+        "id": "v",
+        "label": "V"
+      },
+      {
+        "id": "j",
+        "label": "J"
+      },
+      {
+        "id": "cyn",
+        "label": "Cyn"
+      },
+      {
+        "id": "doll",
+        "label": "Doll"
+      }
+    ]
+  },
+  {
+    "name": "The Amazing Digital Circus",
+    "items": [
+      {
+        "id": "pomni",
+        "label": "Pomni"
+      },
+      {
+        "id": "jax",
+        "label": "Jax"
+      },
+      {
+        "id": "ragatha",
+        "label": "Ragatha"
+      },
+      {
+        "id": "caine",
+        "label": "Caine"
+      },
+      {
+        "id": "gangle",
+        "label": "Gangle"
+      },
+      {
+        "id": "kinger",
+        "label": "Kinger"
+      }
+    ]
+  },
+  {
+    "name": "Touhou · Railgun",
+    "items": [
+      {
+        "id": "patchouli-knowledge",
+        "label": "Patchouli Knowledge"
+      },
+      {
+        "id": "mikoto-misaka",
+        "label": "Mikoto Misaka"
+      }
+    ]
+  },
+  {
+    "name": "Frieren",
+    "items": [
+      {
+        "id": "frieren",
+        "label": "Frieren"
+      },
+      {
+        "id": "frieren-cat",
+        "label": "Frieren (Cat)"
+      }
+    ]
+  },
+  {
+    "name": "Madoka Magica",
+    "items": [
+      {
+        "id": "homura-akemi",
+        "label": "Homura Akemi"
+      },
+      {
+        "id": "madoka-kaname",
+        "label": "Madoka Kaname"
+      }
+    ]
+  },
+  {
+    "name": "Dragon Maid",
+    "items": [
+      {
+        "id": "tohru",
+        "label": "Tohru"
+      },
+      {
+        "id": "kanna-kamui",
+        "label": "Kanna Kamui"
+      }
+    ]
+  }
+]

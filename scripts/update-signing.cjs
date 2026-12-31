@@ -50,4 +50,4 @@ async function signFile(file,meta,key=releaseKey()){
   console.log('Signed',asset.tag,asset.name)
 }
 if(require.main===module&&process.argv[2]==='init')initialize()
-module.exports={signFile,releaseKey,configured:!!vault&&fs.existsSync(vault)}
+module.exports={signFile,releaseKey,dpapi,configured:!!vault&&fs.existsSync(vault)}

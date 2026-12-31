@@ -17,6 +17,8 @@ final class MapBrowser extends Dialog {
         super(h,android.R.style.Theme_Material_NoActionBar);
         home=h;app=library;set=id;
         LinearLayout root=line(h,true),bar=line(h,false);
+        WaveUI.edge(getWindow());WaveUI.insets(h,root,0,0);
+        bar.setPadding(dp(h,16),0,dp(h,16),0);
         root.setBackground(h.design.surface());
         bar.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(bar,-1,dp(h,52));

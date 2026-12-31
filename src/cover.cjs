@@ -23,4 +23,11 @@ async function save(track,cover,choose){
   if(path.resolve(destination).toLowerCase()!==source.toLowerCase())await fs.copyFile(source,destination)
   return 'saved'
 }
-module.exports={save,format}
+// Only indexed artwork is eligible for export or a Local API response.
+function selected(index,audio,cover,owner=audio){
+  const track=index.get(audio),source=index.get(owner)
+  if(!track||!source||typeof cover!=='string'||!cover.startsWith('file:///'))return
+  if(source.cover!==cover&&!source.otherCovers?.includes(cover))return
+  return track.cover===cover?track:{...track,cover}
+}
+module.exports={save,format,selected}

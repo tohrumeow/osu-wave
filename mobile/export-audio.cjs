@@ -11,18 +11,32 @@ const rates = [64,96,128]
 const formats = 'mp3,ogg,wav,flac,aac,mov,mp4,m4a,3gp,3g2,mj2,aiff'
 
 // Classic ZIP, stored entries only. Names are generated locally, never taken from metadata.
+// Stored ZIP sizes are exact before reading audio. A connected client can
+// accept the transfer before the desktop has copied any of those files.
+function zipSize(entries){
+  return entries.reduce((sum,[name,data])=>sum+76+2*name.length+data.length,22)
+}
 function writeZip(filename, entries, offsets = {}) {
   assert(entries.length<=4096)
   const headers = []
   let offset = 0
-  const fd = fs.openSync(filename,'wx',0o600)
+  const memory=Buffer.isBuffer(filename)
+  const fd = memory?null:fs.openSync(filename,'wx',0o600)
+  function write(bytes,at){
+    if(memory)bytes.copy(filename,at)
+    else fs.writeFileSync(fd,bytes)
+  }
   try {
-    for (const [name,data] of entries) {
+    for (const [name,source] of entries) {
       assert(/^(?:[0-9]{6}\/)?[a-z0-9-]+\.[a-z0-9]+$/.test(name))
       const local = Buffer.alloc(30+name.length)
       local.writeUInt32LE(0x04034b50)
       local.writeUInt16LE(20,4)
       local.writeUInt16LE(33,12) // 1980-01-01
+      // A lazy entry can read straight into its final place in the active part.
+      const dest=memory?filename.subarray(offset+local.length,offset+local.length+source.length):null
+      const data=Buffer.isBuffer(source)||source instanceof Uint8Array?source:source.read(dest)
+      assert(data.length===source.length)
       local.writeUInt32LE(crc32(data),14)
       local.writeUInt32LE(data.length,18)
       local.writeUInt32LE(data.length,22)
@@ -35,10 +49,10 @@ function writeZip(filename, entries, offsets = {}) {
       header.writeUInt32LE(offset,42)
       header.write(name,46)
       headers.push(header)
-      fs.writeFileSync(fd,local)
+      write(local,offset)
       if(name==='audio.m4a') offsets.audio=offset+local.length
       if(name==='cover.jpg') offsets.cover=offset+local.length
-      fs.writeFileSync(fd,data)
+      if(data!==dest)write(data,offset+local.length)
       offset += local.length + data.length
     }
     const central = Buffer.concat(headers)
@@ -48,10 +62,11 @@ function writeZip(filename, entries, offsets = {}) {
     end.writeUInt16LE(entries.length,10)
     end.writeUInt32LE(central.length,12)
     end.writeUInt32LE(offset,16)
-    fs.writeFileSync(fd,central)
-    fs.writeFileSync(fd,end)
+    write(central,offset)
+    write(end,offset+central.length)
+    if(memory)assert.equal(offset+central.length+22,filename.length)
     return offsets.audio
-  } finally { fs.closeSync(fd) }
+  } finally { if(fd!==null)fs.closeSync(fd) }
 }
 
 function local(url) {
@@ -74,7 +89,7 @@ function duration(file) {
   const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(ffmpeg(file,formats,[],true))
   return m ? +m[1]*3600 + +m[2]*60 + +m[3] : null
 }
-function charts(row,cover) {
+function charts(row,cover,audio='audio.m4a',image='cover.jpg') {
   const meta = track(row)
   const unique = new Map()
   for(const diff of [row,...(row.charts || [])]){
@@ -83,10 +98,10 @@ function charts(row,cover) {
     if(!ids || (!ids.mapId && diff!==row)) continue
     const key = (ids.setId||0)+'/'+(ids.mapId||0)
     unique.set(key,Buffer.from([
-      'osu file format v14','[General]','AudioFilename: audio.m4a','WaveCompact:1',
+      'osu file format v14','[General]','AudioFilename: '+audio,'WaveCompact:1',
       Number.isInteger(diff.mode)&&diff.mode>=0&&diff.mode<4?'Mode:'+diff.mode:'','[Metadata]',
       'Title:'+meta.title,'Artist:'+meta.artist,'BeatmapSetID:'+(ids.setId||0),
-      'BeatmapID:'+(ids.mapId||0),'[Events]',cover?'0,0,"cover.jpg",0,0':'','[HitObjects]',''
+      'BeatmapID:'+(ids.mapId||0),'[Events]',cover?'0,0,"'+image+'",0,0':'','[HitObjects]',''
     ].join('\r\n')))
   }
   return [...unique.values()].map((data,n)=>['map-'+n+'.osu',data])
@@ -128,17 +143,21 @@ function plan(index,backup,onlyFavorites=false) {
 }
 
 // Each volume opens independently. Keep each recording and its charts together.
-function volumes(out,payload,target=96*MB) {
+function volumes(out,payload,target=96*MB,onPart) {
   let pending = payload ? [['catalog.waveindex',Buffer.from(payload)]] : []
   let bytes = pending[0]?.[1].length || 0
   let part = 0, songs = 0
   function flush() {
     if (!songs) return
-    const base=path.join(out,'Phone-'+String(++part).padStart(4,'0'))
-    try {
-      writeZip(base+'.part',pending)
-      fs.renameSync(base+'.part',base+'.zip')
-    } finally { fs.rmSync(base+'.part',{force:true}) }
+    part++
+    if(onPart)onPart(pending,zipSize(pending))
+    else{
+      const base=path.join(out,'Phone-'+String(part).padStart(4,'0'))
+      try {
+        writeZip(base+'.part',pending)
+        fs.renameSync(base+'.part',base+'.zip')
+      } finally { fs.rmSync(base+'.part',{force:true}) }
+    }
     pending=[]
     bytes=0
     songs=0
@@ -237,4 +256,4 @@ function run(argv) {
 }
 
 if(require.main===module) run(process.argv.slice(2))
-module.exports={plan,charts,writeZip,volumes}
+module.exports={plan,charts,writeZip,volumes,zipSize}

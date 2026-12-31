@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto')
 
 // Only hash files already in the main process's local library. A peer can never
 // request a file path, a file read, or a copy of the guest's fingerprint.
-function create(index,capacity=64){
+function create(index,capacity=64,highWaterMark=64*1024){
   const cache=new Map()
   let pending=Promise.resolve()
   const limit=256*1024*1024
@@ -18,7 +18,7 @@ function create(index,capacity=64){
     if(hit?.stamp===stamp)return hit.hash
     const sum=createHash('sha256')
     let bytes=0
-    for await(const part of fs.createReadStream(path)){
+    for await(const part of fs.createReadStream(path,{highWaterMark})){
       bytes+=part.length
       if(bytes>info.size)return
       sum.update(part)

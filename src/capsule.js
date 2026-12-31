@@ -8,7 +8,8 @@ const capsuleView=(()=>{
   const systemTheme=()=>system?.matches?'light':'graphite'
   system?.addEventListener('change',()=>{
     const pill=document.getElementById('pill')
-    if(pill.dataset.system==='true')pill.dataset.theme=systemTheme()
+    // The persistent playback document also loads this module, without a pill.
+    if(pill?.dataset.system==='true')pill.dataset.theme=systemTheme()
   })
   const choices={frame:['pill','soft','square'],backdrop:['plain','fade','full'],jacket:['none','cover','record'],wave:['off','static','meter','progress'],text:['off','title','both']}
   function parts(value){
@@ -25,7 +26,8 @@ const capsuleView=(()=>{
       Number.isFinite(value?.position)?'free':'right'
     const finish=['auto','Desktop','Classic','Vinyl'].includes(value?.finish)?value.finish:null
     const selected=Object.fromEntries(Object.entries(choices).filter(([k,list])=>list.includes(value?.parts?.[k])).map(([k])=>[k,value.parts[k]]))
-    return {...(Object.keys(selected).length?{parts:selected}:{}),...(finish?{finish}:{}),size,align,theme:themes.includes(value?.theme)?value.theme:'cover',
+    const panel=['gap','above'].includes(value?.panel)?value.panel:null
+    return {...(panel?{panel}:{}),...(Object.keys(selected).length?{parts:selected}:{}),...(finish?{finish}:{}),size,align,theme:themes.includes(value?.theme)?value.theme:'cover',
       color:typeof value?.color==='string'&&/^#[a-fA-F0-9]{6}$/.test(value.color)?value.color:'#584873',
       position:positions[align]??Math.max(0,Math.min(100,Math.round(value.position)))}
   }
@@ -74,15 +76,16 @@ const capsuleView=(()=>{
     handle.onpointerdown=e=>{
       if(!e.isPrimary||e.button!==0)return
       dragged=false
-      const {travel,position}=origin()
+      const {travel,position,vertical}=origin()
       if(!(travel>0))return
-      start={x:e.screenX,travel,position,last:position}
+      const axis=vertical?'screenY':'screenX'
+      start={axis,offset:e[axis],travel,position,last:position}
       handle.setPointerCapture(e.pointerId)
     }
     handle.onlostpointercapture=()=>{start=null}
     handle.onpointermove=e=>{
       if(!start||!handle.hasPointerCapture(e.pointerId))return
-      const delta=e.screenX-start.x
+      const delta=e[start.axis]-start.offset
       if(!dragged&&Math.abs(delta)<4)return
       dragged=true
       const next=Math.max(0,Math.min(100,Math.round(start.position+100*delta/start.travel)))
@@ -106,8 +109,11 @@ const capsuleView=(()=>{
     const mini=document.getElementById('barMini')
     for(let i=0;i<5;i++){
       const bar=mini.children[i]
-      if(levels)bar.style.transform='scaleY('+Math.max(.14,...levels.slice(i*4,i*4+4).map(n=>n/255))+')'
-      else bar.style.removeProperty('transform')
+      if(levels){
+        let peak=.14
+        for(let j=i*4;j<Math.min(levels.length,i*4+4);j++)peak=Math.max(peak,levels[j]/255)
+        bar.style.transform='scaleY('+peak+')'
+      }else bar.style.removeProperty('transform')
     }
     const bars=wave.children
     for(let i=0;i<bars.length;i++){
@@ -116,10 +122,11 @@ const capsuleView=(()=>{
       bar.classList.toggle('elapsed',(i+.5)/bars.length<=progress)
     }
   }
-  return {sizes,read,draw,drag,track,parts,signal,needsMeter,bands}
+  // Compositor transitions bridge samples without sending IPC on every frame.
+  return {sampleMs:40,sizes,read,draw,drag,track,parts,signal,needsMeter,bands}
 })()
 if(typeof module!=='undefined')module.exports=capsuleView
-if(typeof document!=='undefined'){
+if(typeof document!=='undefined'&&document.getElementById('pill')){
   document.getElementById('pill').innerHTML=`
     <div id="jacketDisc" aria-hidden="true"></div>
     <div id="islandFace" aria-hidden="true">

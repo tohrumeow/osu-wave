@@ -8,9 +8,19 @@ function appearance(value){
   display=capsuleView.read(value)
   capsuleView.draw(display)
 }
+let exitId=0
+capsule.exit(id=>{
+  exitId=id
+  $('pill').classList.toggle('leaving',id!==0)
+})
+$('pill').addEventListener('transitionend',e=>{
+  if(exitId&&e.target===$('pill')&&e.propertyName==='opacity'&&getComputedStyle(e.target).opacity==='0')
+    capsule.action('faded',exitId)
+})
 capsule.style(appearance)
 capsule.signal(capsuleView.signal)
 capsuleView.drag($('barReturn'),()=>({
+  vertical:document.documentElement.dataset.vertical==='true',
   travel:Number(document.documentElement.style.getPropertyValue('--pill-travel')),
   position:Number(document.documentElement.style.getPropertyValue('--pill-position')||display.position)
 }),position=>capsule.action('position',position))

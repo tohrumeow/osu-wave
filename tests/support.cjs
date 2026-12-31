@@ -292,6 +292,12 @@ test('Support is linked from all three languages and all apps',()=>{
     }
     assert.ok(support.includes('class="feedback starLink" href="https://github.com/tohrumeow/osu-wave"'))
   }
-  for(const file of ['src/main.cjs','mobile/android/src/MobileDesign.java','mobile/ios/Sources/Wave.swift'])
+  // Desktop shares a locale-aware, allowlisted handler with Extensions.
+  const desktop=fs.readFileSync('src/main.cjs','utf8')
+  for(const lang of ['en','ru','ja'])assert.ok(desktop.includes("'support-"+lang+"'"))
+  assert.ok(desktop.includes("const [page,locale]=cmd.split('-')"))
+  assert.ok(desktop.includes("'https://tohrumeow.github.io/osu-wave/'+(locale==='en'?'':locale+'/')+page+'/'"))
+  assert.ok(fs.readFileSync('src/settings.js','utf8').includes("player.window('support-'+siteLocale())"))
+  for(const file of ['mobile/android/src/MobileDesign.java','mobile/ios/Sources/Wave.swift'])
     assert.match(fs.readFileSync(file,'utf8'),/tohrumeow\.github\.io\/osu-wave\/.*support\//)
 })

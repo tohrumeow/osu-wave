@@ -428,6 +428,8 @@ test('folder diagnostics survive a cache restore, disk disconnect and recovery',
   const original=await library.refresh([root])
   const info=original.sourceInfo[0]
   assert.deepEqual([info.tracks,info.maps,info.type,info.skipped.audio],[1,2,'stable',1])
+  assert.equal(info.skipped.missing[0].audio,'missing.mp3')
+  assert.equal(info.skipped.missing[0].file,path.join('map','c.osu'))
   await library.save([root],cache)
   await library.refresh([])
   assert.deepEqual((await library.restore([root],cache)).sourceInfo[0],info)
@@ -574,6 +576,145 @@ test('sync only dirty sources, retain tracks during read failure, clean up remov
   assert.equal((await library.refresh(['stable'])).tracks.length,1)
   assert.equal(callbacks.has('lazer'),false)
 })
+test('fast start has no idle scan, tracks live edits and checks the game database', {timeout:10000},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wave-quick-'))
+  const songs=path.join(root,'Songs'),folder=path.join(songs,'Song')
+  const map=path.join(folder,'map.osu'),cache=path.join(root,'cache.json')
+  fs.mkdirSync(folder,{recursive:true})
+  fs.writeFileSync(map,'AudioFilename:song.mp3\nTitle:Initial')
+  fs.writeFileSync(path.join(folder,'song.mp3'),'a')
+  const roots=[songs]
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const storage={isEncryptionAvailable:()=>true,encryptString:text=>Buffer.from(text),decryptString:data=>data.toString()}
+  const initial=createLibrary(()=>{},undefined,undefined,storage)
+  await initial.restore(roots,cache)
+  await initial.refresh(roots)
+  await initial.save(roots,cache)
+  initial.close()
+  const fast=createLibrary(()=>{},()=>assert.fail('unexpected scanner'))
+  assert.equal((await fast.restore(roots,cache)).tracks[0].title,'Initial')
+  assert.equal(fast.fastStart(roots),true)
+  fast.close()
+  const request=Promise.withResolvers()
+  const reopened=createLibrary(request.resolve,undefined,undefined,storage)
+  t.after(()=>reopened.close())
+  await reopened.restore(roots,cache)
+  assert.equal(reopened.fastStart(roots),true)
+  assert.equal(reopened.trustedIndex(),true)
+  reopened.verify()
+  assert.equal(await reopened.refresh(roots,true),undefined)
+  fs.appendFileSync(map,' edited')
+  await request.promise
+  assert.equal((await reopened.refresh(roots,true)).tracks[0].title,'Initial edited')
+  await reopened.save(roots,cache)
+  reopened.close()
+  fs.appendFileSync(cache,' ')
+  const modified=createLibrary(()=>{},undefined,undefined,storage)
+  await modified.restore(roots,cache)
+  assert.equal(modified.trustedIndex(),false)
+  modified.close()
+  fs.writeFileSync(path.join(root,'osu!.db'),'new')
+  const changed=createLibrary(()=>{})
+  await changed.restore(roots,cache)
+  assert.equal(changed.fastStart(roots),false)
+  changed.close()
+})
+test('restart: only read new or edited stable sets, reconcile deletion and repair damaged index',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wave-restart-'))
+  const file=path.join(root,'library.json'),roots=[root]
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  function put(n,title){
+    const folder=path.join(root,'Songs',String(n))
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(path.join(folder,'audio.mp3'),'a')
+    fs.writeFileSync(path.join(folder,'chart.osu'),'AudioFilename:audio.mp3\nTitle:'+title)
+  }
+  async function boot(manual=false){
+    const lib=createLibrary(()=>{})
+    try{
+      await lib.restore(roots,file)
+      const result=await lib.refresh(roots,false,undefined,undefined,!manual)
+      assert.deepEqual(result.errors,[])
+      await lib.save(roots,file)
+      return result
+    }finally{lib.close()}
+  }
+  for(let n=0;n<100;n++)put(n,'Track '+n)
+  const initial=await boot()
+  const same=await boot()
+  assert.equal(same.sourceInfo[0].reused,100)
+  assert.deepEqual(same.tracks,initial.tracks)
+  fs.appendFileSync(path.join(root,'Songs','1','chart.osu'),' updated')
+  fs.rmSync(path.join(root,'Songs','2'),{recursive:true})
+  put(100,'New')
+  const changed=await boot()
+  assert.equal(changed.sourceInfo[0].reused,98)
+  assert.equal(changed.tracks.length,100)
+  assert.ok(changed.tracks.some(t=>t.title==='Track 1 updated'))
+  assert.ok(changed.tracks.some(t=>t.title==='New'))
+  assert.ok(!changed.tracks.some(t=>t.title==='Track 2'))
+  const cache=fs.readdirSync(root).find(name=>name.startsWith('library.json.sets-v1-'))
+  fs.writeFileSync(path.join(root,cache),'truncated')
+  assert.equal((await boot()).sourceInfo[0].reused,0)
+  assert.equal((await boot()).sourceInfo[0].reused,100)
+  assert.equal((await boot(true)).sourceInfo[0].reused,0)
+})
+test('stable watcher imports one new folder without reprocessing its neighbours',{timeout:15000},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wave-live-'))
+  const update=Promise.withResolvers()
+  const library=createLibrary(update.resolve)
+  t.after(()=>{library.close();fs.rmSync(root,{recursive:true,force:true})})
+  function put(n){
+    const folder=path.join(root,'Songs','Set '+n)
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(path.join(folder,'audio.mp3'),'a')
+    fs.writeFileSync(path.join(folder,'chart.osu'),'AudioFilename:audio.mp3\nTitle:Track '+n)
+  }
+  for(let n=0;n<100;n++)put(n)
+  const before=await library.refresh([root])
+  put(100)
+  await update.promise
+  const after=await library.refresh([root],true)
+  assert.equal(after.tracks.length,101)
+  assert.equal(after.sourceInfo[0].reused,100)
+  const unchanged=new Set(before.tracks)
+  assert.equal(after.tracks.filter(t=>unchanged.has(t)).length,100)
+})
+test('stable: reuse untouched folders across add, edit, database update and removal',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wave-delta-'))
+  let change
+  const library=createLibrary(()=>{},undefined,(_,fn)=>{change=fn;return ()=>{}})
+  t.after(()=>{library.close();fs.rmSync(root,{recursive:true,force:true})})
+  function put(dir,title){
+    const base=path.join(root,'Songs',dir)
+    fs.mkdirSync(base,{recursive:true})
+    fs.writeFileSync(path.join(base,'audio.mp3'),'a')
+    const data='AudioFilename:audio.mp3\nTitle:'+title+'\nBeatmapSetID:1'
+    fs.writeFileSync(path.join(base,'chart.osu'),data)
+    return data
+  }
+  const bytes=put('one','before')
+  const original=(await library.refresh([root])).tracks[0]
+  put('two','new')
+  change(root,['two'])
+  const added=await library.refresh([root],true)
+  assert.equal(added.sourceInfo[0].reused,1)
+  assert.equal(added.tracks.length,2)
+  assert.equal(added.tracks[0],original)
+  put('two','edited')
+  change(root,['two'])
+  assert.equal((await library.refresh([root],true)).tracks[1].title,'edited')
+  const hash=require('node:crypto').createHash('md5').update(bytes).digest('hex')
+  fs.writeFileSync(path.join(root,'osu!.db'),Buffer.concat([Buffer.from([11,32]),Buffer.from(hash),Buffer.from([11,7]),Buffer.from('map.osu')]))
+  change(root,[])
+  const indexed=await library.refresh([root],true)
+  assert.equal(indexed.sourceInfo[0].reused,2)
+  assert.equal(indexed.tracks[0].installed,true)
+  fs.rmSync(path.join(root,'Songs','two'),{recursive:true})
+  change(root,['two'])
+  assert.equal((await library.refresh([root],true)).tracks.length,1)
+  assert.equal((await library.refresh([root])).sourceInfo[0].reused,0)
+})
 test('lazer: import from a live synthetic Realm while it stays open',{timeout:20000},async t=>{
   const {fork}=require('node:child_process')
   const {once}=require('node:events')
@@ -588,15 +729,63 @@ test('lazer: import from a live synthetic Realm while it stays open',{timeout:20
     once(fixture,'message'),
     once(fixture,'exit').then(()=>{throw Error('Fixture stopped early')})
   ])
+  const snapshot=path.join(root,'catalog.json')
+  await library.restore([root],snapshot)
   const empty=await library.refresh([root])
   assert.deepEqual(empty.errors,[])
   assert.equal(empty.tracks.length,0)
+  const ready=once(fixture,'message')
   fixture.send('add')
-  await waitForChange.promise
+  await Promise.all([ready,waitForChange.promise])
   const result=await library.refresh([root],true)
   assert.deepEqual(result.errors,[])
   assert.equal(result.tracks.length,1)
   assert.equal(result.tracks[0].title,'Fixture')
+  const added=once(fixture,'message')
+  fixture.send('second')
+  await added
+  const more=await library.refresh([root],true,undefined)
+  // The watcher may still be coalescing filesystem events.
+  let next=more
+  for(let n=0;!next&&n<45;n++){
+    await new Promise(resolve=>setTimeout(resolve,100))
+    next=await library.refresh([root],true)
+  }
+  assert.equal(next.tracks.length,2)
+  assert.equal(next.sourceInfo[0].reused,1)
+  assert.equal(next.tracks[0],result.tracks[0])
+  assert.deepEqual(next.collections,result.collections)
+  await library.save([root],snapshot)
+  library.close()
+  const reopened=createLibrary(()=>{})
+  t.after(()=>reopened.close())
+  await reopened.restore([root],snapshot)
+  const restart=await reopened.refresh([root],false,undefined,undefined,true)
+  assert.equal(restart.sourceInfo[0].reused,2)
+  assert.deepEqual(restart.tracks,next.tracks)
+  assert.deepEqual(restart.collections,next.collections)
+  assert.equal(result.tracks[0].lazerPlays,undefined)
+  const scoredMsg=once(fixture,'message')
+  fixture.send('score')
+  await scoredMsg
+  const restored=createLibrary(()=>{})
+  t.after(()=>restored.close())
+  await restored.restore([root],snapshot)
+  const scored=await restored.refresh([root],false,undefined,undefined,true)
+  restored.close()
+  const row=scored.tracks.find(t=>t.title==='Fixture')
+  assert.equal(row.lazerPlays,2)
+  assert.equal(row.lazerPlayed,1715000000000)
+  assert.equal(scored.sourceInfo[0].reused,1)
+  reopened.close()
+  const changed=once(fixture,'message')
+  fixture.send('offline')
+  await changed
+  const after=createLibrary(()=>{})
+  t.after(()=>after.close())
+  await after.restore([root],snapshot)
+  const updated=await after.refresh([root],false,undefined,undefined,true)
+  assert.deepEqual(updated.tracks.map(t=>t.title).sort(),['Edited','Offline'])
   assert.equal(result.tracks[0].audioBytes,0)
   assert.ok(result.tracks[0].added>0)
   assert.deepEqual(result.collections.map(c=>[c.name,c.count,c.missing,c.songs]),[
@@ -661,6 +850,62 @@ test('capsule sizes and positions always stay inside the available taskbar gap',
       }
     }
   }
+})
+test('mobile capsule faces persist with existing dimensions and Linux display events detach',()=>{
+  const view=require('../src/capsule.js')
+  for(const theme of ['pulse','groove','duet','caption','artwork']){
+    assert.equal(view.read({theme}).theme,theme)
+  }
+  const screen=new (require('node:events').EventEmitter)()
+  screen.getPrimaryDisplay=()=>({bounds:{x:-1200,y:0,width:1200,height:872},workArea:{x:-1200,y:30,width:1200,height:800}})
+  let rect,layout
+  const win={isDestroyed:()=>false,isVisible:()=>true,isAlwaysOnTop:()=>true,
+    setBounds:v=>rect=v,getBounds:()=>rect,webContents:{send:(_,data)=>layout=data}}
+  let options={size:'large',align:'center'}
+  const stop=require('../src/taskbar.cjs').attachPanel(win,screen,()=>options,false)
+  assert.deepEqual(rect,{width:202,height:38,x:-701,y:832})
+  assert.equal(layout.travel,518)
+  options={size:'small',align:'left'}
+  screen.emit('display-metrics-changed')
+  assert.equal(rect.x,-960)
+  const {panelRect}=require('../src/taskbar.cjs')
+  const bounds={x:0,y:0,width:1440,height:900}
+  assert.equal(panelRect({bounds,workArea:bounds},options),null)
+  assert.equal(panelRect({bounds,workArea:{...bounds,width:1380}},options),null)
+  const top=panelRect({bounds,workArea:{...bounds,y:28,height:872}},options)
+  assert.ok(top.rect.y>=0&&top.rect.y+top.rect.height<=28)
+  let hidden=false
+  win.hide=()=>hidden=true
+  win.getBounds=()=>({...rect,y:400})
+  stop.relayout()
+  assert.ok(hidden)
+  stop()
+  assert.equal(screen.eventNames().length,0)
+})
+
+test('monochrome finish is independent from the capsule layout',()=>{
+  const {read}=require('../src/capsule.js')
+  for(const finish of ['Desktop','Classic','Vinyl','auto']){
+    for(const theme of ['pulse','groove','duet','caption','artwork','cover','graphite','light','midnight','blossom','system','custom']){
+      const saved=read(JSON.parse(JSON.stringify(read({theme,finish}))))
+      assert.equal(saved.finish,finish)
+      assert.equal(saved.theme,theme)
+      assert.equal(read({...saved,finish:''}).finish,undefined)
+    }
+  }
+  assert.equal(read({finish:'invalid'}).finish,undefined)
+})
+
+test('capsule parts survive theme changes, validate independently and reset',()=>{
+  const {read,parts}=require('../src/capsule.js')
+  const custom={frame:'square',backdrop:'full',jacket:'record',text:'both',wave:'progress'}
+  for(const theme of ['pulse','artwork','graphite','light','custom']){
+    const value=read({theme,parts:custom})
+    assert.deepEqual(parts(value),custom)
+    assert.equal(read({...value,parts:null}).parts,undefined)
+  }
+  assert.deepEqual(read({parts:{wave:'invalid',text:'off'}}).parts,{text:'off'})
+  assert.equal(parts(read({theme:'groove'})).jacket,'record')
 })
 test('invalid saved capsule preferences fall back to the original style',()=>{
   const view=require('../src/capsule.js')
@@ -802,13 +1047,22 @@ test('library and tray can switch languages while retaining original track names
   }
 })
 
-test('desktop reads only bounded, verified archive entries for legacy files and skins',async()=>{
+test('desktop validates archive sizes and checksums for both readers and staged imports',async t=>{
   const packs=require('../src/packs.cjs')
-  assert.deepEqual(Object.keys(packs),['readEntry'])
+  assert.deepEqual(Object.keys(packs).sort(),['readEntry','writeEntry'])
   const entry={uncompressedSize:1,compressedSize:1,isEncrypted:()=>false,crc32:0}
   const archive={openReadStreamPromise:async()=>[Buffer.from('x')]}
   await assert.rejects(packs.readEntry(archive,entry,0),/size/)
   await assert.rejects(packs.readEntry(archive,entry,1),/crc/)
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wave-entries-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  await assert.rejects(packs.writeEntry(archive,entry,0,path.join(dir,'large')),/size/)
+  await assert.rejects(packs.writeEntry(archive,entry,1,path.join(dir,'broken')),/crc/)
+  const valid={...entry,crc32:require('node:zlib').crc32(Buffer.from('x'))}
+  const dest=path.join(dir,'staged')
+  await packs.writeEntry(archive,valid,1,dest)
+  assert.equal(fs.readFileSync(dest,'utf8'),'x')
+  await assert.rejects(packs.writeEntry(archive,valid,1,dest),{code:'EEXIST'})
 })
 
 test('stable exposes the identifiers used for matching tournament tracks',t=>{
@@ -1097,6 +1351,18 @@ test('Enhanced LRC keeps word cues on repeats and offset, approximates unsynced 
   }
   assert.equal(plain.lines[0].at,undefined)
 })
+test('Karaoke never invents starts for text without timestamps and stops in gaps across scripts',()=>{
+  const {parse,timeline,vocalAt}=require('../src/lyrics.js')
+  for(const sample of ['Hello world','Новый день','空と星','春天','안녕하세요','مرحبا','Olá']){
+    const plain=timeline(parse(sample+'\n'+sample),60000,[],'karaoke')
+    assert.ok(!plain.synced&&!plain.approximate)
+    const timed=timeline(parse('[00:01]'+sample+'\n[00:20]'+sample),60000,[],'karaoke')
+    assert.ok(vocalAt(timed.lines[0],1100))
+    assert.ok(!vocalAt(timed.lines[0],11000))
+    assert.ok(!vocalAt(timed.lines[1],19999))
+    assert.ok(vocalAt(timed.lines[1],20000))
+  }
+})
 test('Japanese karaoke follows only real cues, including seeks, gaps and mixed-script lines',()=>{
   const {parse,timeline,activeLine}=require('../src/lyrics.js')
   const raw=parse('はじまり\nSilent break\nまたね')
@@ -1197,10 +1463,11 @@ test('optional fallback respects privacy, exact recordings and instrumental flag
   const row={id:1,trackName:track.title,artistName:track.artist,duration:80,plainLyrics:'test'}
   assert.equal((await lookup([row])(track,80,true)).matches[0].id,1)
   assert.equal((await lookup([{...row,instrumental:true}])(track,80,true)).status,'instrumental')
-  assert.equal(calls.length,3)
+  assert.equal(calls.length,4)
+  assert.equal(calls[1],'https://lrclib.net/api/search?track_name=New+Sun')
   const [backup]=(await missing(track,80,true)).matches
   assert.equal((await missing(track,80)).status,'missing')
-  assert.equal(calls.length,4)
+  assert.equal(calls.length,5)
   assert.equal(calls.at(-1),'https://api.lyrics.ovh/v1/Wave/New%20Sun')
   assert.equal(backup.provider,'Lyrics.ovh')
   assert.ok(backup.exact&&!backup.data.synced)
@@ -1549,6 +1816,86 @@ test('expanded albums preserve release order, full versions and shared tracks on
   assert.equal(ado.songs.length,3)
   assert.deepEqual(ado.albums.map(a=>a.songs[0].albumNumber),[11,1])
   assert.equal(load('かめりあ').albums.find(r=>r.album==='Tera I/O').songs[1].title,'Flamewall')
+})
+test('artist catalogue resolves remixes offline, preserves original artists and separates OWC',async()=>{
+  const {maps}=require('../src/artist-links.cjs')
+  const rows=await maps('7_7'),info=artists.identify({artist:'7_7'})
+  const bootleg=rows.find(t=>t.title==='Easy Breezy (7_7 bootleg)')
+  assert.deepEqual(bootleg,{title:'Easy Breezy (7_7 bootleg)',artist:'chelmico',setId:1585404})
+  assert.ok((await maps('chelmico')).some(t=>t.setId===bootleg.setId))
+  assert.ok((await maps('-45')).some(t=>t.title==='Ena'&&t.setId===1882400))
+  assert.deepEqual(await maps('../bad'),[])
+  assert.deepEqual(await maps('__proto__'),[])
+  const page=(all,hidden=()=>false,owc=[])=>artists.page(info,all,owc,new Map(),music,hidden,null,[],rows)
+  const data=page([])
+  assert.equal(data.owc.length,0)
+  assert.ok(data.songs.some(t=>t.artist==='chelmico'&&t.audio==='https://b.ppy.sh/preview/1585404.mp3'))
+  assert.equal(page([],()=>false,[bootleg]).songs.filter(t=>t.setId===1585404).length,1)
+  assert.equal(page([],()=>false,[bootleg]).owc.length,1)
+  for(const source of ['stable','lazer']){
+    const local={...bootleg,source,audio:source+'-file',setId:2639414}
+    const cut={...local,title:local.title+' (Cut Ver.)',audio:source+'-cut'}
+    const onDisk=page([local,cut])
+    assert.deepEqual(onDisk.local,[local,cut])
+    assert.deepEqual(onDisk.songs.filter(t=>t.title===bootleg.title),[local])
+    assert.ok(!page([local],t=>t.audio===local.audio).songs.some(t=>t.title===bootleg.title))
+    assert.ok(!page([],t=>t.setId===bootleg.setId).songs.some(t=>t.setId===bootleg.setId))
+  }
+})
+test('artist credits require an exact name and role, including Unicode and featured credits',()=>{
+  const info=artists.identify({artist:'7_7'})
+  const t={artist:'chelmico',title:'Easy Breezy',mapper:'7_7',difficulty:'7_7 Remix'}
+  for(const title of ['7_7','Test (17_7 remix)','Test (7_70 bootleg)','(7_7)','Test (7_7 remix]','Test (7_7 Hard)'])
+    assert.ok(!artists.matches(info,{...t,title}),title)
+  const remix={...t,titleUnicode:'曲 [7_7 Remix] (Cut Ver.)',audio:'remix'}
+  assert.ok(artists.matches(info,remix))
+  assert.ok(artists.matches(info,{...t,artist:'Test ft. 7_7'}))
+  assert.equal(artists.browse([remix],()=>false).find(a=>a.artist==='7_7').count,1)
+  assert.equal(artists.songKey({artist:'7_7',title:'7_7 feat. kasane vavzed - 7D',featureId:1}),
+    artists.songKey({artist:'7_7 feat. kasane vavzed',title:'7D'}))
+  assert.notEqual(artists.songKey({artist:'Other',title:'Intro'}),artists.songKey({artist:'7_7',title:'Intro'}))
+})
+test('artist metadata shards contain only valid public identifiers and unambiguous credits',()=>{
+  const {shard,count}=require('../src/artist-catalogue.cjs')
+  for(let i=0;i<count;i++){
+    const file=path.join(__dirname,'../src/artist-maps',i+'.json')
+    assert.ok(fs.statSync(file).size<128*1024)
+    for(const [name,rows] of Object.entries(JSON.parse(fs.readFileSync(file,'utf8')))){
+      assert.equal(shard(name),i)
+      const seen=new Set()
+      for(const row of rows){
+        const [setId,artist,title]=row
+        assert.equal(row.length,3)
+        assert.ok(Number.isSafeInteger(setId)&&setId>0&&artist&&title)
+        assert.ok(artists.visitCredits({artist,title},s=>artists.creditKey(s)===name))
+        const key=artists.songKey({artist,title})
+        assert.ok(!seen.has(key))
+        seen.add(key)
+      }
+    }
+  }
+})
+test('capsule manual exit is cancellable, idempotent and bounded if renderer stops',async()=>{
+  const exit=require('../src/capsule-exit.cjs')()
+  const sent=[]
+  let closed=0
+  const win={webContents:{send:(event,id)=>sent.push([event,id])},isDestroyed:()=>false,destroy:()=>closed++}
+  exit.hide(win,true)
+  exit.hide(win,true)
+  assert.equal(closed,0)
+  exit.cancel(win)
+  exit.hide(win,true)
+  assert.deepEqual(sent,[['pill-exit',1],['pill-exit',0],['pill-exit',2]])
+  exit.finish(win,1)
+  exit.finish({},2)
+  assert.equal(closed,0)
+  exit.finish(win,2)
+  assert.equal(closed,1)
+  exit.hide(win,false)
+  assert.equal(closed,2)
+  exit.hide(win,true)
+  await new Promise(resolve=>setTimeout(resolve,390))
+  assert.equal(closed,3)
 })
 test('artist overview omits duplicate previews without losing different recordings or OWC difficulties',()=>{
   const artist='Camellia',info=artists.identify({artist})
@@ -2062,4 +2409,40 @@ test('repeat sign-in restores the same window and rechecks the pending session',
   assert.equal((await pending).account.id,42)
   await id('resume')
   assert.deepEqual(calls,['restore','show','focus','check'])
+})
+
+test('Windows recovery keeps valid playlists, excludes credentials and respects deletion',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wave-prefs-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const {recovery}=require('../src/backup.cjs')
+  const playlists=JSON.stringify([{name:'Music',songs:[{title:'Track'}]}])
+  assert.ok(recovery(dir).write({playlists,lang:'ru',token:'not saved'}))
+  assert.deepEqual(recovery(dir).read(),{playlists,lang:'ru'})
+  recovery(dir).write({playlists:'[{}]',volume:'32'})
+  assert.deepEqual(recovery(dir).read(),{playlists,volume:'32'})
+  recovery(dir).write({playlists:'[]'})
+  assert.deepEqual(recovery(dir).read(),{playlists:'[]'})
+})
+
+test('capsule spectrum covers presets and narrow peaks without sampling static faces',()=>{
+  const {bands,needsMeter,read}=require('../src/capsule.js')
+  for(const theme of ['pulse','groove','cover','graphite']){
+    assert.ok(needsMeter(read({theme})))
+    for(const wave of ['static','off','progress'])assert.ok(!needsMeter(read({theme,parts:{wave}})))
+  }
+  assert.ok(!needsMeter(read({theme:'duet'})))
+  const bins=new Uint8Array(2048)
+  bins[313]=231
+  assert.equal(bands(bins).length,19)
+  assert.equal(Math.max(...bands(bins)),231)
+})
+
+test('capsule silhouette follows the frame selection for every preset and finish',()=>{
+  const {read,parts}=require('../src/capsule.js')
+  for(const theme of ['pulse','groove','duet','caption','artwork','cover','graphite','light','midnight','blossom','system','custom']){
+    assert.equal(parts(read({theme})).frame,'pill')
+    for(const frame of ['pill','soft','square'])for(const finish of ['auto','Desktop','Classic','Vinyl']){
+      assert.equal(parts(read({theme,finish,parts:{frame}})).frame,frame)
+    }
+  }
 })

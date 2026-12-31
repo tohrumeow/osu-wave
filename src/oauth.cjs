@@ -5,10 +5,10 @@ const {randomBytes,createHash}=require('node:crypto')
 const origin='https://osu.ppy.sh'
 const redirect='http://127.0.0.1:42819/callback'
 const random=()=>randomBytes(32).toString('base64url')
-function authorize(id,open,signal,shared){
+function authorize(id,open,signal,shared,scope='identify'){
   const {state,verifier}=shared||{state:random(),verifier:random()}
   const url=new URL(origin+'/oauth/authorize')
-  url.search=new URLSearchParams({client_id:id,redirect_uri:shared?gateway:redirect,response_type:'code',scope:'identify',state,
+  url.search=new URLSearchParams({client_id:id,redirect_uri:shared?gateway:redirect,response_type:'code',scope,state,
     code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')})
   return new Promise((resolve,reject)=>{
     const callback=new URL(redirect)
@@ -95,4 +95,9 @@ async function sharedLogin(open,signal,ready,request=fetch,preview=false){
   },signal,{state,verifier})
   return post({action:'finish',code,state,verifier,...(preview?{library:'preview19'}:{})})
 }
-module.exports={identify,redirect,sharedLogin}
+// Only the explicit Listen Together opt-in asks for friends.read. Its
+// independent desktop client uses the same fixed loopback callback.
+function authorizeFriends(id,open,signal){
+  return authorize(id,open,signal,null,'identify friends.read')
+}
+module.exports={identify,redirect,sharedLogin,authorizeFriends}

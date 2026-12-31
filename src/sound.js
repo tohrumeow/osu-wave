@@ -13,6 +13,7 @@ const sound=(()=>{
     let data
     try{data=JSON.parse(value)}catch{}
     return {
+      manualFade:data?.manualFade===true,
       fade:Number.isFinite(data?.fade)?clamp(Math.round(data.fade*2)/2,0,12):0,
       normalize:data?.normalize===true,eq:data?.eq===true,
       preset:Object.hasOwn(presets,data?.preset)||data?.preset==='custom'?data.preset:'flat',
@@ -97,7 +98,7 @@ const sound=(()=>{
     const smooth=(param,value,time=.016)=>param.setTargetAtTime(value,ctx.currentTime,time)
     function adjust(prefs,shifted=false){
       const values=prefs.eq?presets[prefs.preset]||prefs.custom:presets.flat
-      limiter.ratio.value=shifted||prefs.fade||prefs.normalize||values.some(v=>v>0)?20:1
+      limiter.ratio.value=shifted||prefs.fade||prefs.manualFade||prefs.normalize||values.some(v=>v>0)?20:1
       smooth(input.gain,gain(-Math.max(0,...values)))
       bands.forEach((band,i)=>smooth(band.gain,values[i]))
     }
@@ -170,6 +171,27 @@ const sound=(()=>{
       }
     }
   }
-  return {frequencies,presets,settings,correction,overlap,levels,createGraph,percussion,hitTime}
+  async function readAudio(src,signal,context,compact){
+    if(!src.startsWith('file:'))return
+    try{
+      const response=await fetch(src,{signal})
+      if(!response.ok||Number(response.headers.get('content-length'))>33554432){
+        await response.body?.cancel()
+        return
+      }
+      const bytes=await response.arrayBuffer()
+      if(signal?.aborted||bytes.byteLength>33554432)return
+      if(compact&&bytes.byteLength>=2097152){
+        const h=new DataView(bytes).getUint32(0)
+        if(h>>>8===0x494433||h>>>21===0x7ff||h===0x4f676753||h===0x664c6143){
+          const result=await compact(bytes).catch(()=>null)
+          if(result||signal?.aborted)return result
+          if(!bytes.byteLength)return readAudio(src,signal,context)
+        }
+      }
+      return await context().decodeAudioData(bytes)
+    }catch{ /* Corrupt or unsupported files cannot be compared. */ }
+  }
+  return {frequencies,presets,settings,correction,overlap,levels,createGraph,percussion,hitTime,readAudio}
 })()
 if(typeof module!=='undefined')module.exports=sound

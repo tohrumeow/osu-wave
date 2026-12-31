@@ -91,7 +91,7 @@ for(const platform of ['win32','linux']){
     const crypto=require('node:crypto')
     const root=await folder(t)
     // Use a disposable copy with a test-only trust anchor. No release key in CI.
-    for(const f of ['update-signature.cjs','update-install.cjs','updates.cjs','update-worker.cjs'])
+    for(const f of ['download-chunks.cjs','download-digest.cjs','update-signature.cjs','update-install.cjs','updates.cjs','update-worker.cjs'])
       await fs.copyFile(path.resolve(__dirname,'../src',f),path.join(root,f))
     const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519')
     await fs.writeFile(path.join(root,'update-key.pem'),publicKey.export({format:'pem',type:'spki'}))

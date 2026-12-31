@@ -6,6 +6,19 @@ const {readEntry}=require('./packs.cjs')
 const rules=require('./room.js')
 const MB=1048576,limit=128*MB
 const mirrors=['https://mirror.hinamizawa.ai/api/v1/hinai/d/','https://catboy.best/d/']
+async function verifyCached(file,hash,signal){
+  const info=await fs.lstat(file)
+  if(!info.isFile()||!info.size||info.size>64*MB)return false
+  const sum=createHash('sha256')
+  let size=0
+  for await(const part of require('node:fs').createReadStream(file)){
+    signal.throwIfAborted()
+    if((size+=part.length)>info.size)return false
+    sum.update(part)
+  }
+  signal.throwIfAborted()
+  return size===info.size&&sum.digest('hex')===hash
+}
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const audio=/\.(mp3|ogg|wav|m4a|flac|opus|aac)$/i
 async function extract(file,ref,hash,signal){
@@ -61,11 +74,11 @@ async function download(url,file,signal,request){
       yield buf
     }
   }
-  await fs.writeFile(file,chunks(),{signal})
+  await fs.writeFile(file,require('./download-chunks.cjs')(chunks(),signal),{signal})
 }
 function create(dir,request=fetch){
   const saved=new Map()
-  let active,tail=Promise.resolve()
+  let active,key,tail=Promise.resolve()
   const cancel=()=>{active?.abort();active=null}
   async function run(ref,hash,controller){
     const signal=controller.signal
@@ -75,7 +88,7 @@ function create(dir,request=fetch){
     const cached=hash&&files.find(f=>path.parse(f).name===hash&&audio.test(f))
     if(cached){
       const f=path.join(dir,cached)
-      if((await fs.stat(f)).size<=64*MB&&digest(await fs.readFile(f))===hash){
+      if(await verifyCached(f,hash,signal)){
         saved.set(pathToFileURL(f).href,f)
         return {...ref,audio:pathToFileURL(f).href,source:'room'}
       }
@@ -117,9 +130,13 @@ function create(dir,request=fetch){
   return {cancel,saved,fetch(song,hash){
     const ref=rules.ref(song)
     if(!ref||hash!==undefined&&!rules.hash(hash)||song.mapId&&!ref.mapId)return Promise.resolve()
+    const requestKey=[ref.setId,ref.mapId,hash].join('/')
+    if(active&&key===requestKey)return tail
     cancel()
+    key=requestKey
     const controller=active=new AbortController()
     tail=tail.then(()=>run(ref,hash,controller)).catch(()=>undefined)
+      .finally(()=>{if(active===controller)active=null})
     return tail
   }}
 }

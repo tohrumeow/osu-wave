@@ -47,8 +47,8 @@ function createTransfer(music,shortcuts,sound,capsule){
       return [[JSON.stringify([key[0],safe(key[1]),safe(key[2])]),{title:safe(value.title),language:safe(value.language,40),translations}]]
     })
     return {
-      ...fields(p,'design lang order speed customRate keepPitch ncDrums waveHits waveHitVolume waveHitSync waveHitOffset waveHitSkinOnly waveLyricMode originalTitles originalArtists'),
-      appearance:fields(p.appearance,'customCursor liveWave spin grain dots powerSave animations motionChosen'),
+      ...fields(p,'design lang order speed customRate keepPitch ncDrums waveHits waveHitTop waveHitVolume waveHitSync waveHitOffset waveHitSkinOnly waveLyricMode originalTitles originalArtists'),
+      appearance:fields(p.appearance,'customCursor liveWave waveStyle waveOrigin seekMarker snow snowStyle garland showRecord spin grain dots powerSave animations motionChosen'),
       miniDisplay:fields(p.miniDisplay,'auto delay text position opacity width alpha'),
       capsuleDisplay:capsule.read(p.capsuleDisplay),keys,
       waveCursor:cur?{...fields(cur,'size x y corner trail'),name:safe(cur.name,80),image:image(cur.image),tail:image(cur.tail)}:undefined,
@@ -86,27 +86,30 @@ function createTransfer(music,shortcuts,sound,capsule){
     if(typeof str!=='string'||str.length>maxBytes)throw Error('Invalid file size')
     return clean(JSON.parse(str))
   }
-  function pack(storage,library){
+  function pack(storage,library,catalogOnly=false){
     const get=(k,fallback)=>storage[k]?JSON.parse(storage[k]):fallback
     const settings={}
-    for(const k of 'design lang order speed customRate keepPitch ncDrums waveHits waveHitVolume waveHitSync waveHitOffset waveHitSkinOnly waveLyricMode originalTitles originalArtists'.split(' '))settings[k]=storage[k]
-    for(const k of 'appearance miniDisplay capsuleDisplay keys waveCursor waveRecordLabel waveSound wavePitch designs waveNames'.split(' '))settings[k]=get(k,undefined)
+    if(!catalogOnly)for(const k of 'design lang order speed customRate keepPitch ncDrums waveHits waveHitTop waveHitVolume waveHitSync waveHitOffset waveHitSkinOnly waveLyricMode originalTitles originalArtists'.split(' '))settings[k]=storage[k]
+    if(!catalogOnly)for(const k of 'appearance miniDisplay capsuleDisplay keys waveCursor waveRecordLabel waveSound wavePitch designs waveNames'.split(' '))settings[k]=get(k,undefined)
     const byId=new Map(),previews=get('previewLikes',{})
-    for(const t of library)for(const r of music.copies(t)){
-      byId.set(r.audio,r)
-      byId.set(music.key(r),r)
-      byId.set(music.favoriteKey(r),r)
+    const savedHearts=new Set(get('favorites',[]))
+    music.migrateHearts(savedHearts,library,previews,storage.last)
+    const add=(key,r)=>{if(!catalogOnly||savedHearts.has(key))byId.set(key,r)}
+    if(!catalogOnly||savedHearts.size)for(const t of library)for(const r of music.copies(t)){
+      add(r.audio,r)
+      add(music.key(r),r)
+      add(music.favoriteKey(r),r)
       if(r.setId)for(const c of r.charts||[])if(c.mapId&&(!c.setId||c.setId===r.setId))
-        byId.set('map:'+r.setId+':'+c.mapId,r)
+        add('map:'+r.setId+':'+c.mapId,r)
     }
     // Narrow old set-only hearts exactly as the library does. Otherwise the
     // byId map silently selects the last file on a second backup import.
-    const savedHearts=new Set(get('favorites',[]))
-    music.migrateHearts(savedHearts,library,previews,storage.last)
     const favorites=[...savedHearts].map(k=>{
       const m=/^map:(\d+):(\d+)$/.exec(k)
       return previews[k]||byId.get(k)||(m?{setId:+m[1],mapId:+m[2]}:/^set:\d+$/.test(k)?{setId:Number(k.slice(4))}:null)
     }).filter(Boolean)
+    if(catalogOnly)return {lists:rows(get('playlists',[]),3000).map(p=>({name:safe(p.name,90),songs:rows(p.songs).map(ref)})).filter(p=>p.name),
+      favorites:rows(favorites).map(ref)}
     const stats=get('listening',{tracks:{},days:{},modes:{}})
     const indices=new Map(Object.keys(stats.tracks).map((k,i)=>[k,i])),periods={}
     for(const [m,b] of Object.entries(stats.periods||{}))periods[m]={...b,
@@ -209,6 +212,84 @@ function createTransfer(music,shortcuts,sound,capsule){
     }
     try{write(values)}catch(e){write(before);throw e}
   }
-  return {pack,read,plan,apply}
+  // A pre-account installation belongs to the first person who signs in.
+  // Never send another owner's saved lists while a new login is resolving.
+  const personalKeys=['favorites','previewLikes','playlists','waveCollections','wavePendingTracks','libraryCheckpoint']
+  function selectLibrary(storage,owner,previous){
+    const from=Number(storage.waveLibraryOwner??previous??0)
+    if(from===owner){
+      if(owner&&storage.waveLibraryOwner==null)storage.setItem('waveLibraryOwner',String(owner))
+      return false
+    }
+    const values={waveLibraryOwner:String(owner)}
+    if(from||storage.waveLibraryOwner!=null){
+      for(const field of personalKeys){
+        const parked=field+':'+owner
+        values[field+':'+from]=storage.getItem(field)
+        values[field]=storage.getItem(parked)??({playlists:'[]',favorites:'[]',previewLikes:'{}'}[field]||null)
+        values[parked]=null
+      }
+    }
+    apply(storage,values)
+    return Object.keys(values).length>1
+  }
+  function restoreLibrary(storage,library,{data,receipt}){
+    if(!receipt)throw Error('Missing receipt')
+    if(!data){
+      if(storage.favorites==null)storage.setItem('favorites','[]')
+      if(storage.playlists==null)storage.setItem('playlists','[]')
+      storage.setItem('libraryCheckpoint',receipt)
+      return false
+    }
+    const {rows:catalog,favorites,lists,collections}=data
+    const lookup=music.index(library)
+    const saved=new Set(JSON.parse(storage.favorites||'[]'))
+    const previews=JSON.parse(storage.previewLikes||'{}')
+    const playlists=JSON.parse(storage.playlists||'[]')
+    const names=new Map(playlists.map(p=>[p.name.trim().toLowerCase(),p]))
+    const key=row=>music.playlistKey(lookup(row)||row)
+    for(const i of favorites){
+      const row=catalog[i],local=lookup(row)
+      if(music.contains(saved,local||row))continue
+      const k=music.favoriteKey(local||row)
+      saved.add(k)
+      if(!local||local.source==='превью')previews[k]=row
+    }
+    for(const item of lists){
+      const label=item.name.toLowerCase()
+      let list=names.get(label)
+      if(!list){
+        list={name:item.name,songs:[]}
+        names.set(label,list)
+        playlists.push(list)
+      }
+      const known=new Set(list.songs.map(key))
+      for(const i of item.songs){
+        const row=catalog[i],id=key(row)
+        if(known.has(id))continue
+        known.add(id)
+        list.songs.push(row)
+      }
+    }
+    const values={favorites:JSON.stringify([...saved]),previewLikes:JSON.stringify(previews),
+      playlists:JSON.stringify(playlists)}
+    if(collections.length){
+      const groups=collections.map(c=>({...c,songs:c.songs.map(i=>catalog[i])}))
+      values.waveCollections=JSON.stringify(groups)
+    }
+    // Replace each value in place. If interrupted before the final
+    // checkpoint the same merge is safe to repeat on the next launch.
+    const before={}
+    try{
+      for(const [key,value] of Object.entries(values)){
+        if(storage.getItem(key)===value)continue
+        before[key]=storage.getItem(key)
+        storage.setItem(key,value)
+      }
+      storage.setItem('libraryCheckpoint',receipt)
+    }catch(error){apply(storage,before);throw error}
+    return true
+  }
+  return {pack,read,plan,apply,selectLibrary,restoreLibrary}
 }
 if(typeof module!=='undefined')module.exports=createTransfer

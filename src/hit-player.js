@@ -28,6 +28,7 @@ function createHitPlayer(audio,effects,setMusicLevel){
     if(link.value==='relative')rememberOffset(music)
     musicLevel(music)
   }
+  let roomMapId
   function selectedChart(charts){
     const saved=choices.get(source)
     if(saved){
@@ -36,8 +37,21 @@ function createHitPlayer(audio,effects,setMusicLevel){
       const updated=charts.findIndex(c=>c.mapId>0&&c.mapId===saved.mapId&&c.mode===saved.mode)
       if(updated>=0)return updated
     }
-    const requested=song.ref?.mapId||song.mapId
-    return Math.max(0,charts.findIndex(c=>c.mapId>0&&c.mapId===requested))
+    // A listener's own difficulty takes precedence over a host suggestion.
+    if(roomMapId){
+      const host=charts.findIndex(c=>c.mapId===roomMapId)
+      if(host>=0)return host
+    }
+    const explicit=charts.findIndex(c=>c.mapId>0&&c.mapId===song.ref?.mapId)
+    if(explicit>=0)return explicit
+    if(topRated.checked){
+      let best=-1,stars=0
+      charts.forEach((c,i)=>{
+        if(Number.isFinite(c.stars)&&c.stars>stars){stars=c.stars;best=i}
+      })
+      if(best>=0)return best
+    }
+    return Math.max(0,charts.findIndex(c=>c.mapId>0&&c.mapId===song.mapId))
   }
   let skins,catalogRevision=0
   async function loadSkins(){
@@ -48,6 +62,12 @@ function createHitPlayer(audio,effects,setMusicLevel){
     for(const name of names)skin.add(new Option(name.startsWith('lazer · ')?name:'stable · '+name,name))
     if(names.includes(localStorage.waveHitSkin))skin.value=localStorage.waveHitSkin
     skin.disabled=!names.length
+  }
+  const topRated=$('hitTop')
+  topRated.checked=localStorage.waveHitTop!=='off'
+  topRated.onchange=()=>{
+    localStorage.waveHitTop=topRated.checked?'on':'off'
+    refresh()
   }
   enabled.checked=localStorage.waveHits==='on'
   if(localStorage.waveHitVolume!=null)volume.value=localStorage.waveHitVolume
@@ -162,6 +182,8 @@ function createHitPlayer(audio,effects,setMusicLevel){
     data=null
     loaded=false
     $('hitOptions').hidden=!enabled.checked
+    const hint=$('roomHits')
+    hint.hidden=true
     if(!enabled.checked)return
     chart.replaceChildren()
     const charts=song?.map&&song.audio?.startsWith('file:')?song.charts||[]:[]
@@ -178,8 +200,18 @@ function createHitPlayer(audio,effects,setMusicLevel){
     $('mixHint').hidden=!!charts.length
     const info=$('hitInfo')
     info.textContent=charts.length?'…':tr('Выберите локальный трек с картой.')
-    if(!charts.length)return
+    if(!charts.length){
+      if(audio!==mainDeck){
+        hint.hidden=false
+        info.textContent=hint.textContent=tr('Для хитсаундов нужна локальная карта. По прямому аудио они не передаются.')
+      }
+      return
+    }
     chart.selectedIndex=selectedChart(charts)
+    if(roomMapId&&charts[chart.selectedIndex].mapId!==roomMapId){
+      hint.hidden=false
+      hint.textContent=tr('Хитсаунды по вашей сложности')+' · '+chart.selectedOptions[0].text
+    }
     chart.title=chart.selectedOptions[0].text
     skins??=loadSkins()
     await skins
@@ -223,9 +255,16 @@ function createHitPlayer(audio,effects,setMusicLevel){
     localStorage.waveHits=enabled.checked?'on':'off'
     refresh()
   }
-  for(const name of ['pause','waiting','seeking','emptied','ended'])audio.addEventListener(name,stop)
-  for(const name of ['playing','seeked','ratechange'])audio.addEventListener(name,sync)
-  audio.addEventListener('volumechange',level)
+  const mainDeck=audio
+  let mainTrack
+  function resume(){if(!output)sync()}
+  function listen(deck,method){
+    for(const name of ['pause','waiting','seeking','emptied','ended'])deck[method](name,stop)
+    for(const name of ['playing','canplay','seeked'])deck[method](name,resume)
+    deck[method]('ratechange',sync)
+    deck[method]('volumechange',level)
+  }
+  listen(audio,'addEventListener')
   window.addEventListener('wave-skins',async event=>{
     skins=null
     catalogRevision++
@@ -239,7 +278,24 @@ function createHitPlayer(audio,effects,setMusicLevel){
     }
     refresh()
   })
-  return {sync,musicLevel,track(t){
+  return {sync,musicLevel,selection(t){
+    if(enabled.checked&&audio===mainDeck&&t?.audio===source)return song?.charts?.[chart.selectedIndex]?.mapId
+  },follow(deck,t,selected){
+    const target=deck||mainDeck
+    if(target===audio&&song===(deck?t:mainTrack)&&roomMapId===selected)return
+    roomMapId=selected
+    stop()
+    if(target!==audio){
+      listen(audio,'removeEventListener')
+      audio=target
+      listen(audio,'addEventListener')
+    }
+    song=deck?t:mainTrack
+    source=song?.audio
+    refresh()
+  },track(t){
+    mainTrack=t
+    if(audio!==mainDeck)return
     if(source===t?.audio&&song?.charts===t?.charts&&song?.ref?.mapId===t?.ref?.mapId)return
     source=t?.audio
     song=t
