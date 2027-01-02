@@ -132,9 +132,13 @@ struct MobileLyrics: View {
         guard pos>(marks.last ?? -1),marks.count<markRows.count else {return}
         marks.append(pos)
         if marks.count==markRows.count {
-            let text=zip(marks,markRows).map { time,line in
-                String(format:"[%02d:%02d.%03d]",Int(time)/60,Int(time)%60,Int(time*1000)%1000)+line
-            }.joined(separator:"\n")
+            let stamped: [String] = zip(marks, markRows).map { pair -> String in
+                let seconds = Int(pair.0)
+                let millis = Int(pair.0 * 1000.0) % 1000
+                let prefix = String(format: "[%02d:%02d.%03d]", seconds / 60, seconds % 60, millis)
+                return prefix + pair.1
+            }
+            let text = stamped.joined(separator: "\n")
             if text.count<=50000 {draft.wrappedValue=text}
             marks=[];markRows=[];render()
         }
