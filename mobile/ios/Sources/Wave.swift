@@ -1983,8 +1983,21 @@ struct LibraryView: View {
                 do {
                     try FileManager.default.createDirectory(at: Player.folder, withIntermediateDirectories: true)
                     Catalog.cleanParts(in: Player.folder)
-                    let data = FileManager.default.fileExists(atPath: url.path)
-                        ? try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url)) : Catalog()
+                    let data: Catalog
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        data = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url))
+                    } else {
+                        var initial = Catalog()
+                        #if targetEnvironment(simulator)
+                        // Optional local fixtures for a fresh simulator sandbox.
+                        let maps = Bundle.main.urls(forResourcesWithExtension: "osz", subdirectory: "PreviewMaps") ?? []
+                        if !maps.isEmpty {
+                            let sorted = maps.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                            _ = try initial.importBatch(sorted, folder: Player.folder, destination: url) { _ in }
+                        }
+                        #endif
+                        data = initial
+                    }
                     let index = RoomLibrary(data.music)
                     let importedLikes = data.matchedDesktopLikes()
                     let resume = Result { try Catalog.FolderImport.pending(Player.folder) }
